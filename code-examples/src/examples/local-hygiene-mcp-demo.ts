@@ -38,7 +38,6 @@ import {
   rm,
   symlink,
   unlink,
-  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -192,35 +191,15 @@ function parseLockPayload(raw: string): LockFilePayload | undefined {
 }
 
 /**
- * Atomically creates `targetPath` with complete `content` via temp-file + POSIX `link()`,
- * guaranteeing readers NEVER observe an empty or half-written lock file.
- * Returns `true` if acquired, `false` if `targetPath` already exists (`EEXIST`).
- */
-async function tryAtomicLinkCreate(
-  dir: string,
-  targetPath: string,
-  content: string
-): Promise<boolean> {
-  const tmpPath = path.join(dir, `.tmp-lock-${process.pid}-${randomUUID()}`);
-  await writeFile(tmpPath, content, { encoding: "utf8", flag: "wx" });
-  try {
-    await link(tmpPath, targetPath);
-    return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-      return false;
-    }
-    throw err;
-  } finally {
-    await unlink(tmpPath).catch(() => {});
-  }
-}
-
-/**
  * Serializes mutations across BOTH multiple in-process tool instances AND separate OS processes
- * sharing the same `(stateDir, lockName)` via an in-process queue plus an atomically published,
- * PID-checked, heartbeat-refreshed exclusive `.lock` file. A live owner's lock (and a live
- * reclaimer's `.reclaim` guard) is NEVER stolen regardless of age.
+ * sharing the same `(stateDir, lockName)` via an in-process queue plus a 2-scan Lamport Bakery
+ * lock directory (`.lockdir-<hash>`).
+ *
+ * Why Lamport Bakery instead of a single shared `.lock` file + `.reclaim` file?
+ * Every process ONLY creates and deletes its own UUID-suffixed files (`choosing.<pid>.<uuid>` and
+ * `ticket.<12-digit-seq>.<pid>.<uuid>`). Because dead-process cleanup unlinks a globally unique
+ * `<deadUuid>` filename, two concurrent reclaimers can NEVER delete a living process's lock or
+ * reclaim guard, and a live owner's lock is NEVER stolen regardless of age.
  */
 export async function withDurableFileLock<T>(
   stateDir: string,
@@ -240,96 +219,107 @@ export async function withDurableFileLock<T>(
   inProcessLocks.set(memKey, chained);
 
   await prev;
-  const lockPath = path.join(canonicalStateDir, `.lock-${sha256Hex(lockName).slice(0, 20)}`);
-  const ownerToken = randomUUID();
-  const payload = JSON.stringify({ pid: process.pid, token: ownerToken });
-  let acquired = false;
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const lockHash = sha256Hex(lockName).slice(0, 20);
+  const lockDir = path.join(canonicalStateDir, `.lockdir-${lockHash}`);
+  const legacyLockPath = path.join(canonicalStateDir, `.lock-${lockHash}`);
+  await mkdir(lockDir, { recursive: true });
 
-  const tryReclaimDeadLock = async (expectedRaw: string): Promise<boolean> => {
-    const reclaimPath = `${lockPath}.reclaim-${sha256Hex(expectedRaw).slice(0, 16)}`;
-    const reclaimPayload = JSON.stringify({ pid: process.pid, token: randomUUID() });
-    const gotGuard = await tryAtomicLinkCreate(canonicalStateDir, reclaimPath, reclaimPayload);
-    if (!gotGuard) {
-      // Another process holds `.reclaim`: NEVER remove it while its owner PID is alive!
-      try {
-        const [gStat, gRaw] = await Promise.all([lstat(reclaimPath), readFile(reclaimPath, "utf8")]);
-        const gMeta = parseLockPayload(gRaw);
-        if (gMeta) {
-          if (!isPidAlive(gMeta.pid)) {
-            await unlink(reclaimPath).catch(() => {});
-          }
-        } else if (Date.now() - gStat.mtimeMs > 30_000) {
-          await unlink(reclaimPath).catch(() => {});
-        }
-      } catch {
-        // already gone
-      }
+  const token = randomUUID().replaceAll("-", "");
+  const pidStr = String(process.pid).padStart(10, "0");
+  const myChoosingName = `choosing.${pidStr}.${token}`;
+  const choosingPath = path.join(lockDir, myChoosingName);
+  let choosingCreated = false;
+  let ticketPath: string | undefined;
+
+  const isLegacyLiveLockHeld = async (): Promise<boolean> => {
+    let raw: string;
+    try {
+      raw = await readFile(legacyLockPath, "utf8");
+    } catch {
       return false;
     }
-    let unlinked = false;
-    try {
-      const currentRaw = await readFile(lockPath, "utf8").catch(() => undefined);
-      if (currentRaw === expectedRaw) {
-        const currentMeta = parseLockPayload(currentRaw);
-        if (!currentMeta || !isPidAlive(currentMeta.pid)) {
-          await unlink(lockPath).catch(() => {});
-          unlinked = true;
-        }
-      }
-    } finally {
-      const onDiskGuard = await readFile(reclaimPath, "utf8").catch(() => undefined);
-      if (onDiskGuard === reclaimPayload) {
-        await unlink(reclaimPath).catch(() => {});
-      }
-    }
-    return unlinked;
+    const meta = parseLockPayload(raw);
+    return Boolean(meta && isPidAlive(meta.pid));
   };
 
   try {
-    const deadline = Date.now() + timeoutMs;
-    while (true) {
-      if (await tryAtomicLinkCreate(canonicalStateDir, lockPath, payload)) {
-        acquired = true;
-        break;
-      }
-      // Check lock owner liveness: NEVER steal a lock held by a living process (JSON or legacy PID).
-      let reclaimed = false;
-      try {
-        const [st, raw] = await Promise.all([lstat(lockPath), readFile(lockPath, "utf8")]);
-        const meta = parseLockPayload(raw);
-        if (meta) {
-          if (!isPidAlive(meta.pid)) {
-            reclaimed = await tryReclaimDeadLock(raw);
-          }
-        } else if (Date.now() - st.mtimeMs > 30_000) {
-          reclaimed = await tryReclaimDeadLock(raw);
+    // Phase 1: announce choosing, compute strictly greater sequence number, publish ticket, clear choosing.
+    await writeFile(choosingPath, "", { encoding: "utf8", flag: "wx" });
+    choosingCreated = true;
+
+    const initialEntries = await readdir(lockDir);
+    let maxSeq = 0;
+    for (const entry of initialEntries) {
+      const m = /^ticket\.(\d+)\.(\d+)\.[0-9a-f]+$/.exec(entry);
+      if (m) {
+        const seq = Number(m[1]);
+        if (Number.isSafeInteger(seq) && seq > maxSeq) {
+          maxSeq = seq;
         }
-      } catch {
-        // Lock disappeared concurrently; re-check deadline and retry
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for durable state lock: ${lockPath}`);
-      }
-      if (!reclaimed) {
-        await new Promise((r) => setTimeout(r, 15));
       }
     }
 
-    heartbeat = setInterval(() => {
-      const now = new Date();
-      void utimes(lockPath, now, now).catch(() => {});
-    }, 5_000);
-    heartbeat.unref?.();
+    const mySeq = maxSeq + 1;
+    const myTicketName = `ticket.${String(mySeq).padStart(12, "0")}.${pidStr}.${token}`;
+    ticketPath = path.join(lockDir, myTicketName);
+    await writeFile(ticketPath, "", { encoding: "utf8", flag: "wx" });
+    await unlink(choosingPath);
+    choosingCreated = false;
+
+    const scanBlocking = async (entries: readonly string[]): Promise<boolean> => {
+      for (const entry of entries) {
+        if (entry === myTicketName) continue;
+        const cm = /^choosing\.(\d+)\.[0-9a-f]+$/.exec(entry);
+        if (cm) {
+          const otherPid = Number(cm[1]);
+          if (isPidAlive(otherPid)) return true;
+          // Dead process's unique UUID file: safe to unlink with zero race against live processes.
+          await unlink(path.join(lockDir, entry)).catch(() => {});
+          continue;
+        }
+        const tm = /^ticket\.(\d+)\.(\d+)\.([0-9a-f]+)$/.exec(entry);
+        if (tm) {
+          const otherSeq = Number(tm[1]);
+          const otherPid = Number(tm[2]);
+          const otherToken = tm[3]!;
+          const isSmaller =
+            otherSeq < mySeq ||
+            (otherSeq === mySeq &&
+              (otherPid < process.pid || (otherPid === process.pid && otherToken < token)));
+          if (isSmaller) {
+            if (isPidAlive(otherPid)) return true;
+            await unlink(path.join(lockDir, entry)).catch(() => {});
+          }
+        }
+      }
+      return false;
+    };
+
+    // Phase 2: 2-scan Bakery wait (two consecutive scans close the POSIX concurrent-readdir window).
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      if (!(await isLegacyLiveLockHeld())) {
+        const blocked1 = await scanBlocking(await readdir(lockDir));
+        if (!blocked1) {
+          const blocked2 = await scanBlocking(await readdir(lockDir));
+          if (!blocked2 && !(await isLegacyLiveLockHeld())) {
+            break;
+          }
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for durable state lock: ${lockDir}`);
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
 
     return await fn();
   } finally {
-    if (heartbeat) clearInterval(heartbeat);
-    if (acquired) {
-      const onDisk = await readFile(lockPath, "utf8").catch(() => undefined);
-      if (onDisk === payload) {
-        await unlink(lockPath).catch(() => {});
-      }
+    if (choosingCreated) {
+      await unlink(choosingPath).catch(() => {});
+    }
+    if (ticketPath) {
+      await unlink(ticketPath).catch(() => {});
     }
     releaseMem();
     if (inProcessLocks.get(memKey) === chained) {

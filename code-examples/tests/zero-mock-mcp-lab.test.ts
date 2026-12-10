@@ -854,7 +854,7 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
     });
     assert.equal(decision.action, "ask_human");
 
-    // Cross-process live-lock durability: even if a living holder's `.lock-*` mtime is >30s old,
+    // Cross-process live-lock durability: even if a living holder's ticket mtime is >30s old,
     // a concurrent process MUST NOT steal the lock and drop receipts.
     const lockOrderFile = path.join(stateDir, "lock-order.txt");
     const readyFlag = path.join(stateDir, "child-holding-lock.flag");
@@ -866,9 +866,12 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
       const dir = ${JSON.stringify(stateDir)};
       await withDurableFileLock(dir, ${JSON.stringify(lockName)}, async () => {
         const entries = await readdir(dir);
-        const lockFile = entries.find((e) => e.startsWith(".lock-"));
+        const lockDirName = entries.find((e) => e.startsWith(".lockdir-"));
+        const ticketFiles = await readdir(path.join(dir, lockDirName));
         const oldTime = new Date(Date.now() - 120_000);
-        await utimes(path.join(dir, lockFile), oldTime, oldTime);
+        for (const f of ticketFiles) {
+          await utimes(path.join(dir, lockDirName, f), oldTime, oldTime);
+        }
         await writeFile(${JSON.stringify(readyFlag)}, "held", "utf8");
         await new Promise((r) => setTimeout(r, 250));
         await writeFile(${JSON.stringify(lockOrderFile)}, "child-first\\n", "utf8");
@@ -879,7 +882,7 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
       "-e",
       lockHolderScript,
     ]);
-    // Wait until child holds the lock and has backdated its mtime by 120s
+    // Wait until child holds the lock and has backdated its ticket mtime by 120s
     while (true) {
       try {
         await lstat(readyFlag);
@@ -888,7 +891,7 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
         await new Promise((r) => setTimeout(r, 15));
       }
     }
-    // Parent tries to acquire the SAME lock while child is still alive with a 120s-old mtime
+    // Parent tries to acquire the SAME lock while child is still alive with a 120s-old ticket
     await withDurableFileLock(stateDir, lockName, async () => {
       const prev = await readFile(lockOrderFile, "utf8");
       await writeFile(lockOrderFile, `${prev}parent-second\n`, "utf8");
@@ -896,7 +899,7 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
     await childPromise;
     assert.equal(await readFile(lockOrderFile, "utf8"), "child-first\nparent-second\n");
 
-    // Legacy plain-PID live lock (`"<pid>\n"`) backdated 120s MUST NOT be stolen while PID is alive
+    // Legacy plain-PID live lock (`"<pid>\n"`) backdated 120s MUST NOT be bypassed while PID is alive
     const { createHash } = await import("node:crypto");
     const { utimes: utimesFn } = await import("node:fs/promises");
     const legacyName = "legacy-pid-live-lock";
@@ -911,27 +914,40 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
     );
     await rm(legacyLockPath, { force: true });
 
-    // Live `.reclaim-*` guard backdated 120s MUST NOT be deleted while reclaimer PID is alive
-    const reclaimTestName = "live-reclaim-guard-lock";
-    const reclaimLockHash = createHash("sha256").update(reclaimTestName).digest("hex").slice(0, 20);
-    const deadLockPath = path.join(stateDir, `.lock-${reclaimLockHash}`);
-    const deadLockRaw = JSON.stringify({ pid: 999_999_999, token: "dead-owner-token" });
-    await writeFile(deadLockPath, deadLockRaw, "utf8");
-    const deadContentHash = createHash("sha256").update(deadLockRaw).digest("hex").slice(0, 16);
-    const liveReclaimPath = `${deadLockPath}.reclaim-${deadContentHash}`;
-    await writeFile(
-      liveReclaimPath,
-      JSON.stringify({ pid: process.pid, token: "live-reclaimer-token" }),
-      "utf8"
-    );
-    await utimesFn(liveReclaimPath, oldTs, oldTs);
-    await assert.rejects(
-      () => withDurableFileLock(stateDir, reclaimTestName, async () => "raced", 120),
-      /Timed out waiting for durable state lock/
-    );
-    assert.equal(await readFile(deadLockPath, "utf8"), deadLockRaw);
-    await rm(liveReclaimPath, { force: true });
-    await rm(deadLockPath, { force: true });
+    // Multi-process contention right after dead-PID tickets: two OS processes MUST clean up dead
+    // tickets without EVER overlapping inside the critical section (Lamport Bakery invariant).
+    const raceName = "bakery-dead-reclaim-race";
+    const raceHash = createHash("sha256").update(raceName).digest("hex").slice(0, 20);
+    const raceLockDir = path.join(stateDir, `.lockdir-${raceHash}`);
+    await mkdir(raceLockDir, { recursive: true });
+    await writeFile(path.join(raceLockDir, "ticket.000000000001.0999999999.deadbeef01"), "", "utf8");
+    await writeFile(path.join(raceLockDir, "choosing.0999999999.deadbeef02"), "", "utf8");
+    const activeFile = path.join(stateDir, "bakery-active.txt");
+    const logFile = path.join(stateDir, "bakery-log.txt");
+    await writeFile(activeFile, "0", "utf8");
+    await writeFile(logFile, "", "utf8");
+    const makeWorkerScript = (label: string) => `
+      import { readFile, writeFile } from "node:fs/promises";
+      import { withDurableFileLock } from ${JSON.stringify(path.join(distDir, "src/examples/local-hygiene-mcp-demo.js"))};
+      await withDurableFileLock(${JSON.stringify(stateDir)}, ${JSON.stringify(raceName)}, async () => {
+        const before = await readFile(${JSON.stringify(activeFile)}, "utf8");
+        if (before !== "0") throw new Error("MUTEX_VIOLATION_ENTER:" + before);
+        await writeFile(${JSON.stringify(activeFile)}, "1", "utf8");
+        await new Promise((r) => setTimeout(r, 120));
+        const during = await readFile(${JSON.stringify(activeFile)}, "utf8");
+        if (during !== "1") throw new Error("MUTEX_VIOLATION_EXIT:" + during);
+        const log = await readFile(${JSON.stringify(logFile)}, "utf8");
+        await writeFile(${JSON.stringify(logFile)}, log + ${JSON.stringify(label + "\n")}, "utf8");
+        await writeFile(${JSON.stringify(activeFile)}, "0", "utf8");
+      });
+    `;
+    await Promise.all([
+      execFileAsync(process.execPath, ["--input-type=module", "-e", makeWorkerScript("worker-A")]),
+      execFileAsync(process.execPath, ["--input-type=module", "-e", makeWorkerScript("worker-B")]),
+    ]);
+    const bakeryLogLines = (await readFile(logFile, "utf8")).trim().split("\n").sort();
+    assert.deepEqual(bakeryLogLines, ["worker-A", "worker-B"]);
+    assert.deepEqual(await readdir(raceLockDir), []);
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

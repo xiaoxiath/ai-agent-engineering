@@ -297,21 +297,37 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
   assert.equal((missingToolName.body.error as { code: number }).code, -32020);
 
   // Matching but unsupported protocol version MUST return HTTP 400 + JSON-RPC -32022 with supported list
-  const badVersion = await mcp.handlePost(
+  // across ALL requests including `server/discover` (version negotiation via error.data.supported).
+  for (const method of ["tools/list", "server/discover"]) {
+    const badVersion = await mcp.handlePost(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method,
+        params: { _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } },
+      },
+      { "MCP-Protocol-Version": "1900-01-01", "Mcp-Method": method }
+    );
+    assert.equal(badVersion.status, 400);
+    assert.equal((badVersion.body.error as { code: number }).code, -32022);
+    assert.deepEqual(
+      (badVersion.body.error as { data: { supported: string[] } }).data.supported,
+      [MCP_PROTOCOL_VERSION]
+    );
+  }
+
+  // Invalid JSON-RPC envelope (non-scalar object id) MUST return HTTP 400 + JSON-RPC -32600
+  const badId = await mcp.handlePost(
     {
       jsonrpc: "2.0",
-      id: 4,
+      id: { bad: true } as unknown as string,
       method: "tools/list",
-      params: { _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } },
+      params: { _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION } },
     },
-    { "MCP-Protocol-Version": "1900-01-01", "Mcp-Method": "tools/list" }
+    { "MCP-Protocol-Version": MCP_PROTOCOL_VERSION, "Mcp-Method": "tools/list" }
   );
-  assert.equal(badVersion.status, 400);
-  assert.equal((badVersion.body.error as { code: number }).code, -32022);
-  assert.deepEqual(
-    (badVersion.body.error as { data: { supported: string[] } }).data.supported,
-    [MCP_PROTOCOL_VERSION]
-  );
+  assert.equal(badId.status, 400);
+  assert.equal((badId.body.error as { code: number }).code, -32600);
 
   const call = await mcp.handlePost(
     {

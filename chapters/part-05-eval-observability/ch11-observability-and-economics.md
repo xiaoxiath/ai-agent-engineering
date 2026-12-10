@@ -226,7 +226,7 @@ export function normalizeAnthropicUsage(raw: {
 
 > **2026 生态版本快照**
 >
-> - **穿越周期的底层原理**：无缓存多轮对话的 $O(T^2)$ 输入膨胀、以静态前缀稳定性和只追加历史保住 KV Cache 命中率、EventBus 观测解耦、默认隐私（Privacy by Default）、预算熔断（回合后结算 vs 呼叫前预留），以及“先查限流路由再改 Prompt + 拆分首轮/续轮与 P75/P80/P95”的排障秩序，都是长期成立的工程经济学与运维准则。
+> - **核心经济学与运维法则**：无缓存多轮对话的 $O(T^2)$ 输入膨胀、以静态前缀稳定性和只追加历史保住 KV Cache 命中率、EventBus 观测解耦、默认隐私（Privacy by Default）、预算熔断（回合后结算 vs 呼叫前预留），以及“先查限流路由再改 Prompt + 拆分首轮/续轮与 P75/P80/P95”的排障秩序，决定了 Agent 系统的长期单位成本。
 > - **2026 年末生态锚点**：本章引用的缓存计费倍率与规范状态锚定于 2026 年末公开文档——包括 Anthropic Prompt Caching 计费倍率（读 `0.1×`、5 分钟写 `1.25×`、1 小时写 `2.0×`）、OpenAI 自动前缀缓存、OpenTelemetry GenAI 语义规范（当前仍处 `development` 稳定度，含 2026 年 12 月合入的 `gen_ai.agent.invocation.root`），以及 Langfuse / Arize Phoenix 的 OTLP 接入支持。具体单价、缓存 TTL 与 OTel 属性稳定度会随版本演进，上线核算前请核对当期官方价目表与规范，完整出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---

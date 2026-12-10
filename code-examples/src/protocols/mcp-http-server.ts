@@ -3,11 +3,13 @@
  *
  * Wraps `StatelessMcpHandler` (Ch12, MCP 2026-07-28) over a real `node:http` TCP server
  * bound strictly to loopback (`127.0.0.1`), adding transport-layer security controls:
- * - Loopback-only binding by default + `Host` & `Origin` validation (DNS-rebinding mitigation)
+ * - Loopback-only binding by default + strict `Host` & `Origin` format validation (DNS-rebinding mitigation)
  * - Strict `POST /mcp` routing (`405` / `404`), `application/json` enforcement (`415`)
- * - Bounded request body streaming (`maxBodyBytes`, default 1 MiB -> `413 Payload Too Large`)
- * - JSON parse & JSON-RPC object validation (`400` + `-32700` / `-32600`)
- * - Native `fetch` HTTP client (`StatelessMcpHttpClient`) & fail-closed remote tool adapter
+ * - Bounded request body streaming (`maxBodyBytes`, default 1 MiB -> `413 Payload Too Large` + `Connection: close`)
+ * - JSON parse & strict JSON-RPC 2.0 envelope validation (`400` + `-32700` / `-32600`)
+ * - Native `fetch` HTTP client (`StatelessMcpHttpClient`) sending MCP 2026-07-28 `Accept` +
+ *   `_meta["io.modelcontextprotocol/clientCapabilities"]`, parsing both JSON and SSE (`text/event-stream`)
+ * - Fail-closed remote tool adapter (`createMcpRemoteTool`)
  */
 
 import http from "node:http";
@@ -35,27 +37,39 @@ export interface RunningMcpHttpServer {
   close(): Promise<void>;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const STRICT_LOOPBACK_HOST_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
+const STRICT_LOOPBACK_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
 
-function isAllowedLoopbackHostHeader(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return false;
-  try {
-    const parsed = new URL(`http://${hostHeader.trim()}`);
-    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+function isValidPortString(portStr: string | undefined): boolean {
+  if (portStr === undefined) return true;
+  if (portStr.length > 1 && portStr.startsWith("0")) return false;
+  const n = Number(portStr);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
-function isAllowedLoopbackOrigin(originHeader: string | undefined): boolean {
-  if (!originHeader) return true; // Non-browser clients omit Origin.
-  try {
-    const parsed = new URL(originHeader.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+/**
+ * Validates the exact RFC 9110 `Host` header format (authority only, no path/userinfo/query)
+ * and restricts it strictly to loopback hosts.
+ */
+export function isAllowedLoopbackHostHeader(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  const trimmed = hostHeader.trim();
+  const m = STRICT_LOOPBACK_HOST_RE.exec(trimmed);
+  if (!m) return false;
+  return isValidPortString(m[1]);
+}
+
+/**
+ * Validates the exact RFC 6454 `Origin` header format (`scheme://host[:port]`, no trailing slash/path)
+ * and restricts it strictly to loopback origins. Absent `Origin` is allowed for non-browser clients.
+ */
+export function isAllowedLoopbackOrigin(originHeader: string | undefined): boolean {
+  if (originHeader === undefined) return true;
+  const trimmed = originHeader.trim();
+  if (!trimmed) return false;
+  const m = STRICT_LOOPBACK_ORIGIN_RE.exec(trimmed);
+  if (!m) return false;
+  return isValidPortString(m[1]);
 }
 
 function normalizeIncomingHeaders(headers: http.IncomingHttpHeaders): Record<string, string> {
@@ -110,7 +124,8 @@ function writeJson(
   res: http.ServerResponse,
   status: number,
   body: Record<string, unknown>,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  onDone?: () => void
 ): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -118,7 +133,11 @@ function writeJson(
     "content-length": String(Buffer.byteLength(payload, "utf8")),
     ...extraHeaders,
   });
-  res.end(payload);
+  if (onDone) {
+    res.end(payload, onDone);
+  } else {
+    res.end(payload);
+  }
 }
 
 /**
@@ -138,13 +157,13 @@ export async function startMcpHttpServer(
 
   const server = http.createServer(async (req, res) => {
     try {
-      // DNS-rebinding defense: validate Host and Origin before touching body or handlers.
+      // DNS-rebinding defense: validate strict Host and Origin syntax before reading body.
       const hostHeader = typeof req.headers.host === "string" ? req.headers.host : undefined;
       if (!isAllowedLoopbackHostHeader(hostHeader)) {
         writeJson(res, 403, {
           jsonrpc: "2.0",
           id: null,
-          error: { code: -32000, message: "Forbidden Host header (loopback only)." },
+          error: { code: -32000, message: "Forbidden Host header (strict loopback authority only)." },
         });
         return;
       }
@@ -154,7 +173,7 @@ export async function startMcpHttpServer(
         writeJson(res, 403, {
           jsonrpc: "2.0",
           id: null,
-          error: { code: -32000, message: "Forbidden Origin header (loopback only)." },
+          error: { code: -32000, message: "Forbidden Origin header (strict loopback origin only)." },
         });
         return;
       }
@@ -205,12 +224,21 @@ export async function startMcpHttpServer(
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number }).statusCode;
         if (statusCode === 413) {
-          writeJson(res, 413, {
-            jsonrpc: "2.0",
-            id: null,
-            error: { code: -32600, message: (err as Error).message },
-          });
-          req.destroy();
+          // Advertise `Connection: close` and end the socket only AFTER the 413 response flushes
+          // so client connection pools retire the socket cleanly instead of seeing ECONNRESET.
+          writeJson(
+            res,
+            413,
+            {
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32600, message: (err as Error).message },
+            },
+            { connection: "close" },
+            () => {
+              req.socket?.end();
+            }
+          );
           return;
         }
         throw err;
@@ -292,16 +320,70 @@ export interface McpDiscoverResult {
 }
 
 /**
+ * Parses a `text/event-stream` SSE response per MCP Streamable HTTP spec and returns
+ * the JSON-RPC response object matching `expectedId` (or the final JSON-RPC message).
+ */
+export function parseMcpSseResponse(
+  rawSse: string,
+  expectedId?: string | number
+): Record<string, unknown> {
+  const normalized = rawSse.replaceAll("\r\n", "\n");
+  const blocks = normalized.split(/\n\n+/);
+  const messages: Record<string, unknown>[] = [];
+
+  for (const block of blocks) {
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).replace(/^ /, ""));
+      }
+    }
+    if (dataLines.length === 0) continue;
+    const payload = dataLines.join("\n").trim();
+    if (!payload) continue;
+    const parsed = JSON.parse(payload) as unknown;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      messages.push(parsed as Record<string, unknown>);
+    }
+  }
+
+  if (expectedId !== undefined) {
+    const matched = messages.find((m) => m.id === expectedId);
+    if (matched) return matched;
+  }
+  const last = messages.at(-1);
+  if (!last) {
+    throw new Error("MCP SSE stream contained no JSON-RPC response frame.");
+  }
+  return last;
+}
+
+/**
  * Zero-dependency HTTP client speaking MCP 2026-07-28 Stateless Streamable HTTP over `fetch`.
+ * Sends required `Accept: application/json, text/event-stream` and
+ * `_meta["io.modelcontextprotocol/clientCapabilities"]`, and parses both JSON and SSE responses.
  */
 export class StatelessMcpHttpClient {
   private readonly endpointUrl: string;
   private readonly protocolVersion: string;
+  private readonly clientCapabilities: Record<string, unknown>;
   private nextId = 1;
 
-  constructor(endpointUrl: string, protocolVersion = MCP_PROTOCOL_VERSION) {
+  constructor(
+    endpointUrl: string,
+    protocolVersion = MCP_PROTOCOL_VERSION,
+    clientCapabilities: Record<string, unknown> = {}
+  ) {
     this.endpointUrl = endpointUrl;
     this.protocolVersion = protocolVersion;
+    this.clientCapabilities = clientCapabilities;
+  }
+
+  private buildMeta(): Record<string, unknown> {
+    return {
+      "io.modelcontextprotocol/protocolVersion": this.protocolVersion,
+      "io.modelcontextprotocol/clientCapabilities": this.clientCapabilities,
+    };
   }
 
   async rawPost(
@@ -311,12 +393,26 @@ export class StatelessMcpHttpClient {
     const res = await fetch(this.endpointUrl, {
       method: "POST",
       headers: {
+        accept: "application/json, text/event-stream",
         "content-type": "application/json",
         ...headers,
       },
       body: JSON.stringify(body),
     });
-    const parsed = (await res.json()) as Record<string, unknown>;
+    const contentType = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+    const rawText = await res.text();
+    let parsed: Record<string, unknown>;
+    if (contentType === "text/event-stream") {
+      const expectedId =
+        typeof body.id === "string" || typeof body.id === "number" ? body.id : undefined;
+      parsed = parseMcpSseResponse(rawText, expectedId);
+    } else if (contentType === "application/json" || rawText.trim().startsWith("{")) {
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    } else {
+      throw new Error(
+        `Unexpected MCP response content-type "${contentType || "missing"}" (HTTP ${res.status}): ${rawText.slice(0, 200)}`
+      );
+    }
     return { status: res.status, headers: res.headers, body: parsed };
   }
 
@@ -327,9 +423,7 @@ export class StatelessMcpHttpClient {
         jsonrpc: "2.0",
         id,
         method: "server/discover",
-        params: {
-          _meta: { "io.modelcontextprotocol/protocolVersion": this.protocolVersion },
-        },
+        params: { _meta: this.buildMeta() },
       },
       {
         "mcp-method": "server/discover",
@@ -357,9 +451,7 @@ export class StatelessMcpHttpClient {
         jsonrpc: "2.0",
         id,
         method: "tools/list",
-        params: {
-          _meta: { "io.modelcontextprotocol/protocolVersion": this.protocolVersion },
-        },
+        params: { _meta: this.buildMeta() },
       },
       {
         "mcp-method": "tools/list",
@@ -386,7 +478,7 @@ export class StatelessMcpHttpClient {
         params: {
           name,
           arguments: args,
-          _meta: { "io.modelcontextprotocol/protocolVersion": this.protocolVersion },
+          _meta: this.buildMeta(),
         },
       },
       {

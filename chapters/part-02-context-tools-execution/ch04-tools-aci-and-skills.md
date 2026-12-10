@@ -56,7 +56,7 @@
 - **零 ReDoS 与防爆仓的线性字面量搜索**（`grep_files`, L160–L229）：刻意采用**纯线性时间的字面量精确子串匹配**（`line.includes(pattern)`），完全不暴露主线程同步 JavaScript `RegExp` 入口，从根源上杜绝模型生成的灾难性回溯正则（ReDoS）把 Node.js 单线程事件循环直接冻死（生产环境若确需正则检索，应交由保证线性时间复杂度的 RE2 引擎或受控 `ripgrep` 子进程执行）；遍历时自动跳过符号链接与 `.git`/`node_modules`/`dist`、忽略超过 256KB 的大文件、响应 `ctx.signal?.aborted` 取消信号，并将总命中硬限在 30 条（单行预览限 140 字符）。
 - **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L393–L404、L435）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：面向消费者契约开放能力，以及 222 GB 清理的四道防误删闸门**
 >
 > 干工具层久了，最容易栽进两个坑：一个是“给系统开放能力动辄先造平台”，另一个是“把破坏性清理当成普通文件工具交给模型”。
 >
@@ -68,7 +68,7 @@
 > 3. **静态扫描脚本硬编码引用防误伤**：清理前自动扫描工作区脚本与配置文件，凡被代码路径硬编码引用的日志、缓存或资产直接升格为 `protected`，避免“看着像临时文件、一删脚本就炸”。
 > 4. **严禁直接 `rm`，统一进 `_to-clean/` 暂存区人眼复核**：工具层压根不暴露删除原语，只允许经审批后 `rename` 移入 `_to-clean/` 隔离区；等日常构建与服务跑过一轮、人眼二次确认无异常后再由人类手动清空。
 >
-> 这四道防线的完整零 Mock 可运行实现（真实回环 HTTP MCP + 跨重启持久化 + `_to-clean/` 暂存审批），可以直接在配套源码 [local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts) 中看到并本地实跑（`npm run demo:mcp-lab`）。
+> 其中第 3、4 道防线（静态引用保护与 `_to-clean/` 暂存区隔离，并叠加符号链接跳过、写前意图恢复与 `operationId` 幂等）的零 Mock 可运行实现，可以直接在配套源码 [local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts) 中看到并本地实跑（`npm run demo:mcp-lab`）。
 
 ---
 
@@ -230,7 +230,7 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 
 1. **演练延迟工具代理的参数改写与防错拦截**：打开 [registry.ts](../../code-examples/src/tools/registry.ts) 阅读 `createDeferredMetaTools` 中 `authorizeTarget` 的 Fail-Closed 鉴权与 `modifiedArgs` 覆盖逻辑（L215–L239），再对照 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L19–L73）新增一条测试：注册一个 `sideEffect: "external_network"` 的延迟工具，让 `authorizeTarget` 通过 `modifiedArgs` 强制改写收件人参数，同时验证当参数对象夹带未声明字段时会被 `validateToolArgs` 拒收。在 `code-examples/` 下运行 `npm test` 确认绿灯。
 2. **亲手抓出 PTC 并发配额竞态与跨步污点传递**：阅读 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 中首个 `await` 前同步递增 `reservedCalls` 的实现（L84–L88）和零载荷影子历史 `workingMessages`（L75、L175–L182）。先把 `reservedCalls = callIndex` 故意挪到 `await opts.hooks.preToolUse` 之后，运行 `npm test` 看 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L338–L371）的 `ptc-quota` 并发用例如何立刻亮红灯（验证后还原）；再补充一条三步脚本测试（`read_crm` → 经由一个无害格式化工具中转 → `send_email`），确认中间只读调用不会冲淡程序内致命三要素阻断。
-3. **跑通并扩展零 Mock 本地磁盘体检 MCP 实验**：在 `code-examples/` 下执行 `npm run demo:mcp-lab`，观察真实本地回环 HTTP 服务器重启、SHA-256 工具指纹验签、`assets/needed.log` 静态引用保护与 `_to-clean/` 暂存审批全过程。接着阅读 [local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts) 的 `collectWorkspaceData`（L104–L187），为它新增一条“若子目录存在 `.dirty-marker` 标记文件则整目录升格为 `protected`”的规则，并在 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 中补齐对应回归测试。
+3. **跑通并扩展零 Mock 本地磁盘体检 MCP 实验**：在 `code-examples/` 下执行 `npm run demo:mcp-lab`，观察真实本地回环 HTTP 服务器重启、SHA-256 工具指纹验签、`assets/needed.log` 静态引用保护与 `_to-clean/` 暂存审批全过程。接着阅读 [local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts) 的 `collectWorkspaceData`（L262–L371），为它新增一条“若子目录存在 `.dirty-marker` 标记文件则整目录升格为 `protected`”的规则，并在 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 中补齐对应回归测试。
 
 ---
 

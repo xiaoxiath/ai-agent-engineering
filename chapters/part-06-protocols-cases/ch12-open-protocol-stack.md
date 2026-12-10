@@ -28,9 +28,6 @@
 
 在治理层面，Linux Foundation 于 2025 年 12 月联合发起设立的 **Agentic AI Foundation（AAIF）**（创始阶段由 MCP、`AGENTS.md`、goose 三个项目起步）标志着核心标准正式走出单一商业公司背书 [1]。截至 **2026 年 10 月 22 日**的扩容公告，AAIF 已在厂商中立治理下汇集 **10 个核心开源项目**——**MCP、A2A、`AGENTS.md`、Agent Skills（`SKILL.md`）、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router** [1][14]。对企业架构师而言，这意味着押注这套开放生态不必再担心某家模型厂商单方面修改游戏规则。
 
-> **2026 生态版本快照**
-> 本章的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验与结构化状态流，属于跨周期的长期架构范式；而 **MCP `2026-07-28`** 的具体请求头与错误码（`-32020` / `-32022`）、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP 与 AG-UI 1.0 的具体字段与生态归属，均属于 2026 年时间截面的协议版本快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。
-
 ---
 
 ## 12.2 深度解析 MCP 2026-07-28：走向云原生无状态与安全加固
@@ -43,7 +40,7 @@ MCP（Model Context Protocol）是四层协议中落地最广的一层，负责�
 
 **MCP `2026-07-28` 规范** [2] 对云端传输层动了一次彻底的外科手术，确立了**默认无状态（Stateless by Default）的 Streamable HTTP** 模型：
 1. **默认无需 `Mcp-Session-Id` 与有状态 `initialize` 握手**：每一次 HTTP POST 请求都是完整自洽的无状态调用，可以由负载均衡器自由调度到任意健康副本，零粘性路由依赖，天然适配 Serverless 与弹性伸缩 [2]。
-2. **每请求强制双通道版本声明（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：在现代无状态模式下，每次 POST 请求都**必须同时携带** `MCP-Protocol-Version` HTTP 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 且两者完全一致——任一缺失或两者不一致均返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
+2. **每请求强制双通道版本声明（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：在现代无状态模式下，每次 POST 请求都**必须同时携带** `MCP-Protocol-Version` HTTP 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 且两者完全一致——任一缺失或两者不一致均返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
 3. **必填入站路由请求头 `Mcp-Method` 与 `Mcp-Name`**：由**客户端在发起 HTTP 请求时写入请求头**——其中 **`Mcp-Method` 在所有请求中均为必填（REQUIRED）**，**`Mcp-Name` 在 `tools/call` 请求中为必填（REQUIRED）**，使前置 L7 API 网关、WAF、限流器与观测代理在**请求转发至 MCP Server 之前**就能免解析 JSON Body，直接针对 `tools/call` 里的特定高危工具施加精细路由、配额与审计策略；与此同时，**MCP Server 收到请求后必须校验这些必填请求头是否完整且与 JSON-RPC Body 一致**，一旦发现**缺失或伪造不匹配**，立即返回 HTTP `400` 与标准 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`）[2]。
 4. **新增 `server/discover` 发现端点**：取代过去混杂在连接建立阶段的能力协商，客户端可按需无状态探测服务端的 `supportedVersions`、`capabilities` 与 `_meta["io.modelcontextprotocol/serverInfo"]` 等发现元数据 [2]。
 
@@ -68,23 +65,23 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ![图 12-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch12-mcp-stateless-validation.svg)
 
-`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L56–L288）的每一道校验闸门与标准响应语义对照如下：
+`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L56–L300）的每一道校验闸门与标准响应语义对照如下：
 
 | 流水线阶段 | 源码位置 | 校验规则 / 行为 | 失败或异常返回语义 |
 | :--- | :--- | :--- | :--- |
-| **入口预检** | L65–L75 | 核验 `req.jsonrpc === "2.0"` | HTTP `400` + JSON-RPC `-32600` |
-| **闸门 1：方法头匹配** | L77–L94 | 所有 POST 请求必填 `Mcp-Method` 头且严格等于 `req.method` | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
-| **闸门 2：双通道版本一致** | L96–L121 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
-| **闸门 3：支持版本检查** | L123–L141 | 除 `server/discover` 外，校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
-| **闸门 4：`tools/call` 校验** | L181–L239 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性与 `validateToolArgs()` Schema | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
-| **无状态分发与异常捕获** | L143–L179、L241–L287 | `server/discover` 返回发现元数据；`tools/list` 按 UTF-16 码点排序；`tools/call` 包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
+| **入口预检** | L65–L87 | 核验 `req.jsonrpc === "2.0"`、标量 `id`、非空字符串 `method` 与可选对象 `params` | HTTP `400` + JSON-RPC `-32600` |
+| **闸门 1：方法头匹配** | L89–L106 | 所有 POST 请求必填 `Mcp-Method` 头且严格等于 `req.method` | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
+| **闸门 2：双通道版本一致** | L108–L133 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
+| **闸门 3：支持版本检查** | L135–L153 | 对全部请求（含 `server/discover`）统一校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
+| **闸门 4：`tools/call` 校验** | L193–L251 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性与 `validateToolArgs()` Schema | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
+| **无状态分发与异常捕获** | L155–L191、L253–L299 | `server/discover` 返回发现元数据；`tools/list` 按 UTF-16 码点排序；`tools/call` 包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
 
-以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“放行 `server/discover` 探测、对其他方法的过旧/未知版本精确回报 `-32022` 与支持列表”的契约：
+以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“对所有方法的过旧或未知版本统一回报 `-32022` 与支持列表”的契约：
 
 ```ts
-// 源码路径：code-examples/src/protocols/mcp-stateless-http.ts (L123–L141)
-    // 3. Reject unsupported protocol version on non-discovery requests with -32022 + supported list
-    if (req.method !== "server/discover" && headerVersion !== MCP_PROTOCOL_VERSION) {
+// 源码路径：code-examples/src/protocols/mcp-stateless-http.ts (L135–L153)
+    // 3. Reject unsupported protocol version uniformly (including server/discover) with -32022 + supported list
+    if (headerVersion !== MCP_PROTOCOL_VERSION) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -105,23 +102,21 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 ```
 
 结合完整源码 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，留意五处与生产运维和安全直接相关的设计细节：
-- **零连接状态（L45–L54、L143–L164）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
-- **必填入站路由头校验，堵死网关绕过（L56–L63、L77–L94、L182–L199）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
-- **每请求必填双通道版本校验与标准错误码 `-32022`（L96–L141）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L314）。
-- **保护调用方 KV Cache（L166–L179）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L168），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
-- **参数校验与规范的 JSON-RPC 错误捕获（L201–L287）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，不再对未知工具误返 HTTP 404；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
+- **零连接状态（L45–L54、L155–L176）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
+- **必填入站路由头校验，堵死网关绕过（L56–L63、L89–L106、L193–L211）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
+- **每请求必填双通道版本校验与标准错误码 `-32022`（L108–L153）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L329）。
+- **保护调用方 KV Cache（L178–L191）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L180），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
+- **参数校验与规范的 JSON-RPC 错误捕获（L213–L299）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，不再对未知工具误返 HTTP 404；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
 
 进程内分发器只能帮你把协议字段看清楚；一旦真的拉起 TCP 监听端口、甚至把 MCP Server 挂上 OAuth 2.1 对外服务，传输层与认证状态机的坑会密集冒出来。
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：从内存 Handler 到真实回环 HTTP MCP，以及 Remote MCP OAuth 的五大并发暗坑**
 >
-> **从内存 Handler 到真实回环 HTTP MCP，以及 Remote MCP OAuth 的五大并发暗坑**
->
-> 很多教程讲完进程内 `handlePost()` 就收工了，可一旦把代码塞进 `node:http` 跑在真实端口上，第一批安全债马上现形。我在配套仓库里专门补了零 Mock 的本机回环服务端 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 与独立 CLI（[mcp-server-cli.ts](../../code-examples/src/examples/mcp-server-cli.ts)，`npm run mcp:server`），有四条硬规矩半步不能让：
+> 很多教程讲完进程内 `handlePost()` 就收工了，可一旦把代码塞进 `node:http` 跑在真实端口上，第一批安全债马上现形。我在配套仓库里专门补了零 Mock 的本机回环服务端 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 与独立 CLI（[mcp-server-cli.ts](../../code-examples/src/examples/mcp-server-cli.ts)，`npm run mcp:server` 默认只暴露只读工具 `audit_workspace`，需显式 `--enable-staging --approval-grants` 才在服务端验签放行暂存写操作），有四条硬规矩半步不能让：
 > 1. **本机监听默认锁死 `127.0.0.1`**——千万别顺手绑成 `0.0.0.0`，否则咖啡馆或办公网里的同网段机器直接就能调你本机的文件工具。
-> 2. **严格核验 `Host` 与 `Origin` 头防 DNS 重绑定**——别以为绑了 `127.0.0.1` 就高枕无忧。只要开发者浏览器打开一个恶意网页，攻击者把自家域名 DNS 记录先指向公网再切回 `127.0.0.1`，就能借浏览器把你的本机 MCP 端当同源接口打穿；必须在读请求体之前先拦掉所有非回环 `Host`/`Origin`（直接返 `403`）。
-> 3. **流式封顶单请求体量（默认 `1 MiB`）**——绝不能先全量 `JSON.parse` 再看大小；超限立刻暂停流并返回 `413 Payload Too Large`，同时把非 `POST /mcp`（`404`/`405`）和非 `application/json`（`415`）全挡在协议解析之外。
-> 4. **对远端工具的 `sideEffect` 采取宿主机本地 Fail-Closed 策略**——看 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 里的 `createMcpRemoteTool`：远程工具的副作用等级必须由宿主自己的可信策略表显式指定，**绝不盲信远端 MCP Server 自报的“我是只读工具”**；一旦本地没给它背书（`undefined`），进 `PolicyEngine` 直接落入 `ask_human`。
+> 2. **严格核验 `Host` 与 `Origin` 格式防 DNS 重绑定**——别以为绑了 `127.0.0.1` 就高枕无忧。只要开发者浏览器打开一个恶意网页，攻击者把自家域名 DNS 记录先指向公网再切回 `127.0.0.1`，就能借浏览器把你的本机 MCP 端当同源接口打穿；必须在读请求体之前先按严格格式拦掉所有非回环或带畸形路径的 `Host`/`Origin`（直接返 `403`）。
+> 3. **流式封顶单请求体量（默认 `1 MiB`）与连接池收口**——绝不能先全量 `JSON.parse` 再看大小；超限立刻暂停流并返回 `413 Payload Too Large` + `Connection: close`，待响应刷完再温和断开连接，避免复用连接池里的后续正常请求撞上 `ECONNRESET`；同时把非 `POST /mcp`（`404`/`405`）和非 `application/json`（`415`）挡在解析之外，并在客户端发送 `Accept: application/json, text/event-stream` 与 `clientCapabilities` 兼容 JSON 与 SSE 双响应。
+> 4. **对远端工具的 `sideEffect` 采取宿主机本地 Fail-Closed 策略**——看 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 里的 `createMcpRemoteTool`：远程工具的副作用等级必须由宿主自己的可信策略表显式指定，**绝不盲信远端 MCP Server 自报的“我是只读工具”**；一旦本地没给它背书（`undefined`），进策略钩子直接落入 `ask_human`。
 >
 > 更隐蔽的雷区藏在 **Remote MCP OAuth 2.1** 的服务端状态机里。过去跨仓做安全审计时，哪怕是成熟团队写出来的 OAuth 授权服务，也反复在并发和事务边界上栽进下面五个暗坑：
 > 1. **行锁等完还在用旧时间戳判刷新宽限**：并发刷新令牌抢同一把数据库行锁，代码在锁外先取了 `now`，等锁排了半秒拿到手，令牌宽限期其实早已过去，却拿过期前的旧 `now` 放行了并发重放——**拿完行锁必须重新取当前时间**，再判宽限与过期。
@@ -215,8 +210,8 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 结合完整源码 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)，留意五项对齐 AG-UI 1.0 规范的关键设计与生产补全要点：
 1. **完整生命周期字段与事件成对闭合（L29–L34、L41–L59、L69–L82、L110–L121）**：`RUN_STARTED` 与 `RUN_FINISHED` 均携带必填 **`runId`**；工具返回时，一条内部 `tool_call_completed` 翻译为 **`TOOL_CALL_END`**（关闭调用）加 **`TOOL_CALL_RESULT`**（携带必填 **`messageId`** 与 `role: "tool"`，不再夹带非标准的 `isError` 字段）。
 2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L90–L98）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
-3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L342–L355 验证）。
-4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L357–L390 验证）。
+3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L358–L371 验证）。
+4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L373–L406 验证）。
 5. **最小化子集的生产补全**：真实生产环境部署 AG-UI 1.0 时，除上述子集外，还应补充配对的 `STEP_FINISHED`（与流式文本 `TEXT_MESSAGE_*` 事件）、在用户提交审批后显式下发 `STATE_DELTA` 将 `/pendingApproval` 清空为 `null`，并实现客户端到宿主的审批 HTTP POST 接口以及基于游标（如 `Last-Event-ID`）的断线重连重放。
 
 > **失效边界**：对于无 UI 界面的后台定时巡检、Webhook 自动工单分拣或离线批处理 Agent，引入 AG-UI 毫无收益，直接把事件写进 OTel Trace 与 `JsonlEventStore` 即可。
@@ -236,6 +231,9 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 | 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI** | **需要 AG-UI** | 标准化前后端事件流与 `STATE_DELTA`，摆脱手写私有流协议 [9] |
 
 一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 12 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
+
+> **2026 生态版本快照**
+> 本章确立的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验与结构化状态流，属于不随版本漂移的架构骨架；而 **MCP `2026-07-28`** 的具体请求头与错误码（`-32020` / `-32022`）、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP 与 AG-UI 1.0 的具体字段与生态归属，均属于 2026 年时间截面的协议快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。
 
 ---
 

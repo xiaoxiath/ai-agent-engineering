@@ -254,7 +254,7 @@ export function computePassPowerK(n: number, c: number, k: number): number {
 
 > **2026 生态版本快照**
 >
-> - **穿越周期的底层原理**：验收真实环境终态而非口述自称、区分能力评测与回归评测（及毕业棘轮）、三层 Grader 金字塔与人工盲标校准、用 `pass@k` / `pass^k` 刻画随机性、控制变量剥离 Model 与 Harness 混杂效应、物理隔离防评测作弊，以及四条反“假绿”门禁纪律，都不随榜单换代而过时。
+> - **长青的评测方法论**：验收真实环境终态而非口述自称、区分能力评测与回归评测（及毕业棘轮）、三层 Grader 金字塔与人工盲标校准、用 `pass@k` / `pass^k` 刻画随机性、控制变量剥离 Model 与 Harness 混杂效应、物理隔离防评测作弊，以及四条反“假绿”门禁纪律，不随榜单换代而过时。
 > - **2026 年末生态锚点**：本章引用的公开基准与饱和度观察锚定于 2026 年末公开状态——包括 SWE-bench Pro（41 个仓库、1,865 道长程难题）、Terminal-Bench（Harbor Framework 持续迭代至 2.0）、OSWorld、τ²-Bench 双控环境、BrowseComp，以及 Anthropic 2026 评测报告中记录的 Claude Opus 4.5 在 τ²-bench 的实证案例。榜单排名每季度都在洗牌，选型时请查阅最新排行榜并用自有私有集做最终裁决，完整一手出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---

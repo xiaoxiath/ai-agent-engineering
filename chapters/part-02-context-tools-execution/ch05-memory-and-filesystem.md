@@ -43,7 +43,7 @@
 2. **大产物卸载文件（Offloaded Outputs）**：把动辄上万字符的构建日志、API 返回或查询结果写盘，只把摘要与文件路径喂给模型。
 3. **可审阅长期记忆文件（Markdown / JSONL）**：以人类可读、可 `diff` 的文本格式沉淀跨会话事实、决策与偏好。
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：0 行框架代码搭本地优先个人助理的四条土规矩**
 >
 > 如果有人问我：“给自己搭一个每天真能用起来的个人工程助理，最少要写多少行框架代码？”我的答案是 **0 行**——一个普通本地目录、本地 `git init`、几份约定清楚的 Markdown，直接挂进日常编码 Agent 工作台就能跑。真正决定这套系统两周后是“越用越顺手”还是“长满过期垃圾”的，只有四条土规矩：
 > 1. **只记“判断与取舍”，绝不抄外部流水，绝不存会过期的派生值**：早年我图省事把日历日程、邮件往来同步抄进本地 Markdown，结果对方一改会议时间，本地副本立刻过期，Agent 拿着昨天的旧黄历乱提醒；往文件里写“离截止还剩 3 天”更蠢，睡一觉就成假数据。现在外部实时态一律按需只读现查，本地只记拍板原因、偏好和原始日期。
@@ -218,7 +218,7 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 1. **补齐记忆写门禁的“非法时间窗与自然过期”双端回归测试**：阅读 [memory-store.ts](../../code-examples/src/memory/memory-store.ts) 中的 `validateMemoryWrite`（L35–L60）与 `MarkdownMemoryStore.loadActive`（L83–L106），在 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts) 中追加两条断言：（a）传入格式非法的 `validUntil: "next-friday"`，确认写入阶段即被 fail-closed 拒绝；（b）同时写入一条已过期条目与一条仍有效条目，验证 `loadActive("2026-12-10T00:00:00Z")` 与 `exportMarkdown` 只保留未过期记录。在 `code-examples/` 下执行 `npm test` 确认全部通过。
 2. **复现 RRF “幽灵词法名次”陷阱并改进中文分词**：打开 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts)，先临时注释掉 `bm25Rank` 第 86 行的 `.filter((hit) => hit.score > 0)`，运行 `npm test` 观察 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L181–L203）中精确错误码 `40P01` 如何被零词法命中的泛泛文档反超（确认现象后立即还原）。接着针对 `tokenize`（L23–L29）在无空格中文长句上的词法盲区，尝试为中文字符序列补充 bigram 切分并写一条包含中文报错描述与错误码的混合召回对比测试。
-3. **10 分钟搭起你的 0 代码本地优先助理**：以 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md) 所在的模板目录为起点，复制到一个独立的本机私密目录并执行 `git init`（**切勿配置公开 `git remote`**），检查同目录 `CLAUDE.md` 的一行 `@AGENTS.md` 引用是否生效。填好 `NOW.md`（限 30 行内）与 `knowledge/profile.md`，用你常用的编码 Agent 跑两轮会话：第一轮测试纯概念问答时它是否克制不乱调外部查询工具，第二轮让它沉淀一条偏好并核查它是否正确标注了 `[explicit·YYYY-MM]` 或 `[inferred·YYYY-MM]`——一旦跑偏，立刻在 `AGENTS.md` 末尾追加一行纠偏记录。
+3. **15 分钟搭起你的 0 代码本地优先助理**：以 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md) 所在的模板目录为起点，复制到一个独立的本机私密目录并执行 `git init`（**切勿配置公开 `git remote`**），检查同目录 `CLAUDE.md` 的一行 `@AGENTS.md` 引用是否生效。填好 `NOW.md`（限 30 行内）与 `knowledge/profile.md`，用你常用的编码 Agent 跑两轮会话：第一轮测试纯概念问答时它是否克制不乱调外部查询工具，第二轮让它沉淀一条偏好并核查它是否正确标注了 `[explicit·YYYY-MM]` 或 `[inferred·YYYY-MM]`——一旦跑偏，立刻在 `AGENTS.md` 末尾追加一行纠偏记录。
 
 ---
 

@@ -89,16 +89,16 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 3. **`prefixHash` 是本地内容漂移检测器，真命中必须看服务端回执**：`prefixHash` 用 `"\0"` 分隔符把 `systemPrompt` 与序列化后的 `sortedTools` 一并做 SHA-256 指纹，供 `PrefixStabilityGuard` 在本地第一时间捕获“有人不小心塞进了时间戳或重排了工具”这类内容漂移并在单元测试或监控里拉红。但务必清醒：**本地 `cacheStable: true` 只说明发出去的内容没变，并不等同于服务端一定命中了缓存**（还受最小 Token 门槛、断点位置、TTL 过期与路由槽位影响）。真实缓存命中率必须以模型服务端返回的 `cacheReadTokens` 用量遥测为准——尤其要注意，本书 [types.ts](../../code-examples/src/core/types.ts)（`L17–L29`）将 `TokenUsage.inputTokens` 统一归一化为**含缓存读写的总输入 Token**（对齐 OpenAI `prompt_tokens` 与 OpenTelemetry GenAI 规范），而 Anthropic 原生 API 返回的 `input_tokens` **不含** `cache_read_input_tokens` 与 `cache_creation_input_tokens`，在 Provider 适配器里必须三者相加后再填入 `inputTokens`，否则缓存命中率与账单统计都会严重失真。
 4. **CJK 感知的本地启发式估算与生产预算边界**：中文字符在主流 BPE 分词器中往往远密于英文，简单按“字符数 / 3.5”会严重低估中文上下文体积。`estimateTokens`（`L22–L40`）将常见 CJK 及全角标点区间保守按约 **1 Token/字**计、其余拉丁字符与代码按约 **3.5 字符/Token**计，再给每条消息加上 6 Token 的角色封装开销。它明确定位为**发起调用前的零开销本地启发式估算**；在生产预算控制中，还必须把系统提示词、工具 Schema 体积以及输出 Token 预留（`maxTokens`）一并纳入总预算，或直接调用模型厂商提供的服务端 Token 计数接口（如 Anthropic `count_tokens`）做精确校验。
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：启动只读 3 个文件，把上下文预算锁在 3.5K Token 内**
 >
-> 我自己在本地跑零框架个人工程助理时，最痛的一次教训不是模型推理太弱，而是我一开始太“勤快”——把工作偏好、历史方案、长期决策和每天的流水笔记一股脑全塞进启动上下文。头两天它表现得无所不知，用到第二周就开始明显“串台失智”：拿着十天前已经否掉的旧方案一本正经往下推导，还把过期两周的待办当成今天要交的承诺，同时每次新会话起步就要吃掉一两万输入 Token，前缀还天天随流水变动把缓存打碎。
+> 我自己在本地跑零框架个人工程助理时，最痛的一次教训不是模型推理太弱，而是我一开始太“勤快”——把工作偏好、历史方案、长期决策和每天的流水笔记一股脑全塞进启动上下文。头两天它表现得无所不知，用到第二周就开始明显“上下文串台与遗忘”：拿着十天前已经否掉的旧方案一本正经往下推导，还把过期两周的待办当成今天要交的承诺，同时每次新会话起步就要吃掉一两万输入 Token，前缀还天天随流水变动把缓存打碎。
 >
 > 后来我狠下心给上下文立了三条硬预算，把整个本地工作区劈成三层（完整脱敏模板见 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md)）：
 > - **启动必读层（仅 3 个文件，严控在约 3.5K Token 内）**：每次新开会话只预读 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md)（静态守则与纠偏日志）、[NOW.md](../../code-examples/templates/local-first-assistant/NOW.md)（当周活跃焦点，做完即删）和 [knowledge/profile.md](../../code-examples/templates/local-first-assistant/knowledge/profile.md)（长期稳定的沟通与工程偏好）。
 > - **按需主题层（`memory/`）**：项目背景、历史架构取舍这类专题文档绝不默认预读，只有聊到对应主题时才由模型现读。
 > - **永不预读检索层（`daily/`）**：按日归档的原始记录永远不进启动窗口，真要回查某件事，直接让模型用 `grep` 按关键词精准捞取。
 >
-> 这套笨办法跑下来立竿见影：启动体积小而稳，多轮对话几乎全程稳吃 KV Cache 前缀命中；更关键的是，没有了过时流水在上下文中段制造干扰，Context Rot 带来的“串台失忆”几乎彻底消失了。
+> 这套笨办法跑下来立竿见影：启动体积小而稳，多轮对话几乎全程稳吃 KV Cache 前缀命中；更关键的是，没有了过时流水在上下文中段制造干扰，Context Rot 引发的上下文串台与遗忘明显缓解。
 
 ---
 

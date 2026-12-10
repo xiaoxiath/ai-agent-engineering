@@ -14,6 +14,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { runAgentLoop } from "../core/agent-loop.js";
 import { EventBus } from "../core/events.js";
 import { ScriptedModelProvider } from "../core/mock-provider.js";
@@ -283,7 +284,7 @@ export async function runEnterpriseRefundScenario(): Promise<{
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const out = await runEnterpriseRefundScenario();
   console.log(JSON.stringify(out, null, 2));
 }

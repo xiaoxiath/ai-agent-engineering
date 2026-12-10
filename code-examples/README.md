@@ -1,6 +1,6 @@
 # 配套 TypeScript 参考实现（Agent Harness）
 
-本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 6 个测试文件、共 **25 项自动化测试**（含真实本机 HTTP MCP 服务端、跨重启与真实子进程持久化测试）、3 个端到端演示、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 6 个测试文件、共 **27 项自动化测试**（含真实本机 HTTP MCP 服务端、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）、3 个端到端演示、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ## 快速开始
 
@@ -8,14 +8,14 @@
 cd code-examples
 npm install
 npm run typecheck       # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
-npm test                # 编译并运行全部 25 项自动化测试
+npm test                # 编译并运行全部 27 项自动化测试
 npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复与独立复验演示
 npm run demo:enterprise # 运行第 14 章企业级退款 HITL 磁盘重载 + 跨实例幂等演示
 npm run demo:mcp-lab    # 运行零 Mock 本地真实 HTTP MCP 服务端重启 + 安全暂存区审批实验
-npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（支持 --workspace / --port）
+npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（默认只读；支持 --workspace / --port）
 ```
 
-### 实测演示输出（Node.js v24.12.0，25/25 测试通过）
+### 实测演示输出（Node.js v24.12.0，27/27 测试通过）
 
 - `npm run demo:coding`：
 
@@ -76,13 +76,13 @@ npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（支�
 | 第 12 章 | `src/protocols/mcp-stateless-http.ts`, `src/protocols/mcp-http-server.ts`, `src/protocols/ag-ui-stream.ts` | MCP `2026-07-28` 无状态 Streamable HTTP Handler（`-32020` / `-32022`）、零 Mock 回环 `node:http` MCP 服务端（防 DNS 重绑定 + 1 MiB 体积上限）与 `fetch` 客户端、AG-UI SSE 事件适配器 |
 | 第 13 章 | `src/examples/coding-agent-demo.ts` | Coding Agent 离线闭环演示：确定性脚本模型驱动真实工作区工具、`write_local` 沙箱测试与循环外独立终态验证 |
 | 第 14 章 | `src/examples/enterprise-agent-demo.ts`, `src/examples/local-hygiene-mcp-demo.ts`, `src/examples/mcp-server-cli.ts` | 企业退款 HITL + 跨实例幂等演示；零 Mock 本地工作区安全体检与 `_to-clean/` 暂存区审批（真实 HTTP 服务端重启 + 工具指纹复核 + 幂等重放）及独立 CLI 服务端 |
-| 模板与基础设施 | `templates/local-first-assistant/`, `infra/docker-compose.yml`, `infra/schema.sql` | 0 代码本地优先 Markdown 个人工程助理模板（`AGENTS.md` / `@AGENTS.md` / `🔒` 隐私分层）；可选 PostgreSQL 17 持久执行与 `lease_epoch` 租约围栏参考建表 |
+| 模板与基础设施 | `templates/local-first-assistant/`, `infra/docker-compose.yml`, `infra/schema.sql`, `infra/02-init-app-role.sh` | 0 代码本地优先 Markdown 个人工程助理模板（`AGENTS.md` / `@AGENTS.md` / `🔒` 隐私分层）；可选 PostgreSQL 17 持久执行、非超级用户运行时角色 `agent_app` 与 `lease_epoch` 租约围栏参考建表 |
 
 ## 边界声明（Scope Boundaries）
 
 本目录定位为**零依赖本地教学与参考 Harness**：
 
-- 全部 25 项测试与 3 个 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志、原子检查点、**真实 OS 子进程重启**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用。
+- 全部 27 项测试与 3 个 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志、原子检查点、**真实 OS 子进程重启**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用。
 - `LocalRestrictedSandbox` 仅为受信任仓库下的本机受限子进程封装，**并非操作系统/多租户安全隔离边界**；`ProgrammaticToolBridge` 为进程内桥接抽象。
 - 面向多租户生产上线时，须沿相同接口替换为：**真实 LLM API**（可从内置 `OpenAICompatibleProvider` 或官方 SDK 起步）、**硬件/用户态内核沙箱**（Firecracker / E2B / gVisor）、**分布式持久执行后端**（PostgreSQL + DBOS / Temporal / Restate），以及**官方 MCP 与 OpenTelemetry SDK**。
 

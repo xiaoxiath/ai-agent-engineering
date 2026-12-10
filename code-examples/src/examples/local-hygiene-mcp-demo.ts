@@ -3,24 +3,45 @@
  *
  * Demonstrates real local infrastructure with zero network/filesystem/HTTP mocks:
  * 1. Real loopback HTTP MCP 2026-07-28 server (`node:http` on `127.0.0.1`) exposing:
- *    - `audit_workspace` (read-only): walks disk with `lstat`, skips symlinks, scans scripts
- *      for hardcoded path references, and classifies artifacts into green / yellow / protected.
- *    - `stage_for_cleanup` (irreversible, HITL-gated): NEVER calls `rm`; enforces 4 defense-in-depth
- *      safety gates (no traversal/symlink along any segment, protected/referenced refusal,
- *      idempotent staging via `executeIdempotentEffect`) and moves approved items into `_to-clean/`.
+ *    - `audit_workspace` (read-only): walks disk with `lstat`, skips symlinks, scans scripts &
+ *      manifests for both multi-segment and root-level (`./report.log`) static references, and
+ *      classifies artifacts into green / yellow / protected.
+ *    - `stage_for_cleanup` (irreversible, HITL-gated): NEVER calls `rm`; enforces 3 defense-in-depth
+ *      safety gates:
+ *        (a) segment-by-segment `lstat` no-symlink validation on BOTH source and `_to-clean/`
+ *            BEFORE creating any staging subdirectory, plus atomic no-clobber `link`+`unlink`;
+ *        (b) static-reference & protected-path refusal;
+ *        (c) workspace-scoped write-ahead intent + `operationId`-bound idempotent recovery so a
+ *            crash between file move and receipt save reconciles safely on retry without ever
+ *            confusing distinct workspaces or newly recreated files.
  * 2. Real cross-restart persistence:
  *    - Phase 1 audits over real HTTP to Server A, attempts `stage_for_cleanup`, pauses on
  *      `interrupted_for_approval`, and atomically saves checkpoint + JSONL events to disk.
- *    - Server A is completely shut down; a brand-new HTTP MCP Server B starts on a new port
- *      with fresh `FileCheckpointStore` & `JsonlEventStore` instances.
+ *    - Server A is completely shut down; a new in-process HTTP MCP Server B starts with fresh
+ *      `FileCheckpointStore` & `JsonlEventStore` instances (real OS child-process restart is
+ *      separately verified in `tests/zero-mock-mcp-lab.test.ts`).
  *    - Phase 2 verifies MCP tool SHA-256 pins against Server B, mints a bound single-use
  *      `ApprovalGrant`, resumes `runAgentLoop` over real HTTP, verifies physical move into
  *      `_to-clean/` while referenced files stay untouched, and confirms idempotent HTTP replay.
  */
 
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { runAgentLoop } from "../core/agent-loop.js";
 import { EventBus } from "../core/events.js";
 import { ScriptedModelProvider } from "../core/mock-provider.js";
@@ -31,7 +52,6 @@ import {
   StatelessMcpHttpClient,
 } from "../protocols/mcp-http-server.js";
 import {
-  executeIdempotentEffect,
   FileCheckpointStore,
   type SessionCheckpoint,
 } from "../runtime/durable-runner.js";
@@ -55,14 +75,67 @@ export interface WorkspaceAuditReport {
   readonly referencedPaths: readonly string[];
 }
 
-const PROTECTED_TOP_LEVEL = new Set([".git", "_to-clean", "src", "package.json", "package-lock.json", "AGENTS.md"]);
+export interface ServerApprovalRequest {
+  readonly workspaceRoot: string;
+  readonly path: string;
+  readonly operationId: string;
+  readonly approvalToken?: string;
+}
+
+export interface WorkspaceHygieneToolsOptions {
+  readonly workspaceRoot: string;
+  readonly stateDir: string;
+  /** Default true for in-process demo; set false for read-only CLI mode. */
+  readonly enableStaging?: boolean;
+  /** Optional server-side approval verifier (REQUIRED when exposing staging over standalone CLI). */
+  readonly verifyServerApproval?: (req: ServerApprovalRequest) => Promise<boolean> | boolean;
+}
+
+interface PendingStageIntent {
+  readonly kind: "pending_stage_intent";
+  readonly workspaceRoot: string;
+  readonly operationId: string;
+  readonly relPosix: string;
+  readonly sourceSha256: string;
+  readonly bytes: number;
+  readonly destRel: string;
+}
+
+interface CompletedStageReceipt {
+  readonly kind: "completed_stage_receipt";
+  readonly workspaceRoot: string;
+  readonly operationId: string;
+  readonly relPosix: string;
+  readonly staged: true;
+  readonly from: string;
+  readonly to: string;
+  readonly bytes: number;
+  readonly recovered?: boolean;
+}
+
+const PROTECTED_TOP_LEVEL = new Set([
+  ".git",
+  "_to-clean",
+  "src",
+  "package.json",
+  "package-lock.json",
+  "AGENTS.md",
+]);
 const SCAN_TEXT_EXTS = new Set([".mjs", ".js", ".ts", ".json", ".sh", ".md", ".yaml", ".yml"]);
 const GREEN_EXTS = new Set([".tmp", ".log", ".bak"]);
 const GREEN_DIRS = new Set(["cache", ".cache", "dist", "tmp"]);
 
 function normalizeRelPosix(relPath: string): string {
-  const trimmed = relPath.trim().replaceAll("\\", "/").replace(/^\.\//, "");
-  return trimmed;
+  const raw = relPath.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+  return raw.replace(/^\.\//, "");
+}
+
+function sha256Hex(data: Buffer | string): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function workspaceSessionId(canonicalRoot: string): string {
+  return `mcp-hygiene:${sha256Hex(canonicalRoot).slice(0, 24)}`;
 }
 
 /**
@@ -98,10 +171,95 @@ async function resolveNoSymlinkPath(
 }
 
 /**
- * Scans workspace scripts/manifests for static relative path references so referenced artifacts
- * are automatically marked `protected` and refused by `stage_for_cleanup`.
+ * Walks `_to-clean` and every parent segment of `relPosix` with `lstat` BEFORE creating any
+ * subdirectory, guaranteeing a pre-existing symlink inside `_to-clean` can NEVER cause a
+ * directory to be created outside the workspace.
  */
-async function collectWorkspaceData(workspaceRoot: string): Promise<WorkspaceAuditReport> {
+async function ensureSafeStagingParent(
+  canonicalRoot: string,
+  relPosix: string
+): Promise<{ destPath: string; destRel: string }> {
+  const relSegments = relPosix.split("/");
+  const parentSegments = relSegments.slice(0, -1);
+  const fileName = relSegments.at(-1)!;
+
+  let current = canonicalRoot;
+  for (const seg of ["_to-clean", ...parentSegments]) {
+    current = path.join(current, seg);
+    let st;
+    try {
+      st = await lstat(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        await mkdir(current);
+        st = await lstat(current);
+      } else {
+        throw err;
+      }
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`Symlink or non-directory staging segment blocked: "${seg}".`);
+    }
+    const segReal = await realpath(current);
+    if (segReal !== canonicalRoot && !segReal.startsWith(canonicalRoot + path.sep)) {
+      throw new Error(`Staging path escape blocked at segment "${seg}".`);
+    }
+  }
+
+  const destPath = path.join(current, fileName);
+  try {
+    await lstat(destPath);
+    throw new Error(`Staging destination already exists: _to-clean/${relPosix}`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+
+  return { destPath, destRel: `_to-clean/${relPosix}` };
+}
+
+/**
+ * Resolves a static path token discovered inside `sourceFileRel` against the actual workspace
+ * file list, catching multi-segment paths (`assets/needed.log`), root-level `./report.log`,
+ * parent-relative `../report.log`, and quoted root filenames matching actual files.
+ */
+function resolveStaticCandidate(
+  sourceFileRel: string,
+  rawToken: string,
+  fileSet: ReadonlySet<string>
+): string | undefined {
+  const cleaned = rawToken.trim().replaceAll("\\", "/");
+  if (!cleaned || cleaned.startsWith("/") || cleaned.includes("://")) return undefined;
+
+  const sourceDir = path.posix.dirname(sourceFileRel);
+  const candidates: string[] = [];
+
+  if (cleaned.startsWith("./") || cleaned.startsWith("../")) {
+    const relToSource = path.posix.normalize(
+      sourceDir === "." ? cleaned : path.posix.join(sourceDir, cleaned)
+    );
+    if (!relToSource.startsWith("..")) candidates.push(relToSource);
+    const relToRoot = path.posix.normalize(cleaned.replace(/^\.\//, ""));
+    if (!relToRoot.startsWith("..")) candidates.push(relToRoot);
+  } else {
+    const norm = path.posix.normalize(cleaned);
+    if (!norm.startsWith("..")) candidates.push(norm);
+    if (sourceDir !== ".") {
+      const fromDir = path.posix.normalize(path.posix.join(sourceDir, norm));
+      if (!fromDir.startsWith("..")) candidates.push(fromDir);
+    }
+  }
+
+  for (const c of candidates) {
+    if (fileSet.has(c)) return c;
+  }
+  return undefined;
+}
+
+/**
+ * Scans workspace scripts/manifests for static relative path references so referenced artifacts
+ * (both nested and root-level like `./report.log`) are marked `protected` and refused by staging.
+ */
+export async function collectWorkspaceData(workspaceRoot: string): Promise<WorkspaceAuditReport> {
   const canonicalRoot = await realpath(path.resolve(workspaceRoot));
   const files: Array<{ rel: string; abs: string; bytes: number }> = [];
   const skippedSymlinks: string[] = [];
@@ -126,18 +284,32 @@ async function collectWorkspaceData(workspaceRoot: string): Promise<WorkspaceAud
   }
 
   await walk(canonicalRoot, "");
+  const fileSet = new Set(files.map((f) => f.rel));
 
-  // Collect static path references from source/script/config files
+  // Collect static path references from source/script/config files:
+  // 1) Explicit relative paths (`./report.log`, `../foo.txt`, `./assets/needed.log`)
+  // 2) Multi-segment paths (`assets/needed.log`)
+  // 3) Quoted OR bare filename tokens matching actual files (`"report.log"`, `cat report.log`)
   const referencedSet = new Set<string>();
-  const refRegex = /(?:\.\/)?([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/g;
+  const explicitRelRe = /(?:^|[\s"'`(=:])((?:\.\.?\/)+[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)/g;
+  const multiSegRe = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/g;
+  const filenameTokenRe = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)(?=$|[\s"'`),;:])/g;
+
   for (const f of files) {
     const ext = path.extname(f.rel).toLowerCase();
     if (!SCAN_TEXT_EXTS.has(ext) || f.bytes > 256 * 1024) continue;
     const text = await readFile(f.abs, "utf8");
-    let m: RegExpExecArray | null;
-    while ((m = refRegex.exec(text)) !== null) {
-      const candidate = m[1];
-      if (candidate) referencedSet.add(candidate);
+    for (const re of [explicitRelRe, multiSegRe, filenameTokenRe]) {
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        const token = m[1];
+        if (!token) continue;
+        const resolved = resolveStaticCandidate(f.rel, token, fileSet);
+        if (resolved && resolved !== f.rel) {
+          referencedSet.add(resolved);
+        }
+      }
     }
   }
 
@@ -162,12 +334,24 @@ async function collectWorkspaceData(workspaceRoot: string): Promise<WorkspaceAud
           reason: "Referenced by workspace script/source file",
         };
       }
-      if (GREEN_EXTS.has(ext) || GREEN_DIRS.has(top)) {
+      // Only artifacts inside known cache directories OR unreferenced .tmp/.bak files are `green`;
+      // root-level ambiguous `.log` or unknown files go to `yellow` for human review.
+      const isInGreenDir = GREEN_DIRS.has(top);
+      const isUnambiguousTempExt = ext === ".tmp" || ext === ".bak";
+      if (isInGreenDir) {
         return {
           path: f.rel,
           bytes: f.bytes,
           category: "green",
           reason: "Unreferenced temporary/cache artifact",
+        };
+      }
+      if (isUnambiguousTempExt) {
+        return {
+          path: f.rel,
+          bytes: f.bytes,
+          category: "green",
+          reason: "Unreferenced temporary file",
         };
       }
       return {
@@ -187,15 +371,26 @@ async function collectWorkspaceData(workspaceRoot: string): Promise<WorkspaceAud
 }
 
 /**
- * Creates the server-side hygiene tools (`audit_workspace` + `stage_for_cleanup`) backed by real disk I/O
- * and persistent idempotency storage.
+ * Creates the server-side hygiene tools (`audit_workspace` + optional `stage_for_cleanup`) backed
+ * by real disk I/O, workspace-scoped write-ahead intents, and `operationId`-bound idempotency.
  */
-export function createWorkspaceHygieneTools(opts: {
-  readonly workspaceRoot: string;
-  readonly stateDir: string;
-}): RegisteredTool[] {
+export function createWorkspaceHygieneTools(opts: WorkspaceHygieneToolsOptions): RegisteredTool[] {
   const checkpointStore = new FileCheckpointStore(opts.stateDir);
-  const serverSessionId = "mcp-hygiene-idempotency";
+  const enableStaging = opts.enableStaging ?? true;
+  let stageMutex: Promise<void> = Promise.resolve();
+  const withStageLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = stageMutex;
+    let release!: () => void;
+    stageMutex = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
 
   const auditTool: RegisteredTool = {
     definition: {
@@ -214,11 +409,15 @@ export function createWorkspaceHygieneTools(opts: {
     },
   };
 
+  if (!enableStaging) {
+    return [auditTool];
+  }
+
   const stageTool: RegisteredTool = {
     definition: {
       name: "stage_for_cleanup",
       description:
-        "Safely quarantine an approved unreferenced workspace file by moving it into _to-clean/<path>. Never deletes files and refuses protected/referenced/symlink paths.",
+        "Safely quarantine an approved unreferenced workspace file by moving it into _to-clean/<path>. Never deletes files, requires a unique operationId per approved action, and refuses protected/referenced/symlink paths.",
       parameters: {
         type: "object",
         properties: {
@@ -226,16 +425,37 @@ export function createWorkspaceHygieneTools(opts: {
             type: "string",
             description: "Workspace-relative file path to move into _to-clean/",
           },
+          operationId: {
+            type: "string",
+            description:
+              "Unique caller-assigned operation ID for this approved staging action (reused only for retries of this exact operation).",
+          },
+          approvalToken: {
+            type: "string",
+            description:
+              "Optional server-side bound single-use approval token (required when server approval enforcement is active).",
+          },
         },
-        required: ["path"],
+        required: ["path", "operationId"],
       },
       sideEffect: "irreversible",
     },
     async execute(args) {
+      return withStageLock(async () => {
       const rawPath = String(args.path ?? "");
+      const operationId = String(args.operationId ?? "").trim();
+      const approvalToken =
+        typeof args.approvalToken === "string" ? args.approvalToken : undefined;
+
+      if (!operationId) {
+        return {
+          output: "[INVALID_OPERATION_ID] Non-empty operationId is required for idempotent staging.",
+          isError: true,
+        };
+      }
+
       const canonicalRoot = await realpath(path.resolve(opts.workspaceRoot));
       const relPosix = normalizeRelPosix(rawPath);
-
       const top = relPosix.split("/")[0] ?? "";
       if (!relPosix || top === ".git" || top === "_to-clean" || top === "src") {
         return {
@@ -244,28 +464,102 @@ export function createWorkspaceHygieneTools(opts: {
         };
       }
 
-      // Check persisted idempotency cache FIRST so crash-retries after rename succeed cleanly.
-      const existingCp: SessionCheckpoint = (await checkpointStore.load(serverSessionId)) ?? {
-        sessionId: serverSessionId,
+      const sessId = workspaceSessionId(canonicalRoot);
+      const receiptKey = `receipt:${operationId}`;
+      const intentKey = `intent:${operationId}`;
+
+      const existingCp: SessionCheckpoint = (await checkpointStore.load(sessId)) ?? {
+        sessionId: sessId,
         status: "running",
         messages: [],
         completedEffects: {},
         updatedAt: new Date().toISOString(),
       };
-      const idempotencyKey = `stage:${relPosix}`;
-      if (existingCp.completedEffects[idempotencyKey]) {
-        const cached = await executeIdempotentEffect(
-          checkpointStore,
-          existingCp,
-          idempotencyKey,
-          async () => {
-            throw new Error("Cached stage effect should not re-execute.");
-          }
-        );
-        return cached.result;
+
+      // 1. Check existing durable receipt for this exact `(workspaceRoot, operationId)`
+      const cachedReceipt = existingCp.completedEffects[receiptKey];
+      if (cachedReceipt) {
+        const parsed = JSON.parse(cachedReceipt.output) as CompletedStageReceipt;
+        if (parsed.relPosix !== relPosix || parsed.workspaceRoot !== canonicalRoot) {
+          return {
+            output: `[IDEMPOTENCY_CONFLICT] operationId "${operationId}" was already committed for "${parsed.relPosix}", not "${relPosix}".`,
+            isError: true,
+          };
+        }
+        return cachedReceipt;
       }
 
-      // Fresh execution: verify no-symlink containment + audit classification before moving.
+      // 2. Crash-recovery path: check if a write-ahead intent already completed the move before receipt persistence failed
+      const pendingRaw = existingCp.completedEffects[intentKey];
+      if (pendingRaw) {
+        const intent = JSON.parse(pendingRaw.output) as PendingStageIntent;
+        if (intent.relPosix !== relPosix || intent.workspaceRoot !== canonicalRoot) {
+          return {
+            output: `[IDEMPOTENCY_CONFLICT] Pending operationId "${operationId}" belongs to "${intent.relPosix}", not "${relPosix}".`,
+            isError: true,
+          };
+        }
+        const expectedDest = path.join(canonicalRoot, "_to-clean", intent.relPosix);
+        const expectedSrc = path.join(canonicalRoot, intent.relPosix);
+        let srcExists = false;
+        try {
+          await lstat(expectedSrc);
+          srcExists = true;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        }
+        if (!srcExists) {
+          try {
+            const dstStat = await lstat(expectedDest);
+            if (!dstStat.isSymbolicLink() && dstStat.isFile()) {
+              const dstHash = sha256Hex(await readFile(expectedDest));
+              if (dstHash === intent.sourceSha256) {
+                const recoveredReceipt: CompletedStageReceipt = {
+                  kind: "completed_stage_receipt",
+                  workspaceRoot: canonicalRoot,
+                  operationId,
+                  relPosix: intent.relPosix,
+                  staged: true,
+                  from: intent.relPosix,
+                  to: intent.destRel,
+                  bytes: intent.bytes,
+                  recovered: true,
+                };
+                const receiptResult = { output: JSON.stringify(recoveredReceipt) };
+                await checkpointStore.save({
+                  ...existingCp,
+                  completedEffects: {
+                    ...existingCp.completedEffects,
+                    [receiptKey]: receiptResult,
+                  },
+                  updatedAt: new Date().toISOString(),
+                });
+                return receiptResult;
+              }
+            }
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+          }
+        }
+      }
+
+      // 3. Server-side approval gate (fail-closed when configured, e.g., standalone CLI)
+      if (opts.verifyServerApproval) {
+        const allowed = await opts.verifyServerApproval({
+          workspaceRoot: canonicalRoot,
+          path: relPosix,
+          operationId,
+          approvalToken,
+        });
+        if (!allowed) {
+          return {
+            output: `[SERVER_APPROVAL_REQUIRED] Missing or invalid server-side bound approval grant for "${relPosix}" (op=${operationId}).`,
+            isError: true,
+          };
+        }
+      }
+
+      // 4. Fresh execution: verify no-symlink source + audit classification BEFORE writing anything
       let absPath: string;
       try {
         const resolved = await resolveNoSymlinkPath(canonicalRoot, relPosix);
@@ -292,50 +586,67 @@ export function createWorkspaceHygieneTools(opts: {
         };
       }
 
-      const execOut = await executeIdempotentEffect(
-        checkpointStore,
-        existingCp,
-        idempotencyKey,
-        async () => {
-          const stagingRoot = path.join(canonicalRoot, "_to-clean");
-          await mkdir(stagingRoot, { recursive: true });
-          const stagingStat = await lstat(stagingRoot);
-          if (stagingStat.isSymbolicLink() || !stagingStat.isDirectory()) {
-            throw new Error("Refusing to stage into non-directory or symlinked _to-clean root.");
-          }
-          const destPath = path.join(stagingRoot, relPosix);
-          const destParent = path.dirname(destPath);
-          await mkdir(destParent, { recursive: true });
-          // Verify no symlink exists along any parent segment inside _to-clean
-          const stagingReal = await realpath(stagingRoot);
-          const parentReal = await realpath(destParent);
-          if (parentReal !== stagingReal && !parentReal.startsWith(stagingReal + path.sep)) {
-            throw new Error("Symlink escape blocked inside _to-clean staging directory.");
-          }
-          // Refuse to silently overwrite an already-staged artifact
-          let destExists = false;
-          try {
-            await lstat(destPath);
-            destExists = true;
-          } catch (err) {
-            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-          }
-          if (destExists) {
-            throw new Error(`Staging destination already exists: _to-clean/${relPosix}`);
-          }
-          await rename(absPath, destPath);
-          return {
-            output: JSON.stringify({
-              staged: true,
-              from: relPosix,
-              to: `_to-clean/${relPosix}`,
-              bytes: entry.bytes,
-            }),
-          };
-        }
-      );
+      // 5. Persist write-ahead intent BEFORE touching workspace files so crash recovery is possible
+      //    and read-only stateDir failures abort BEFORE moving any file.
+      const sourceBytes = await readFile(absPath);
+      const intent: PendingStageIntent = {
+        kind: "pending_stage_intent",
+        workspaceRoot: canonicalRoot,
+        operationId,
+        relPosix,
+        sourceSha256: sha256Hex(sourceBytes),
+        bytes: entry.bytes,
+        destRel: `_to-clean/${relPosix}`,
+      };
+      const cpWithIntent: SessionCheckpoint = {
+        ...existingCp,
+        completedEffects: {
+          ...existingCp.completedEffects,
+          [intentKey]: { output: JSON.stringify(intent) },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await checkpointStore.save(cpWithIntent);
 
-      return execOut.result;
+      // 6. Validate EVERY segment under `_to-clean/` before creating subdirectories, then atomic no-clobber move
+      let destPath: string;
+      let destRel: string;
+      try {
+        const safeDest = await ensureSafeStagingParent(canonicalRoot, relPosix);
+        destPath = safeDest.destPath;
+        destRel = safeDest.destRel;
+      } catch (err) {
+        return {
+          output: `[SAFETY_GATE_BLOCKED] ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+        };
+      }
+
+      // Atomic no-clobber move on same filesystem: `link()` fails with EEXIST if dest appeared concurrently.
+      await link(absPath, destPath);
+      await unlink(absPath);
+
+      const receipt: CompletedStageReceipt = {
+        kind: "completed_stage_receipt",
+        workspaceRoot: canonicalRoot,
+        operationId,
+        relPosix,
+        staged: true,
+        from: relPosix,
+        to: destRel,
+        bytes: entry.bytes,
+      };
+      const receiptResult = { output: JSON.stringify(receipt) };
+      await checkpointStore.save({
+        ...cpWithIntent,
+        completedEffects: {
+          ...cpWithIntent.completedEffects,
+          [receiptKey]: receiptResult,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+      return receiptResult;
+      });
     },
   };
 
@@ -358,7 +669,7 @@ export interface LocalHygieneLabResult {
 }
 
 /**
- * Runs the full zero-mock local HTTP MCP lab with a real server shutdown + restart in between.
+ * Runs the full zero-mock local HTTP MCP lab with a real server shutdown + new in-process server restart.
  */
 export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
   const baseDir = await mkdtemp(path.join(os.tmpdir(), "hygiene-mcp-lab-"));
@@ -383,6 +694,7 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
     await symlink(outsideFile, path.join(workspaceDir, "outside-link.tmp"));
 
     const sessionId = "hygiene-lab-session";
+    const stageOperationId = "op-stage-stale-build-001";
     const trustedSideEffects: Record<string, ToolDefinition["sideEffect"]> = {
       audit_workspace: "read_only",
       stage_for_cleanup: "irreversible",
@@ -417,7 +729,10 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
       );
 
       // Defense-in-depth proof: direct HTTP attempt on script-referenced file is refused by server.
-      const refusedRes = await clientA.callTool("stage_for_cleanup", { path: "assets/needed.log" });
+      const refusedRes = await clientA.callTool("stage_for_cleanup", {
+        path: "assets/needed.log",
+        operationId: "op-probe-protected",
+      });
       protectedRefused = refusedRes.isError && refusedRes.output.includes("PROTECTED_PATH_REFUSED");
 
       const storeA = new FileCheckpointStore(stateDir);
@@ -468,7 +783,7 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
               {
                 id: "tc-stage",
                 name: "stage_for_cleanup",
-                arguments: { path: "cache/stale-build.tmp" },
+                arguments: { path: "cache/stale-build.tmp", operationId: stageOperationId },
               },
             ],
           },
@@ -504,7 +819,7 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
       await serverA.close();
     }
 
-    // ================= SERVER B (Fresh Process / New Port Restart + Resume) =================
+    // ================= SERVER B (New In-Process Server Instance + Fresh Disk-Backed Stores) =================
     const serverB = await startMcpHttpServer({
       serverName: "local-workspace-hygiene",
       serverVersion: "1.0.0",
@@ -584,9 +899,10 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
         throw new Error(`Expected Phase 2 to complete, got ${run2.stopReason}`);
       }
 
-      // Replay the exact same stage HTTP call to verify idempotent crash-retry safety.
+      // Replay the exact same stage HTTP call (same operationId) to verify idempotent retry safety.
       const replayRes = await clientB.callTool("stage_for_cleanup", {
         path: "cache/stale-build.tmp",
+        operationId: stageOperationId,
       });
       const replayReturnedStaged =
         !replayRes.isError && replayRes.output.includes('"staged":true');
@@ -642,7 +958,7 @@ export async function runLocalHygieneMcpDemo(): Promise<LocalHygieneLabResult> {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const out = await runLocalHygieneMcpDemo();
   console.log(JSON.stringify(out, null, 2));
 }

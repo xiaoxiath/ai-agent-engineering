@@ -200,7 +200,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 | **同步结对轨道** | IDE / CLI 经由 **ACP**（stdio JSON-RPC 2.0）[17] 实时流式交互 | 本地 **Git Worktree**（[worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts)）+ `LocalRestrictedSandbox`（[sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts)） | 实时 Diff 预览、审批弹窗与本地编译/单测验证，通过后提交本地 Commit 或 PR |
 | **异步后台轨道** | Issue、CI 失败或线上告警 Webhook 触发后台任务队列 | 云端 **Firecracker MicroVM**（E2B [14][18]）或弹性容器 / VM 沙箱（Daytona [19]） | 独立运行编译、架构 Lint、隐藏单测与 Diff 策略扫描；未通过则回传日志继续修复，通过后提交附复现命令与测试证据的 PR 交人工 Review 合并 |
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：从 Pi × T3 Code 的“外重内轻”到交互软件的循环外感知**
 >
 > **开源工业双层对照（Pi × T3 Code）与交互/视觉类 Coding Agent 的循环外真实感知**
 >

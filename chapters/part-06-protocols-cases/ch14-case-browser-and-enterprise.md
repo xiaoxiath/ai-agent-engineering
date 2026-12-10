@@ -161,17 +161,15 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
   - **Phase 1 共 9 条审计事件 → 9 帧 AG-UI 1.0 SSE**：`run_started`（展开为 `RUN_STARTED` + `STATE_SNAPSHOT` 共 2 帧）、`step_started`×2（2 帧）、`model_responded`×2（仅内部记账审计，0 帧）、`tool_call_started`（`TOOL_CALL_START` 1 帧）、`tool_call_completed`（展开为 `TOOL_CALL_END` + `TOOL_CALL_RESULT` 共 2 帧）、`tool_call_blocked`（`/pendingApproval` `STATE_DELTA` 1 帧）、`run_finished`（`RUN_FINISHED` 1 帧，由 `createAgUiTranslator` 附带 AG-UI 1.0 `outcome: { type: "interrupt", interrupts: [...] }`）；
   - **Phase 2 共 8 条审计事件 → 8 帧 AG-UI 1.0 SSE**：`run_started`（2 帧：`RUN_STARTED` + `STATE_SNAPSHOT`）、`step_started`×2（2 帧）、`model_responded`×2（0 帧）、`tool_call_started`（已批准的 `issue_refund`，1 帧）、`tool_call_completed`（2 帧：`TOOL_CALL_END` + `TOOL_CALL_RESULT`）、`run_finished`（1 帧，`outcome: { type: "success" }`）。两阶段合计仍精确保持 `storedEvents: 17`、`agUiFrames: 17` 与 `finalCheckpointStatus: "completed"`。
 
-> **一线手记（Keith）**
->
-> **把 HITL 审批与幂等搬过真实 HTTP 重启边界（零 Mock 实战进阶）**
+> **一线手记（Keith）：把 HITL 审批与幂等搬过真实 HTTP 重启边界（零 Mock 实战进阶）**
 >
 > `enterprise-agent-demo.ts` 已经把磁盘检查点、强绑定审批和幂等重放串成了闭环，但它还在单进程里用内存回调模拟外部支付。很多团队一上线才发现：真正把系统扯碎的，是跨网络进程重启那一瞬间的状态裂缝。为了让你在本机零外部依赖也能亲手踩过这条真实边界，我在配套仓库里专门补了一套零 Mock 本地实验 `npm run demo:mcp-lab`（[local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts)），把整条 HITL + 幂等链路直接搬过真实的 `127.0.0.1` HTTP MCP 重启边界：
-> 1. **服务端 A 只读体检 + 敏感暂存暂停**：先经真实 HTTP 调起只读的 `audit_workspace`，自动跳过指向工作区外的符号链接 `outside-link.tmp`，并扫描源码引用把 `assets/needed.log` 标为受保护路径（直连试图动它直接返回 `PROTECTED_PATH_REFUSED`）；当模型请求把过期缓存 `cache/stale-build.tmp` 移入 `_to-clean/` 暂存区（绝不直接调用 `rm`）时，`stage_for_cleanup` 触发 `interrupted_for_approval`，原子落盘检查点与 JSONL 事件流。
-> 2. **彻底关停服务端 A，换新端口拉起服务端 B**：直接 `serverA.close()` 断掉旧服务，用全新端口启动服务端 B 并新建磁盘存储实例重载检查点——模拟的正是真实生产里“审批人去吃了个午饭，期间后端 Pod 滚了一次版、地址和内存全换了”的残酷常态。
-> 3. **重启窗口防 Rug Pull + 验签审批恢复**：在把人类签发的一次性绑定 `ApprovalGrant` 喂回循环之前，宿主先拿 `ToolPinRegistry` 重新核验服务端 B 暴露工具的 SHA-256 指纹，确认重启前后工具定义一字未改；随后穿过 `runAgentLoop` 与 `createPolicyHook` 走真实 HTTP 完成安全暂存，核验 `cache/stale-build.tmp` 已安全进入 `_to-clean/` 而受保护文件纹丝未动。
-> 4. **同款 HTTP 幂等重放验收**：紧接着故意把完全相同的 `stage_for_cleanup` HTTP 请求再打一遍给服务端 B——因为服务端已用磁盘幂等记录缓存了 `stage:cache/stale-build.tmp`，重放直接返回原始成功结果，既不会因为源文件已移走而报错，也不会二次移动或覆盖暂存区。
+> 1. **服务端 A 只读体检 + 敏感暂存暂停**：先经真实 HTTP 调起只读的 `audit_workspace`，自动跳过指向工作区外的符号链接 `outside-link.tmp`，并扫描源码与配置引用（涵盖目录路径与根目录 `./report.log`）把受引用文件标为受保护路径（直连试图动它直接返回 `PROTECTED_PATH_REFUSED`）；当模型请求把过期缓存 `cache/stale-build.tmp` 移入 `_to-clean/` 暂存区（绝不直接调用 `rm`）时，`stage_for_cleanup` 触发 `interrupted_for_approval`，原子落盘检查点与 JSONL 事件流。
+> 2. **彻底关停服务端 A，拉起全新服务端 B 实例并磁盘重载**：直接 `serverA.close()` 断掉旧服务，在同一演示进程内另起全新的 HTTP 服务端 B 实例与新磁盘存储实例重载检查点（真实跨操作系统子进程重启持久化则在 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 中独立拉起子 `node` 进程验证）——模拟的正是真实生产里“审批人去吃了个午饭，期间后端 Pod 滚了一次版、地址和内存全换了”的残酷常态。
+> 3. **重启窗口防 Rug Pull + 验签审批恢复**：在把人类签发的一次性绑定 `ApprovalGrant` 喂回循环之前，宿主先拿 `ToolPinRegistry` 重新核验服务端 B 暴露工具的 SHA-256 指纹，确认重启前后工具定义一字未改；随后穿过 `runAgentLoop` 与 `createPolicyHook` 走真实 HTTP 完成写前意图落盘与原子无覆盖暂存（`link` + `unlink`），核验 `cache/stale-build.tmp` 已安全进入 `_to-clean/` 而受保护文件纹丝未动。
+> 4. **按工作区隔离 + `operationId` 绑定的幂等重放与崩溃恢复**：紧接着把完全相同 `operationId` 的 `stage_for_cleanup` HTTP 请求再打一遍给服务端 B——服务端用“规范化工作区路径 + `operationId`”隔离持久化回执（并在落盘回执前先落写前意图以兜底“移完文件即崩溃”的恢复窗口），重放直接返回原始成功结果，既不会因为源文件已移走而报错，也不会在不同工作区或重建同名文件时产生“假绿”误报。
 >
-> 跑通单机跨重启之后，当你准备走向多 Worker 高可用部署，别再用本地文件锁硬扛——直接参考配套基础设施脚手架 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)（默认锁死 `127.0.0.1:5432` 拉起 PostgreSQL 17）与 [schema.sql](../../code-examples/infra/schema.sql)，把检查点、事件日志、幂等副作用表与单调递增的 `lease_epoch` 租约围栏落进同一套关系型事务里，彻底封死多 Worker 脑裂覆盖。
+> 跑通单机跨重启之后，当你准备走向多 Worker 高可用部署，别再用本地文件锁硬扛——直接参考配套基础设施脚手架 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)（默认锁死 `127.0.0.1:5432` 拉起 PostgreSQL 17，强制外部传入口令并自动创建非超级用户运行时角色 `agent_app`）与 [schema.sql](../../code-examples/infra/schema.sql)，把检查点、事件日志、幂等副作用表与单调递增的 `lease_epoch` 租约围栏落进同一套关系型事务里，彻底封死多 Worker 脑裂覆盖。
 
 在真实高并发企业环境里，可以把示例中的 `FileCheckpointStore` 无缝升级为成熟持久执行引擎：例如基于事件溯源与确定性重放的 **Temporal** [14]、基于单二进制引擎与 Virtual Objects 的 **Restate** [15]、直接依托现有 Postgres/SQLite 事务日志免独立集群的 **DBOS** [16]，或是内置状态图检查点与 `interrupt()` 原语的 **LangGraph** [17]。底层组件不同，但核心契约完全一致：**把易逝的进程内存状态，与持久化的事件日志和幂等副作用表彻底解耦。**
 

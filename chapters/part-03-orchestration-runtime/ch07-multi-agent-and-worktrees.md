@@ -227,14 +227,14 @@ export interface SubagentDispatcherConfig {
 3. **窄化分歧表决（Narrowed `A/B + 一句话理由`）**：对于确定性 Bug，有反例就直接修；但遇到“该选兼容旧格式还是强制破坏性升级”这类架构权衡，**严禁放任三个模型互发五轮长文辩论烧 Token**。由主协调者把分歧收敛成一个干净的二选一命题，要求各方严格按 **`A / B + 一句话硬理由`** 限时投票，一轮定音。
 4. **定点复审至全票 `APPROVED`，叠加 `NO-GO` 一票否决**：修完实证缺陷后，只把修复补丁和新增回归测试交给评审组做窄范围复审（Scoped Re-check），直到全部评审者给出 `APPROVED`。这里有一条绝不能松口的治理底线：**任何一名异构评审者给出的带实证 `NO-GO` 否决，优先级高于一切既定交付指令——哪怕人类此前已经预授权“审完直接合并发布”，只要存在未闭环的 P0/P1 可复现反例，就必须硬刹车修复并重新过审。**
 
-### 来自本书仓库的真实战报：两颗被异构评审挖出的深水暗雷
+### 来自本书仓库的真实战报：两处被异构评审挖出的隐蔽边界漏洞
 
-这套协议不是纸上谈兵——**你此刻正在读的这本书及其配套 `code-examples/` 仓库，在 v2 封版评审阶段就完整跑过一轮 Triad 对抗评审**。单模型自查跑了多遍全绿灯的代码，一进异构盲审就被拆出两处极具杀伤力的真实漏洞，如今全都变成了仓库里的永久回归测试：
+这套协议不是纸上谈兵——**你此刻正在读的这本书及其配套 `code-examples/` 仓库，在 v2 封版评审阶段就完整跑过一轮 Triad 对抗评审**。单模型自查跑了多遍全绿灯的代码，进入异构盲审后暴露出两处真实边界漏洞，如今全都固化为仓库里的永久回归测试：
 
-- **Claude 揪出的 PTC 程序内「致命三要素」旁路**：初版 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 在运行单段 PTC 脚本时，每次内部工具调用都会把启动时传入的静态 `opts.messages` 原样交给 `preToolUse`。因为 PTC 刻意不让工具原始结果进入模型上下文，如果攻击者在**同一段脚本里**先调 `read_crm` 再把返回值塞进 `send_email`，策略引擎根本不知道这个脚本刚刚读过私有数据，整道致命三要素防线瞬间形同虚设！收到反例后，我们在 `runProgram` 里补上了零载荷影子历史 `workingMessages`（不泄漏原始数据字节、只同步工具名与污点来源），并把 `read_crm` → `send_email` 固化为 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L283–L336，`ptc-trifecta`）的永久回归测试。
-- **Codex 揪出的跨编码文件名精确碰撞与 MCP 路由头边界漏洞**：在评审 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 从旧版 `base64url` 文件名向大小写不敏感磁盘安全的 `hex` 文件名平滑迁移时，Codex 直接甩出了一对让人拍桌的精确数学反例——`base64url("wO4") === hex("Ѐ") === "d080"`：如果不给新格式加上与 `base64url` 字符集数学互斥的命名空间前缀，两个风马牛不相及的会话就会在磁盘上撞进同一个 `.events.jsonl` 文件！同一轮盲审中，Codex 还抓出了混合归属旧日志误迁移风险，以及 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts) 中 `Mcp-Method`、`Mcp-Name`、`MCP-Protocol-Version` 与 `_meta` 协议头一致性的多处边界漏洞。我们随即用 `v2.<hex>` 前缀和全量 `event.sessionId` 归属核验封死碰撞，并将 `wO4` vs `Ѐ` 碰撞与协议头边界全部写进了 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts)（L179–L201）和 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)。
+- **Claude 揪出的 PTC 程序内「致命三要素」旁路**：初版 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 在运行单段 PTC 脚本时，每次内部工具调用都会把启动时传入的静态 `opts.messages` 原样交给 `preToolUse`。因为 PTC 刻意不让工具原始结果进入模型上下文，如果攻击者在**同一段脚本里**先调 `read_crm` 再把返回值塞进 `send_email`，策略引擎根本不知道这个脚本刚刚读过私有数据，整道致命三要素防线形同虚设。收到反例后，我们在 `runProgram` 里补上了零载荷影子历史 `workingMessages`（不泄漏原始数据字节、只同步工具名与污点来源），并把 `read_crm` → `send_email` 固化为 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L283–L336，`ptc-trifecta`）的永久回归测试。
+- **Codex 揪出的跨编码文件名精确碰撞与 MCP 路由头边界漏洞**：在评审 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 从旧版 `base64url` 文件名向大小写不敏感磁盘安全的 `hex` 文件名平滑迁移时，Codex 直接给出了精确的数学反例——`base64url("wO4") === hex("Ѐ") === "d080"`：如果不给新格式加上与 `base64url` 字符集数学互斥的命名空间前缀，两个毫无关联的会话就会在磁盘上撞进同一个 `.events.jsonl` 文件。同一轮盲审中，Codex 还抓出了混合归属旧日志误迁移风险，以及 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts) 中 `Mcp-Method`、`Mcp-Name`、`MCP-Protocol-Version` 与 `_meta` 协议头一致性的多处边界漏洞。我们随即用 `v2.<hex>` 前缀和全量 `event.sessionId` 归属核验封死碰撞，并将 `wO4` vs `Ѐ` 碰撞与协议头边界全部写进了 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts)（L179–L201）和 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L236–L350）。
 
-这套协议同样有清晰的**投入边界**：异构对抗评审消耗三倍评审算力，专治**安全策略、持久化存储、并发锁与协议解析**这类“漏一个就通宵救火”的关键 10% 代码；平时改个按钮文案或补几条注释别杀鸡用牛刀。
+这套协议同样有清晰的**投入边界**（工程经验）：异构对抗评审往往需要多倍评审算力，只适合用在**安全策略、持久化存储、并发锁与协议解析**这类核心关键模块上；平时改个文案或补几条注释不必杀鸡用牛刀。
 
 > **2026 生态版本快照**
 >

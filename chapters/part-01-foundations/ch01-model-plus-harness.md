@@ -82,7 +82,7 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 **三层解耦的失效边界**：如果你只是写一个给自己本地跑一次的数据清洗小脚本，强行搭建完整的 Control Plane（事件库、队列、多租户网关）属于典型的过度设计。**架构推断**：正确做法是**先用极轻的类型接口把三层边界立稳**，早期只运行 Model + 最小 Harness，等出现长时挂起审批、多人并发或多端复用需求时，再往 Control Plane 逐块挂载模块，而不必重构内核。
 
-纸上画三层容易流于口号，拿 2026 年两个极具代表性的 MIT 开源项目并排对照，边界会瞬间变得具体可感（源码级剖析见 [第 8 章](../part-03-orchestration-runtime/ch08-control-plane-and-durability.md) 8.5 节与 [第 9 章](../part-04-security-trust/ch09-security-and-least-agency.md) 9.5 节，仓库与提交索引见 [附录 B](../../appendix/appendix-b-references.md)）：
+纸上画三层容易流于口号，拿 2026 年两个代表性的 MIT 开源项目并排对照，每一层的职责边界就非常清晰（源码级剖析见 [第 8 章](../part-03-orchestration-runtime/ch08-control-plane-and-durability.md) 8.5 节与 [第 9 章](../part-04-security-trust/ch09-security-and-least-agency.md) 9.5 节，仓库与提交索引见 [附录 B](../../appendix/appendix-b-references.md)）：
 
 | 对照维度 | 单会话极简 Harness：`earendil-works/pi@cb45898` | 多会话生产 Control Plane：`pingdotgg/t3code@42444929` |
 |---|---|---|
@@ -123,9 +123,9 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指出：当一个 Agent 同时具备**私有数据访问权、不可信外部内容暴露、外部通信出口**这三个条件时，攻击者可以通过间接 Prompt 注入诱导模型静默外泄机密 [17]。2025 年底发布的 *OWASP Top 10 for Agentic Applications for 2026* 同样把目标劫持（ASI01）到失控代理（ASI10）列为系统性风险 [18]。不管下一代模型推理分数涨多高，只要它还在同一段上下文里混读指令与外部数据，权限拦截、数据污点策略和沙箱隔离就必须由确定性的 Harness 代码死死守住，绝不能省略。
 
-> **一线手记（Keith）**
+> **一线手记（Keith）：「外重内轻」与「六级证据阶梯」**
 >
-> 很多人读完 `Freehand` 论文，第一反应是问我：既然模型厂做 RL 训练清一色偏爱极简 Bash-only 容器，那我们平时写代码为什么还是离不开重型交互工作台？
+> `Freehand` 论文发布后，很多工程师的第一反应是质疑：既然模型厂做 RL 训练清一色偏爱极简 Bash-only 容器，那平时写代码为什么大家依然离不开重型交互工作台？
 >
 > 我在日常高强度混用多款 Coding Agent 后才想透，这根本不是路线冲突，而是**两类复杂度撞在了一起**。模型厂在容器里训的是推理与探索能力，所以一切替模型做决定的「坏复杂度」——几千字保姆式 SOP、硬编码步骤状态机、替模型猜意图的胶水代码——越少越好，给一个干净的终端和清晰报错就够模型自己跑通。但轮到工程师在真实项目里交付时，真正离不开的是服务于人和组织的「好复杂度」：一眼看清改动的 Diff 审阅、互不踩脚的 Git Worktree 隔离、不可逆操作前的零信任审批弹窗，以及出事后查得清的审计轨迹。**「外重内轻」不是折中话术，而是把这两层彻底劈开**：对模型的认知约束做减法，对人和组织的交互治理做加法。
 >
@@ -233,7 +233,7 @@ export type StopReason =
 > **2026 生态版本快照**
 >
 > - **跨代不变的架构原则**：Workflow 与 Agent 的控制流分界、Model / Harness / Control Plane 三层契约解耦、Guides + Sensors 控制论模型、「外重内轻」的复杂度拆分、致命三要素的确定性拦截，以及「六级证据阶梯」终态验证——模型再迭代几代，这些工程底座依然成立。
-> - **2026 年底的生态与基准快照**：`Freehand`（2026-12 v2）相对第一方重 Harness 的 +5.1% 均值提升与 45% 降本数据、Anthropic Prompt Caching 的 0.1×/1.25×/2× 计费倍率、MIT 开源对照样本 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`，以及 MCP `2026-07-28` / ACP / AG-UI 与 OWASP Agentic Top 10（2026 版）均锚定于 2026 年生态状态；具体版本与一手出处统一维护在 [附录 B](../../appendix/appendix-b-references.md)，落地选型时请按最新官方文档复核费率与协议变更。
+> - **2026 年底的生态与基准快照**：`Freehand`（2026-12 v2）相对第一方重 Harness 平均 **+5.1 个百分点**的通过率提升与 45% 降本数据、Anthropic Prompt Caching 的 0.1×/1.25×/2× 计费倍率、MIT 开源对照样本 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`，以及 MCP `2026-07-28` / ACP / AG-UI 与 OWASP Agentic Top 10（2026 版）均锚定于 2026 年生态状态；具体版本与一手出处统一维护在 [附录 B](../../appendix/appendix-b-references.md)，落地选型时请按最新官方文档复核费率与协议变更。
 
 ---
 

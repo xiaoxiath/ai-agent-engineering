@@ -18,7 +18,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 > 1. **严守出处**：书中涉及的每项论文结论、基准数据、协议规范版本、安全清单与计费倍率均来自可查证的一手公开文献，章末附规范 URL；凡属工程经验与架构推断均显式标明，杜绝拍脑袋数字。
 > 2. **清晰、生动、能学会**：用真实踩坑现场引出原理，讲透因果与失效边界，不堆砌空洞概念。
 > 3. **图解优先 + 36 张出版级高清矢量 SVG 图**：全书配齐 **36 张统一视觉规范的原生矢量 SVG 图**（覆盖架构图、流程图、时序图、状态机图与经济学对比图，统一存放于 `assets/diagrams/`），**100% 原生静态加载、不依赖第三方渲染 iframe**，并采用不透明浅色圆角画布兼顾 GitHub 亮/暗双主题阅读体验。
-> 4. **源码收口 + 零 Mock 本地实测**：正文践行「**图解优先 + 源码收口**」阅读设计——只保留最关键的核心接口与契约摘录，每章配有「一线手记」「2026 生态版本快照」与绑定实测代码的动手练习；完整可运行的零第三方运行时依赖 TypeScript 参考 Harness、**25 项自动化测试**（含真实 loopback HTTP MCP Server、真实子进程重启持久化与 3 个端到端案例）、开箱即用的 `local-first-assistant/` 本地 Markdown 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本（`infra/docker-compose.yml` + `schema.sql`）统一集中在 [code-examples/](code-examples/README.md) 中，严格通过 `tsc --noEmit` 与全量回归。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
+> 4. **源码收口 + 零 Mock 本地实测**：正文践行「**图解优先 + 源码收口**」阅读设计——只保留最关键的核心接口与契约摘录，全书穿插作者「一线手记」（含第 7 章独立实战协议），每章配有「2026 生态版本快照」与绑定实测代码的动手练习；完整可运行的零第三方运行时依赖 TypeScript 参考 Harness、**27 项自动化测试**（含真实 loopback HTTP MCP Server、SSE/Accept 互通、写前意图崩溃恢复、跨工作区隔离、服务端单次绑定授权、真实子进程重启持久化与 3 个端到端案例）、开箱即用的 `local-first-assistant/` 本地 Markdown 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本（`infra/docker-compose.yml` + `schema.sql` + `02-init-app-role.sh`）统一集中在 [code-examples/](code-examples/README.md) 中，严格通过 `tsc --noEmit` 与全量回归。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
 
 ---
 
@@ -65,11 +65,11 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 cd code-examples
 npm install
 npm run typecheck       # 严格 TypeScript 类型检查
-npm test                # 编译并运行全部 25 项单元、HTTP MCP 与端到端测试
+npm test                # 编译并运行全部 27 项单元、HTTP MCP 与端到端测试
 npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复示例
 npm run demo:enterprise # 运行第 14 章企业退款 HITL + 幂等恢复示例
 npm run demo:mcp-lab    # 运行零 Mock 本地真实 HTTP MCP 服务端 + 重启恢复 + 暂存区审批实验
-npm run mcp:server      # 启动可被 curl / 客户端直连的本地 127.0.0.1 HTTP MCP 服务端
+npm run mcp:server      # 启动本地 127.0.0.1 HTTP MCP 服务端（默认只读；写入需显式开启并配服务端授权）
 ```
 
 详细模块映射与架构说明见 [附录 A：配套 TypeScript 参考工程指南](appendix/appendix-a-reference-harness.md)。

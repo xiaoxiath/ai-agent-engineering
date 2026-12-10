@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS agent_events (
 
 CREATE TABLE IF NOT EXISTS agent_checkpoints (
   session_id        TEXT        PRIMARY KEY,
-  status            TEXT        NOT NULL CHECK (status IN ('running', 'waiting_human_approval', 'completed', 'failed')),
+  -- Mirrors `SessionCheckpoint["status"]` in `src/runtime/durable-runner.ts` (`running` /
+  -- `waiting_human_approval` / `completed` / `rejected`) plus terminal `failed`.
+  status            TEXT        NOT NULL CHECK (status IN ('running', 'waiting_human_approval', 'completed', 'rejected', 'failed')),
   lease_owner       TEXT,
   lease_epoch       BIGINT      NOT NULL DEFAULT 0,
   lease_expires_at  TIMESTAMPTZ,

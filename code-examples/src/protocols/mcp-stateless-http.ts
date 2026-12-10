@@ -7,7 +7,8 @@
  *   `Mcp-Name` on `tools/call`) AND REQUIRED `MCP-Protocol-Version` header matching
  *   `_meta["io.modelcontextprotocol/protocolVersion"]` (HTTP 400 + JSON-RPC `-32020` on missing/mismatch)
  * - Returns HTTP 400 + JSON-RPC `-32022` (`UnsupportedProtocolVersionError`) with
- *   `data: { supported, requested }` for unsupported protocol versions on non-discovery requests
+ *   `data: { supported, requested }` for unsupported protocol versions on all requests
+ *   (including `server/discover` for standard version negotiation)
  * - Implements `server/discover` (`supportedVersions` + `_meta["io.modelcontextprotocol/serverInfo"]`),
  *   `tools/list`, and `tools/call` with strict input validation and JSON-RPC error trapping
  */
@@ -62,14 +63,25 @@ export class StatelessMcpHandler {
       "mcp-protocol-version": MCP_PROTOCOL_VERSION,
     };
 
-    if (req.jsonrpc !== "2.0") {
+    const isValidId =
+      typeof req.id === "string" || (typeof req.id === "number" && Number.isFinite(req.id));
+    const isValidMethod = typeof req.method === "string" && req.method.length > 0;
+    const isValidParams =
+      req.params === undefined ||
+      (req.params !== null && typeof req.params === "object" && !Array.isArray(req.params));
+
+    if (req.jsonrpc !== "2.0" || !isValidId || !isValidMethod || !isValidParams) {
       return {
         status: 400,
         headers: responseHeaders,
         body: {
           jsonrpc: "2.0",
-          id: req.id ?? null,
-          error: { code: -32600, message: "Invalid JSON-RPC version; expected 2.0" },
+          id: isValidId ? req.id : null,
+          error: {
+            code: -32600,
+            message:
+              'Invalid Request: expected jsonrpc="2.0", string/number id, non-empty string method, and optional object params',
+          },
         },
       };
     }
@@ -120,8 +132,8 @@ export class StatelessMcpHandler {
       };
     }
 
-    // 3. Reject unsupported protocol version on non-discovery requests with -32022 + supported list
-    if (req.method !== "server/discover" && headerVersion !== MCP_PROTOCOL_VERSION) {
+    // 3. Reject unsupported protocol version uniformly (including server/discover) with -32022 + supported list
+    if (headerVersion !== MCP_PROTOCOL_VERSION) {
       return {
         status: 400,
         headers: responseHeaders,

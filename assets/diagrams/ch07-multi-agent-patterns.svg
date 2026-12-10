@@ -11,7 +11,7 @@
 <rect x="28.0" y="94" width="202" height="42" rx="10" fill="#D1FAE5" />
 <rect x="28.0" y="124" width="202" height="12" fill="#D1FAE5" />
 <line x1="28.0" y1="136" x2="230.0" y2="136" stroke="#059669" stroke-width="1" />
-<circle cx="46.0" cy="115" r="10" fill="#059669" />
+<circle cx="46.0" cy="115" r="10" fill="#047857" />
 <text x="46.0" y="119.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.0" font-weight="700" fill="#FFFFFF">1</text>
 <text x="62.0" y="119.0" text-anchor="start" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.6" font-weight="700" fill="#064E3B">单体 Agent</text>
 <rect x="99.2" y="141.4" width="59.6" height="21.2" rx="10.6" fill="#ECFDF5" stroke="#059669" stroke-width="1" />
@@ -92,7 +92,7 @@
 <rect x="674.5" y="94" width="202" height="42" rx="10" fill="#FEF3C7" />
 <rect x="674.5" y="124" width="202" height="12" fill="#FEF3C7" />
 <line x1="674.5" y1="136" x2="876.5" y2="136" stroke="#D97706" stroke-width="1" />
-<circle cx="692.5" cy="115" r="10" fill="#D97706" />
+<circle cx="692.5" cy="115" r="10" fill="#B45309" />
 <text x="692.5" y="119.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.0" font-weight="700" fill="#FFFFFF">4</text>
 <text x="708.5" y="119.0" text-anchor="start" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.6" font-weight="700" fill="#78350F">Teams / 写隔离</text>
 <rect x="745.7" y="141.4" width="59.6" height="21.2" rx="10.6" fill="#FFFBEB" stroke="#D97706" stroke-width="1" />

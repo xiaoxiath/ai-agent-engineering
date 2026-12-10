@@ -3,10 +3,17 @@
 # Use this when graduating from local JSONL/checkpoint files (Ch08) to a real relational
 # backend supporting transactional Event Sourcing, Idempotent Outbox, and Lease Fencing.
 #
+# Security defaults:
+# - Requires explicit passwords via environment variables (no hardcoded fallback secret).
+# - Binds strictly to 127.0.0.1:5432 (never exposed on LAN).
+# - Provisions a non-superuser runtime role (`agent_app`) with least-privilege table grants.
+#
 # Quick start:
 #   cd code-examples/infra
+#   export AGENT_PG_ADMIN_PASSWORD="$(openssl rand -base64 24)"
+#   export AGENT_APP_PASSWORD="$(openssl rand -base64 24)"
 #   docker compose up -d
-#   docker compose exec postgres psql -U agent -d agent_runtime -c "\dt"
+#   docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 
 services:
   postgres:
@@ -14,16 +21,18 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: agent_runtime
-      POSTGRES_USER: agent
-      POSTGRES_PASSWORD: ${AGENT_PG_PASSWORD:-local_dev_only_change_me}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${AGENT_PG_ADMIN_PASSWORD:?Set AGENT_PG_ADMIN_PASSWORD before starting}
+      AGENT_APP_PASSWORD: ${AGENT_APP_PASSWORD:?Set AGENT_APP_PASSWORD before starting}
     ports:
       # Bound strictly to loopback so local dev DB is never exposed on LAN.
       - "127.0.0.1:5432:5432"
     volumes:
       - agent_pg_data:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./02-init-app-role.sh:/docker-entrypoint-initdb.d/02-init-app-role.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agent -d agent_runtime"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agent_runtime"]
       interval: 5s
       timeout: 3s
       retries: 10

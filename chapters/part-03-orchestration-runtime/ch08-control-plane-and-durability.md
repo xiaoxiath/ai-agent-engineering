@@ -238,14 +238,14 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 > **2026 生态版本快照**
 >
-> - **穿越周期的底层原理**：乘性失败率、追加写事件日志、原子刷盘检查点（临时文件 + `fsync` + `rename`）、端到端不可变业务幂等键、单调 `lease_epoch` 租约围栏、Provider-First 回滚顺序，以及 `PROCESS_BOUND` / `REPLAY_SAFE` 副作用分流，都属于分布式系统的基础物理规律，不随编排框架更迭而失效。
+> - **长期不变的持久执行不变量**：乘性失败率、追加写事件日志、原子刷盘检查点（临时文件 + `fsync` + `rename`）、端到端不可变业务幂等键、单调 `lease_epoch` 租约围栏、Provider-First 回滚顺序，以及 `PROCESS_BOUND` / `REPLAY_SAFE` 副作用分流，都属于分布式系统的基础约束，不随编排框架更迭而失效。
 > - **2026 年末生态锚点**：本章选型对照与源码案例锚定于 2026 年末的公开版本——包括 Temporal Python SDK 公测的 `temporalio-langgraph` 插件、Restate 单二进制 Rust Virtual Objects、DBOS（`dbos-transact-ts` / `dbos-transact`）、Cloudflare Workflows、LangGraph Checkpointers、MCP `2026-07-28` 无状态 Streamable HTTP 与异步任务扩展、AG-UI 1.0，以及 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`。选型落地前请对照各项目最新发版说明，全书权威出处统一索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
 ## 动手练习
 
-1. **真实跨 OS 子进程重启与断尾截断演练**：进入 `code-examples/` 运行 `npm test`，重点阅读并单跑 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)（L177–L240）里用独立 Node.js 子进程落盘检查点与前两条事件、再由父进程重启续写第 3 条事件（验证 `seq` 严格递增为 `[1, 2, 3]`）的真实跨进程用例。随后基于 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 手动向生成的 `v2.<hex>.events.jsonl` 末尾分别写入“不带 `\n` 的半截 JSON”和“带 `\n` 的损坏 JSON”，调用 `append()` 与 `readAll()`，亲眼验证“未换行断尾自动原子裁切、完整坏行 Fail-Closed 报错”的边界。
+1. **真实跨 OS 子进程重启与断尾截断演练**：进入 `code-examples/` 运行 `npm test`，重点阅读并单跑 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)（L509–L569）里用独立 Node.js 子进程落盘检查点与前两条事件、再由父进程重启续写第 3 条事件（验证 `seq` 严格递增为 `[1, 2, 3]`）的真实跨进程用例。随后基于 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 手动向生成的 `v2.<hex>.events.jsonl` 末尾分别写入“不带 `\n` 的半截 JSON”和“带 `\n` 的损坏 JSON”，调用 `append()` 与 `readAll()`，亲眼验证“未换行断尾自动原子裁切、完整坏行 Fail-Closed 报错”的边界。
 2. **亲手复现双写崩溃窗口与端到端幂等**：基于 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 的 `executeIdempotentEffect()` 写一个小型测试夹具——模拟支付网关已扣款记账，但在 `store.save(updated)` 落盘前人为抛出断电异常；接着新建一个 `FileCheckpointStore` 实例重跑同一请求，对比“下游不做幂等去重”与“透传不可变业务 `requestId` 由下游同键去重”两种做法下的真实扣款次数，切身体会 At-Least-Once 如何收束为端到端 Effectively-Once。
 3. **在本地 PostgreSQL 上实测 `lease_epoch` 租约围栏**：按 [docker-compose.yml](../../code-examples/infra/docker-compose.yml) 启动仅监听 `127.0.0.1:5432` 的 PostgreSQL 17 容器（自动执行 [schema.sql](../../code-examples/infra/schema.sql) 初始化 `agent_events`、`agent_checkpoints` 与 `idempotent_effects` 三张表）。开两个 `psql` 终端分别扮演 Worker A（拿到 `lease_epoch = 1`）与租约过期后接管的 Worker B（CAS 递增为 `lease_epoch = 2`），验证当僵尸 Worker A 带着 `WHERE session_id = 's-demo' AND lease_epoch = 1` 试图回写终态时，数据库返回 `UPDATE 0`，彻底保住 Worker B 的新状态。
 

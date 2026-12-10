@@ -1,122 +1,76 @@
-# 《AI Agent 工程：从架构设计到生产实践》
+# 《AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面》
 
-> **AI Agent Engineering: From Architecture Design to Production Practice**
+> **AI Agent Engineering (2nd Edition, 2026): From Model + Harness to Production Control Planes**
 
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-[![TypeScript](https://img.shields.io/badge/Code-TypeScript-blue.svg)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Code-Python-yellow.svg)](https://www.python.org/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
+[![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
+[![TypeScript](https://img.shields.io/badge/Reference_Code-TypeScript_Strict-blue.svg)](code-examples/README.md)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-brightgreen.svg)](code-examples/package.json)
 
-一本面向 AI Agent 开发者的系统性工程指南。全书当前按 **11 个部分**组织，覆盖基础认知、核心架构、Context Engineering、工具与 Skill、记忆与知识、多 Agent、安全防御、评估体系、生产部署、互操作协议、用户体验、案例与前沿趋势。
+一本写给一线软件工程师与架构师的 **AI Agent 生产工程指南**。全书围绕 2026 年底业界沉淀下来的核心公式展开：
 
-## 本项目当前定位
+$$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control Plane}$$
 
-本仓库当前更适合作为一部**持续迭代的开源工程书稿（living book）**，而不是一次性定稿的静态教材。阅读与使用时，建议将其理解为：
+> **关于第 2 版全面重写（2026-12）**：
+> 仓库旧版（已打标签归档于 `v1-2026-03`）写于 2026 年初，沿用了大量 2024–2025 年的概念分类（如 27 章百科体量、虚构架构分层、过时框架对比及未实现的占位代码）。第 2 版从零彻底重写，精炼为 **6 大部分 14 章 + 4 篇附录**，并恪守三条出版级写作准则：
+> 1. **严守出处**：书中涉及的每项论文结论、基准数据、协议规范版本、安全清单与计费倍率均来自可查证的一手公开文献，章末附规范 URL；凡属工程经验与架构推断均显式标明，杜绝拍脑袋数字。
+> 2. **清晰、生动、能学会**：用真实踩坑现场引出原理，讲透因果与失效边界，不堆砌空洞概念。
+> 3. **代码全部实测可跑**：配套 [code-examples](code-examples/README.md) 为一套零第三方运行时依赖的渐进式 TypeScript 参考 Harness，通过严格 `tsc --noEmit` 与全部 **21 项离线自动化测试**——覆盖主循环/取消/截断与批前预鉴权、KV Cache 前缀与保污点压缩、`realpath` 防逃逸/`tool_invoke`/PTC、RRF 混合检索与并发记忆、进程组超时沙箱、锚定 `baseSha` 的 `git worktree` Diff、原子检查点与跨实例幂等去重、Fail-Closed 强绑定一次性审批与 MCP 工具指纹固定、防溢出 `pass@k`/`pass^k` 与终态 `stateAssertionGrader`、OTel GenAI 追踪与 Anthropic 用量归一化、MCP `2026-07-28`（`-32020` 路由头校验）与 AG-UI 拒审/审批分离，以及第 13、14 章两个端到端离线闭环演示。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式持久执行集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
 
-1. **以工程方法论为主线**：重点讨论 AI Agent 作为软件系统时的设计、实现、评估与运维问题。
-2. **以正文为主、代码为辅**：正文提供知识结构与设计原则；代码示例用于演示关键实现路径，而非为每一章提供同等完整度的可运行项目。
-3. **版本持续演进**：模型、框架、协议与平台变化较快，相关内容会以迭代方式持续更新。
+---
 
-## 为什么写这本书
+## 写作约定与出处说明
 
-2024-2026 年，AI Agent 从实验室走向生产环境。然而，大多数开发者面临的困境是：
+- **开篇“踩坑现场”定位**：各章开篇的故障故事均为浓缩自常见生产故障模式的**教学合成场景**，旨在快速建立问题直觉，并非某单一公司的公开事故报告。
+- **一手出处可查证**：书中所有论文结论、协议规范版本、基准数据与开源项目均附可查证的一手公开链接（汇总见[附录 B](appendix/appendix-b-references.md)）。
+- **经验与推断显式标注**：凡属缺乏公开基准支撑的工程经验值、架构权衡或趋势判断，正文均显式标注「工程经验」或「架构推断」，与一手实证数据严格区分。
 
-- **碎片化知识**：架构模式散落在各框架文档、论文和博客中，缺乏统一视角
-- **理论与实践脱节**：很多内容停留在概念介绍，缺少工程上的状态管理、评估、安全与运维方法
-- **工程经验匮乏**：如何控制成本？如何做可观测性？如何防御 Prompt 注入？如何上线和回滚？
+---
 
-这本书尝试填补这个空白——用工程师的语言，把 AI Agent 开发的完整知识体系串联起来。
+## 全书全景
 
-## 适合谁读
-
-- **AI 应用开发者**：想从 Chatbot 进阶到 Agent 系统
-- **技术架构师**：需要为团队选型 Agent 框架并设计系统架构
-- **平台与基础设施工程师**：需要建设 Agent 的评估、观测、部署与成本治理能力
-- **产品经理 / 技术管理者**：想理解 Agent 的能力边界、风险与设计约束
-
-## 如何阅读本书
-
-### 推荐阅读路径
-
-| 路径 | 适合人群 | 建议章节 |
+| 部分 | 章节 | 解决的核心工程问题 |
 |---|---|---|
-| **快速建立全局认知** | 第一次系统学习 Agent 工程的读者 | 第 1 章 → 第 3 章 → 第 5 章 → 第 6 章 → 第 15 章 |
-| **工程实现主线** | 要落地真实 Agent 系统的开发者 | 第 3–8 章 → 第 12–19 章 |
-| **生产化与平台化** | 关注安全、评估、部署、成本与观测的团队 | 第 12–19 章 |
-| **高阶扩展与趋势** | 想补充协议、体验、案例和前沿的读者 | 第 20–27 章 |
+| **第 1 部分：第一性原理与 Harness** | [第 1 章](chapters/part-01-foundations/ch01-model-plus-harness.md) – [第 2 章](chapters/part-01-foundations/ch02-minimal-agent-loop.md) | 什么时候该用 Workflow 而非 Agent？如何写出克制、防死循环、靠 Hook 扩展的最小 Agent 内核？ |
+| **第 2 部分：上下文、工具、记忆与沙箱** | [第 3 章](chapters/part-02-context-tools-execution/ch03-context-and-kv-cache.md) – [第 6 章](chapters/part-02-context-tools-execution/ch06-sandbox-and-isolation.md) | 如何对抗 Context Rot 并保住 KV Cache 命中率？如何用 ACI、Code Mode 与 `SKILL.md` 破解工具膨胀？文件系统与混合检索如何分工？为什么生产执行需要 MicroVM 沙箱？ |
+| **第 3 部分：编排、控制面与持久执行** | [第 7 章](chapters/part-03-orchestration-runtime/ch07-multi-agent-and-worktrees.md) – [第 8 章](chapters/part-03-orchestration-runtime/ch08-control-plane-and-durability.md) | 为什么并行写入 Multi-Agent 极易翻车？如何用只读 Subagent 与 Git Worktree 隔离？长程任务如何借助事件溯源、幂等日志与持久执行引擎（Temporal / Restate / DBOS）扛过崩溃与人工审批？ |
+| **第 4 部分：安全与最小代理权** | [第 9 章](chapters/part-04-security-trust/ch09-security-and-least-agency.md) | 面对 OWASP Agentic Top 10 (2026)、致命三要素（Lethal Trifecta）与 MCP Tool Poisoning，如何用 CaMeL 信息流思想、工具指纹固定与策略引擎筑牢防线？ |
+| **第 5 部分：评估、观测与经济学** | [第 10 章](chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md) – [第 11 章](chapters/part-05-eval-observability/ch11-observability-and-economics.md) | 如何用终态 Grader、`pass@k` 与 `pass^k` 驯服随机性？如何接入 OpenTelemetry GenAI 语义规范并用 KV Cache + 预算熔断管住平方级账单？ |
+| **第 6 部分：开放协议栈与实战案例** | [第 12 章](chapters/part-06-protocols-cases/ch12-open-protocol-stack.md) – [第 14 章](chapters/part-06-protocols-cases/ch14-case-browser-and-enterprise.md) | MCP `2026-07-28`、A2A、Zed ACP 与 AG-UI 如何四层协同？Coding Agent、Browser/Computer-Use 与企业交易型 Agent 如何从零组装上线？ |
 
-### 章节优先级说明
+完整章节与附录索引见 [SUMMARY.md](SUMMARY.md)。
 
-为降低认知负担，建议按以下优先级使用本书：
+---
 
-- **P0 核心必读**：构成 Agent 工程主线的基础章节
-- **P1 工程推荐**：与生产化直接相关的扩展章节
-- **P2 主题选读**：特定主题或场景下重点阅读
-- **P3 参考资料**：高时效性、索引型或附录型内容
+## 推荐阅读路线
 
-## 技术栈
+- **首次构建 Agent 的后端 / 全栈工程师**：第 1–4 章 → 第 6 章 → 第 10 章 → 第 13 章（先跑通可验证的最小单会话闭环）。
+- **准备把 Agent 推上生产环境的架构师**：第 3 章（KV Cache）→ 第 6 章（沙箱）→ 第 8–11 章（持久执行、安全、评测、观测与成本）→ [附录 C 检查清单](appendix/appendix-c-production-checklist.md)。
+- **平台与协议集成团队**：第 4 章（`SKILL.md` / `AGENTS.md` / Code Mode）→ 第 7–8 章（多会话控制面与框架选型）→ 第 12 章（MCP / A2A / ACP / AG-UI 协议栈）。
 
-全书以 **TypeScript** 为主要示例语言（部分主题附 Python 等价说明），涉及的主要框架和工具包括：
+---
 
-- **Agent 框架**：Google ADK、LangGraph、CrewAI、AutoGen、OpenAI Agents SDK、Mastra、Vercel AI SDK
-- **协议标准**：MCP（Model Context Protocol）、A2A（Agent2Agent）、ANP（Agent Network Protocol）等
-- **可观测性**：OpenTelemetry、LangSmith、Langfuse
-- **评估工具**：DeepEval、Arize、GAIA、SWE-bench
+## 运行配套代码
 
-> 注：与模型版本、协议治理、平台格局有关的内容变化较快。阅读这些主题时，请优先结合章节中的“适用边界”“设计原则”和仓库后续更新，而不是将具体版本结论视为长期不变的事实。
+环境仅需 **Node.js `>= 22`** 与 `git`（用于第 7 章真实的 `git worktree` 隔离测试）：
 
-## 目录结构
-
-```
-ai-agent-engineering/
-├── README.md                          # 项目总览与阅读入口
-├── SUMMARY.md                         # 完整目录与优先级标记
-├── EDITORIAL_GUIDE.md                 # 出版级修订说明与阅读导航
-├── CODE_EXAMPLE_MATRIX.md             # 章节—代码示例—成熟度对照表
-├── chapters/                          # 正文章节
-├── appendix/                          # 附录与术语表
-├── code-examples/                     # 配套示例代码
-├── CONTRIBUTING.md                    # 贡献指南
-└── LICENSE                            # 许可证
+```bash
+cd code-examples
+npm install
+npm run typecheck       # 严格 TypeScript 类型检查
+npm test                # 编译并运行全部 21 项单元与端到端测试
+npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复示例
+npm run demo:enterprise # 运行第 14 章企业退款 HITL + 幂等恢复示例
 ```
 
-## 本书的知识结构
+详细模块映射与架构说明见 [附录 A：配套 TypeScript 参考工程指南](appendix/appendix-a-reference-harness.md)。
 
-全书建议按“**主干 / 扩展 / 案例 / 前沿**”四层理解：
+---
 
-1. **主干（P0）**：基础认知、架构、状态、上下文、工具、记忆、RAG、评估
-2. **扩展（P1/P2）**：多 Agent、安全、信任、观测、部署、成本、协议、AX
-3. **案例（P2）**：编码助手、企业客服、数据分析 Agent
-4. **前沿（P3）**：趋势、责任开发、生态演化
+## 参与贡献
 
-## 代码示例说明
+欢迎通过 Issue 或 PR 提交错误勘误、最新规范追踪与测试补充。所有内容贡献须遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 中的**出处核验与测试通过**标准。
 
-`code-examples/` 的职责是：
+## 许可协议
 
-- 提供最核心章节的参考实现
-- 支撑正文中的关键概念落地
-- 为读者提供可继续扩展的工程骨架
-
-它**不是**每一章都同等完整的工程化实现示例集合。为避免预期错位，仓库提供了专门的成熟度对照表：
-
-- [代码示例成熟度矩阵](CODE_EXAMPLE_MATRIX.md)
-- [代码示例说明](code-examples/README.md)
-
-## 配套文档
-
-- [完整目录](SUMMARY.md)
-- [出版级修订与阅读说明](EDITORIAL_GUIDE.md)
-- [代码示例成熟度矩阵](CODE_EXAMPLE_MATRIX.md)
-- [附录 H：术语与结构说明](appendix/appendix-h-editorial-glossary.md)
-
-## 贡献方式
-
-欢迎通过 Issue / PR 提交：
-
-- 技术错误修正
-- 结构优化建议
-- 代码示例补齐
-- 章节重写与精炼
-- 案例与实践经验补充
-
-详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+书籍正文与图表采用 [CC BY-NC-SA 4.0](LICENSE) 许可协议（见根目录 `LICENSE`），配套代码 `code-examples/` 采用 [MIT](code-examples/LICENSE) 许可协议（见 `code-examples/LICENSE`）。

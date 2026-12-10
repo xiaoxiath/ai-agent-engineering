@@ -1,0 +1,477 @@
+/**
+ * Minimal Agent Harness Core Loop (Ch01–Ch02).
+ *
+ * Design principles:
+ * 1. Keep the execution loop small, explicit, and inspectable.
+ * 2. Guard against runaway loops via maxSteps, doom-loop signature detection,
+ *    and AbortSignal checks across every async boundary.
+ * 3. Enforce default Poka-Yoke argument validation and bounded output truncation.
+ * 4. Pre-authorize every tool call in a batch before executing side effects so
+ *    `interrupted_for_approval` leaves zero partial side effects for that batch.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { truncateToolOutput, validateToolArgs } from "../tools/registry.js";
+import { EventBus } from "./events.js";
+import type { HarnessHooks } from "./hooks.js";
+import type {
+  AgentRunResult,
+  Message,
+  ModelProvider,
+  RegisteredTool,
+  StopReason,
+  ToolCall,
+} from "./types.js";
+
+export interface AgentLoopConfig {
+  readonly sessionId?: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly provider: ModelProvider;
+  readonly tools: readonly RegisteredTool[];
+  readonly maxSteps?: number;
+  /** Abort if the exact same (tool + args) sequence repeats N consecutive times. */
+  readonly maxRepeatedToolCalls?: number;
+  /** Max characters retained from any direct tool output (default 8000). */
+  readonly maxToolOutputChars?: number;
+  /** Marks whether this run is a root user session or a nested subagent invocation. */
+  readonly isRoot?: boolean;
+  readonly workspaceRoot?: string;
+  readonly hooks?: HarnessHooks;
+  readonly eventBus?: EventBus;
+  readonly signal?: AbortSignal;
+}
+
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function signatureOf(toolCalls: readonly ToolCall[]): string {
+  const normalized = toolCalls.map((c) => ({
+    name: c.name,
+    args: sortKeys(c.arguments),
+  }));
+  return createHash("sha256").update(JSON.stringify(normalized)).digest("hex").slice(0, 16);
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
+      out[key] = sortKeys((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+export async function runAgentLoop(
+  initialMessages: readonly Message[],
+  config: AgentLoopConfig
+): Promise<AgentRunResult> {
+  const sessionId = config.sessionId ?? randomUUID();
+  const maxSteps = config.maxSteps ?? 12;
+  const maxRepeated = config.maxRepeatedToolCalls ?? 3;
+  const maxOutputChars = config.maxToolOutputChars ?? 8000;
+  const bus = config.eventBus ?? new EventBus();
+
+  const toolMap = new Map<string, RegisteredTool>();
+  for (const t of config.tools) {
+    if (toolMap.has(t.definition.name)) {
+      throw new Error(`Duplicate tool registration: "${t.definition.name}"`);
+    }
+    toolMap.set(t.definition.name, t);
+  }
+  // Code-point sorted definitions guarantee byte-identical prefix across locales/workers (Ch03).
+  const activeDefinitions = [...config.tools]
+    .filter((t) => !t.definition.deferred)
+    .sort((a, b) => compareCodePoint(a.definition.name, b.definition.name))
+    .map((t) => t.definition);
+  const activeToolNames = activeDefinitions.map((d) => d.name);
+
+  let messages: Message[] = [...initialMessages];
+  const totalUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+
+  let lastSignature = "";
+  let repeatCount = 0;
+  let steps = 0;
+
+  const safeEmit = async (event: Parameters<EventBus["emit"]>[0]): Promise<void> => {
+    await bus.emit(event);
+  };
+
+  const finish = async (
+    stopReason: StopReason,
+    finalOutput: string,
+    errorMessage?: string
+  ): Promise<AgentRunResult> => {
+    try {
+      await safeEmit({
+        type: "run_finished",
+        sessionId,
+        timestamp: Date.now(),
+        stopReason,
+        steps,
+      });
+    } catch {
+      // Preserve terminal AgentRunResult even if an observer fails during shutdown.
+    }
+    return {
+      sessionId,
+      stopReason,
+      finalOutput,
+      messages,
+      steps,
+      totalUsage,
+      errorMessage,
+    };
+  };
+
+  try {
+    await safeEmit({
+      type: "run_started",
+      sessionId,
+      timestamp: Date.now(),
+      model: config.model,
+      isRoot: config.isRoot ?? true,
+    });
+
+    for (let step = 1; step <= maxSteps; step++) {
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted by caller signal");
+      }
+      steps = step;
+
+      await safeEmit({
+        type: "step_started",
+        sessionId,
+        step,
+        timestamp: Date.now(),
+      });
+
+      if (config.hooks?.beforeModelCall) {
+        const pre = await config.hooks.beforeModelCall({ sessionId, step, messages });
+        if (pre.abortReason) {
+          return finish(pre.stopReason ?? "hook_aborted", "", pre.abortReason);
+        }
+        if (pre.messages) {
+          messages = [...pre.messages];
+        }
+      }
+
+      let response;
+      try {
+        response = await config.provider.generate(
+          {
+            model: config.model,
+            systemPrompt: config.systemPrompt,
+            messages,
+            tools: activeDefinitions,
+          },
+          config.signal
+        );
+      } catch (err) {
+        if (config.signal?.aborted) {
+          return finish("aborted", "", "Model invocation aborted by caller signal");
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        return finish("error", "", `Model invocation failed: ${msg}`);
+      }
+
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted after model response");
+      }
+
+      totalUsage.inputTokens += response.usage.inputTokens;
+      totalUsage.outputTokens += response.usage.outputTokens;
+      totalUsage.cacheReadTokens += response.usage.cacheReadTokens ?? 0;
+      totalUsage.cacheWriteTokens += response.usage.cacheWriteTokens ?? 0;
+
+      messages.push(response.message);
+
+      const toolCalls = response.message.toolCalls ?? [];
+      await safeEmit({
+        type: "model_responded",
+        sessionId,
+        step,
+        timestamp: Date.now(),
+        model: config.model,
+        finishReason: response.finishReason,
+        usage: response.usage,
+        contentPreview: response.message.content.slice(0, 120),
+        toolCallCount: toolCalls.length,
+      });
+
+      // Terminal non-tool outcomes: distinguish normal stop from truncation/error
+      if (toolCalls.length === 0) {
+        if (response.finishReason === "length") {
+          return finish(
+            "truncated",
+            response.message.content,
+            "Model output was truncated by maxTokens limit (finishReason=length)"
+          );
+        }
+        if (response.finishReason === "content_filter" || response.finishReason === "error") {
+          return finish(
+            "error",
+            response.message.content,
+            `Model terminated abnormally (finishReason=${response.finishReason})`
+          );
+        }
+        return finish("completed", response.message.content);
+      }
+
+      // Doom-loop guard: identical consecutive tool calls indicate a stuck model
+      const sig = signatureOf(toolCalls);
+      if (sig === lastSignature) {
+        repeatCount++;
+        if (repeatCount >= maxRepeated) {
+          return finish(
+            "doom_loop",
+            response.message.content,
+            `Detected identical tool call sequence repeated ${repeatCount} times`
+          );
+        }
+      } else {
+        lastSignature = sig;
+        repeatCount = 1;
+      }
+
+      // Phase A: Pre-authorize all tool calls in this batch BEFORE running any side effects
+      // so `interrupted_for_approval` leaves zero partial side effects within the batch.
+      // For multi-call batches, Phase A runs in `phase: "precheck"` (does not consume single-use
+      // approval grants), and Phase B re-evaluates `phase: "execute"` right before each call
+      // against live updated `messages` so intra-batch taint (e.g. read_crm -> send_email) is caught.
+      const isMultiCallBatch = toolCalls.length > 1;
+      const prepared: Array<
+        | { readonly kind: "execute"; readonly call: ToolCall }
+        | { readonly kind: "denied"; readonly call: ToolCall; readonly reason: string }
+      > = [];
+
+      for (const call of toolCalls) {
+        if (config.hooks?.preToolUse) {
+          const decision = await config.hooks.preToolUse({
+            sessionId,
+            step,
+            toolCall: call,
+            messages,
+            phase: isMultiCallBatch ? "precheck" : "execute",
+          });
+
+          if (decision.action === "ask_human") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: call,
+              reason: decision.reason,
+              requiresApproval: true,
+            });
+            return finish("interrupted_for_approval", "", decision.reason);
+          }
+
+          if (decision.action === "deny") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: call,
+              reason: decision.reason,
+              requiresApproval: false,
+            });
+            prepared.push({ kind: "denied", call, reason: decision.reason });
+            continue;
+          }
+
+          const effectiveCall = decision.modifiedArgs
+            ? { ...call, arguments: decision.modifiedArgs }
+            : call;
+          prepared.push({ kind: "execute", call: effectiveCall });
+        } else {
+          prepared.push({ kind: "execute", call });
+        }
+      }
+
+      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation & live taint between each
+      for (const item of prepared) {
+        if (config.signal?.aborted) {
+          return finish("aborted", "", "Run aborted during tool execution batch");
+        }
+
+        if (item.kind === "denied") {
+          messages.push({
+            role: "tool",
+            toolCallId: item.call.id,
+            toolName: item.call.name,
+            content: `[POLICY_DENIED] ${item.reason}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        let effectiveCall = item.call;
+        if (isMultiCallBatch && config.hooks?.preToolUse) {
+          const liveDecision = await config.hooks.preToolUse({
+            sessionId,
+            step,
+            toolCall: effectiveCall,
+            messages,
+            phase: "execute",
+          });
+          if (liveDecision.action === "ask_human") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: true,
+            });
+            return finish("interrupted_for_approval", "", liveDecision.reason);
+          }
+          if (liveDecision.action === "deny") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: false,
+            });
+            messages.push({
+              role: "tool",
+              toolCallId: effectiveCall.id,
+              toolName: effectiveCall.name,
+              content: `[POLICY_DENIED] ${liveDecision.reason}`,
+              isError: true,
+              provenance: "tool_output",
+            });
+            continue;
+          }
+          if (liveDecision.modifiedArgs) {
+            effectiveCall = { ...effectiveCall, arguments: liveDecision.modifiedArgs };
+          }
+        }
+        if (effectiveCall.rawArgumentsError) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[INVALID_ARGUMENTS] ${effectiveCall.rawArgumentsError}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        const registered = toolMap.get(effectiveCall.name);
+        if (!registered || registered.definition.deferred) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[TOOL_NOT_FOUND] Unknown tool "${effectiveCall.name}". Available: ${activeToolNames.join(
+              ", "
+            )}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        const validationError = validateToolArgs(registered.definition, effectiveCall.arguments);
+        if (validationError) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[INVALID_ARGUMENTS] ${validationError}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        await safeEmit({
+          type: "tool_call_started",
+          sessionId,
+          step,
+          timestamp: Date.now(),
+          toolCall: effectiveCall,
+        });
+
+        const startedAt = Date.now();
+        let result;
+        try {
+          result = await registered.execute(effectiveCall.arguments, {
+            sessionId,
+            step,
+            workspaceRoot: config.workspaceRoot,
+            signal: config.signal,
+          });
+        } catch (err) {
+          if (config.signal?.aborted) {
+            return finish("aborted", "", "Tool execution aborted by caller signal");
+          }
+          result = {
+            output: `[TOOL_EXECUTION_ERROR] ${err instanceof Error ? err.message : String(err)}`,
+            isError: true,
+            provenance: "tool_output" as const,
+          };
+        }
+        const durationMs = Date.now() - startedAt;
+
+        result = { ...result, output: truncateToolOutput(result.output, maxOutputChars) };
+
+        if (config.hooks?.postToolUse) {
+          result = await config.hooks.postToolUse({
+            sessionId,
+            step,
+            toolCall: effectiveCall,
+            result,
+            durationMs,
+          });
+        }
+
+        await safeEmit({
+          type: "tool_call_completed",
+          sessionId,
+          step,
+          timestamp: Date.now(),
+          toolCall: effectiveCall,
+          result,
+          durationMs,
+        });
+
+        messages.push({
+          role: "tool",
+          toolCallId: effectiveCall.id,
+          toolName: effectiveCall.name,
+          content: result.output,
+          isError: result.isError,
+          offloadedPath: result.offloadedPath,
+          provenance: result.provenance ?? "tool_output",
+        });
+      }
+    }
+
+    return finish("max_steps", "", `Reached maxSteps (${maxSteps}) without completion`);
+  } catch (err) {
+    if (config.signal?.aborted) {
+      return finish("aborted", "", "Run aborted by caller signal");
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return finish("error", "", `Harness hook or observer failed: ${msg}`);
+  }
+}

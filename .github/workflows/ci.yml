@@ -1,0 +1,51 @@
+name: CI — Harness Tests & Book QA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: TypeScript Harness, Demos & Book Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: code-examples/package-lock.json
+
+      - name: Install code-examples devDependencies
+        working-directory: code-examples
+        run: npm ci
+
+      - name: Typecheck TypeScript reference harness
+        working-directory: code-examples
+        run: npm run typecheck
+
+      - name: Run full unit & integration test suite (27 tests)
+        working-directory: code-examples
+        run: npm test
+
+      - name: Run end-to-end demos (Coding, Enterprise, Zero-Mock MCP Lab)
+        working-directory: code-examples
+        run: |
+          npm run demo:coding
+          npm run demo:enterprise
+          npm run demo:mcp-lab
+
+      - name: Verify book excerpts, links, line anchors, SVGs & Appendix B parity
+        run: node scripts/verify-book.mjs
+
+      - name: Check whitespace hygiene
+        run: git diff --check

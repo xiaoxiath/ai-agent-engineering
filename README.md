@@ -2,6 +2,7 @@
 
 > **AI Agent Engineering (2nd Edition, 2026): From Model + Harness to Production Control Planes**
 
+[![CI](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 [![TypeScript](https://img.shields.io/badge/Reference_Code-TypeScript_Strict-blue.svg)](code-examples/README.md)
@@ -74,11 +75,26 @@ npm run mcp:server      # 启动本地 127.0.0.1 HTTP MCP 服务端（默认只�
 
 详细模块映射与架构说明见 [附录 A：配套 TypeScript 参考工程指南](appendix/appendix-a-reference-harness.md)。
 
+### 全书校验与本地 PDF / 离线 HTML 导出
+
+仓库内置零第三方依赖的出版校验与排版脚本（均已接入 [GitHub Actions CI](.github/workflows/ci.yml)）：
+
+```bash
+node scripts/verify-book.mjs             # 校验 28/28 源码摘录、全部相对链接、行号锚点、36 张 SVG 与附录 B 1:1 出处
+node scripts/build-book.mjs              # 导出离线单文件 HTML 与带 36 张矢量图的印刷级 PDF（输出到 dist/）
+node scripts/build-book.mjs --html-only  # 仅导出单文件 HTML（无 Chrome/Chromium 环境适用）
+```
+
+> 也可直接从 [GitHub Releases](https://github.com/xiaoxiath/ai-agent-engineering/releases) 下载已构建好的第 2 版矢量 PDF 试读版。
+
 ---
 
-## 参与贡献
+## 参与试读与贡献（Beta Readers 招募）
 
-欢迎通过 Issue 或 PR 提交错误勘误、最新规范追踪与测试补充。所有内容贡献须遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 中的**出处核验与测试通过**标准。
+本书第 2 版已进入纸质出版前公测打磨阶段，非常欢迎一线后端/前端工程师、架构师与技术负责人参与 **Beta Reader 整章试读** 或提交勘误：
+
+- **参与整章试读反馈**：使用 [Beta Reader 试读模板](.github/ISSUE_TEMPLATE/beta-reader-review.md) 开 Issue（重点反馈“哪节卡住了、哪张图没看懂、哪道练习跑不顺”）。
+- **提交勘误 / 代码与规范更新**：使用 [勘误与内容反馈表单](.github/ISSUE_TEMPLATE/errata-and-feedback.yml) 开 Issue，或按 [CONTRIBUTING.md](CONTRIBUTING.md) 中的**出处核验与测试通过**标准提交 PR。
 
 ## 许可协议
 

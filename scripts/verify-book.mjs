@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency publication QA verifier for 《AI Agent 工程（第 2 版 / 2026）》.
+ *
+ * Enforces five invariants in both local development and GitHub Actions CI:
+ * 1. Every verbatim TypeScript excerpt (`// ... (Lxx–Lyy)`) matches its source file byte-for-byte.
+ * 2. Every relative Markdown link and image link resolves to an existing file on disk.
+ * 3. Every inline prose line-range reference (`[file.ts](...) Lxx–Lyy`) stays within file bounds.
+ * 4. All 36 bespoke SVG diagrams exist, are non-empty, and pass structural XML sanity checks.
+ * 5. Every chapter end-of-chapter reference URL is mirrored 1:1 in Appendix B.
+ */
+
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function walkFiles(dir, predicate, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
+      walkFiles(abs, predicate, out);
+    } else if (predicate(abs)) {
+      out.push(abs);
+    }
+  }
+  return out;
+}
+
+const chapterFiles = walkFiles(path.join(ROOT, "chapters"), (p) => p.endsWith(".md")).sort();
+const appendixFiles = walkFiles(path.join(ROOT, "appendix"), (p) => p.endsWith(".md")).sort();
+const docFiles = [
+  path.join(ROOT, "README.md"),
+  path.join(ROOT, "PREFACE.md"),
+  path.join(ROOT, "SUMMARY.md"),
+  path.join(ROOT, "CONTRIBUTING.md"),
+  path.join(ROOT, "code-examples/README.md"),
+  ...chapterFiles,
+  ...appendixFiles,
+].filter((p) => existsSync(p));
+
+const errors = [];
+
+// 1. Verbatim TypeScript excerpts (exact lines + byte-for-byte body)
+let excerptsTotal = 0;
+let excerptsPassed = 0;
+const tsFenceRe = /```ts\r?\n([\s\S]*?)\r?\n```/g;
+
+for (const mdPath of docFiles) {
+  const text = readFileSync(mdPath, "utf8");
+  let match;
+  while ((match = tsFenceRe.exec(text)) !== null) {
+    const lines = match[1].split(/\r?\n/);
+    const first = lines[0] ?? "";
+    const hm = /([A-Za-z0-9_./-]+\.ts)\s*\(L(\d+)[–-]L(\d+)\)/.exec(first);
+    if (!hm) continue;
+    excerptsTotal++;
+    const relSrc = hm[1];
+    const start = Number(hm[2]);
+    const end = Number(hm[3]);
+    const absSrc = path.join(ROOT, relSrc);
+    if (!existsSync(absSrc)) {
+      errors.push(`[EXCERPT] Missing source file ${relSrc} cited in ${path.relative(ROOT, mdPath)}`);
+      continue;
+    }
+    const srcLines = readFileSync(absSrc, "utf8").split(/\r?\n/);
+    const actual = srcLines.slice(start - 1, end).join("\n");
+    const expected = lines.slice(1).join("\n");
+    if (actual === expected) {
+      excerptsPassed++;
+    } else {
+      errors.push(
+        `[EXCERPT] Mismatch in ${path.relative(ROOT, mdPath)} -> ${relSrc} (L${start}–L${end})`
+      );
+    }
+  }
+}
+
+if (excerptsTotal < 28) {
+  errors.push(`[EXCERPT] Expected at least 28 verbatim TS excerpts, found ${excerptsTotal}`);
+}
+
+// 2. Relative Markdown links & images
+let linksChecked = 0;
+const linkRe = /!?\[[^\]]*\]\(([^)]+)\)/g;
+
+for (const mdPath of docFiles) {
+  const cleaned = readFileSync(mdPath, "utf8").replace(/```[\s\S]*?```/g, "");
+  let match;
+  while ((match = linkRe.exec(cleaned)) !== null) {
+    const rawHref = match[1].trim();
+    if (/^(https?:\/\/|mailto:|#)/.test(rawHref)) continue;
+    const filePart = rawHref.split("#")[0];
+    if (!filePart) continue;
+    linksChecked++;
+    const resolved = path.resolve(path.dirname(mdPath), filePart);
+    if (!existsSync(resolved)) {
+      errors.push(`[LINK] Broken link in ${path.relative(ROOT, mdPath)}: ${rawHref}`);
+    }
+  }
+}
+
+// 3. Inline prose Lxx–Lyy line-range bounds
+let lineRefsChecked = 0;
+const lineRefRe = /\[([A-Za-z0-9_.-]+\.(?:ts|sql|yml|sh))\]\(([^)]+)\)[^。\n]{0,25}?L(\d+)(?:[–-]L(\d+))?/g;
+
+for (const mdPath of docFiles) {
+  const text = readFileSync(mdPath, "utf8");
+  let match;
+  while ((match = lineRefRe.exec(text)) !== null) {
+    const targetHref = match[2].split("#")[0];
+    if (/^https?:\/\//.test(targetHref)) continue;
+    const resolved = path.resolve(path.dirname(mdPath), targetHref);
+    if (!existsSync(resolved) || statSync(resolved).isDirectory()) continue;
+    const maxLine = readFileSync(resolved, "utf8").split(/\r?\n/).length;
+    const start = Number(match[3]);
+    const end = match[4] ? Number(match[4]) : start;
+    lineRefsChecked++;
+    if (start < 1 || end > maxLine || start > end) {
+      errors.push(
+        `[LINE_REF] Out of bounds in ${path.relative(ROOT, mdPath)}: ${match[1]} L${start}–L${end} (max ${maxLine})`
+      );
+    }
+  }
+}
+
+// 4. SVG diagram integrity (all 36 bespoke SVGs)
+const svgDir = path.join(ROOT, "assets/diagrams");
+const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
+if (svgFiles.length !== 36) {
+  errors.push(`[SVG] Expected 36 diagrams in assets/diagrams/, found ${svgFiles.length}`);
+}
+for (const svgPath of svgFiles) {
+  const raw = readFileSync(svgPath, "utf8").trim();
+  if (!raw.includes("<svg") || !raw.endsWith("</svg>")) {
+    errors.push(`[SVG] Invalid SVG envelope in ${path.relative(ROOT, svgPath)}`);
+  }
+}
+
+// 5. Chapter references -> Appendix B 1:1 URL parity
+const appBPath = path.join(ROOT, "appendix/appendix-b-references.md");
+const appBText = readFileSync(appBPath, "utf8");
+const urlRe = /https?:\/\/[^\s)>`"'，。；]+/g;
+const appBUrls = new Set([...appBText.matchAll(urlRe)].map((m) => m[0].replace(/[.,;]+$/, "")));
+
+let chapterRefsChecked = 0;
+for (const chPath of chapterFiles) {
+  const text = readFileSync(chPath, "utf8");
+  const parts = text.split("## 本章参考与出处");
+  if (parts.length < 2) {
+    errors.push(`[REF] Missing '## 本章参考与出处' in ${path.relative(ROOT, chPath)}`);
+    continue;
+  }
+  const refSection = parts[parts.length - 1];
+  for (const m of refSection.matchAll(urlRe)) {
+    const url = m[0].replace(/[.,;]+$/, "");
+    chapterRefsChecked++;
+    if (!appBUrls.has(url)) {
+      errors.push(`[REF] URL in ${path.relative(ROOT, chPath)} missing from Appendix B: ${url}`);
+    }
+  }
+}
+
+if (errors.length > 0) {
+  console.error(`Book QA verification FAILED with ${errors.length} error(s):`);
+  for (const e of errors) console.error(`  - ${e}`);
+  process.exit(1);
+}
+
+console.log(
+  [
+    "Book QA verification PASSED:",
+    `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
+    `  - Relative links: ${linksChecked} checked (0 broken)`,
+    `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/36 valid`,
+    `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1`,
+  ].join("\n")
+);

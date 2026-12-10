@@ -1,0 +1,37 @@
+name: 勘误与内容反馈（Errata & Feedback）
+description: 报告书中事实/出处勘误、代码示例异常、图表清晰度或行号漂移问题
+title: "[勘误] "
+labels: ["errata"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 问题类型
+      options:
+        - 概念讲解不够清晰 / 认知卡点
+        - 事实、数据或一手出处勘误
+        - 代码示例或测试无法运行
+        - SVG 图表显示 / 印刷排版问题
+        - 链接失效或行号漂移
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: 章节与位置
+      description: 例如：第 8 章 8.2 节 / 图 12-2 / code-examples/src/runtime/event-store.ts
+      placeholder: "ch08 §8.2 / 图 8-2"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与建议修改
+      description: 请简述你遇到的问题；如果是事实勘误，欢迎附上原始论文、规范或源码链接。
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 运行环境（仅代码/测试问题需要填写）
+      placeholder: "OS / Node.js 版本 / 复现命令与报错输出"

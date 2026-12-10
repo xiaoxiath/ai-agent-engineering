@@ -55,18 +55,9 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 | 协议与前端流 | 向进程内 `EventBus` 发射结构化 `AgentEvent` | 通过 AG-UI（SSE/WebSocket）[5] 推送多端增量状态，对接无状态 MCP 异步任务 [12] |
 | 水平扩展方式 | 无状态 Worker 池，按 CPU/并发请求随时扩缩容 | 统一调度层 + 持久化状态存储 + 会话级并发锁 |
 
-这张分工图也解释了为什么 2026 年的开放协议标准不约而同地走向**无状态化与流式事件解耦**：MCP `2026-07-28` 规范移除了强绑定单机的有状态会话握手，推进无状态 Streamable HTTP 并新增异步任务扩展（`io.modelcontextprotocol/tasks`）[12]；前端交互层的 **AG-UI 协议** 把 Agent 执行过程标准化为可重连的增量事件流 [5]。只有当 Harness Worker 本身完全无状态、随时可以被杀掉并由另一台机器接手时，整套控制面才能真正弹性运转。
+这张分工图也解释了为什么 2026 年的开放协议标准不约而同地走向**无状态化与流式事件解耦**：MCP `2026-07-28` 规范移除了强绑定单机的有状态会话握手，推进无状态 Streamable HTTP 并新增异步任务扩展（`io.modelcontextprotocol/tasks`）[12]；前端交互层的 **AG-UI 协议** 把 Agent 执行过程标准化为可重连的增量事件流 [5]。只有当 Harness Worker 本身完全无状态、随时可以被杀掉并由另一台机器接手时，整套控制面才能真正弹性运转（如图 8-1 所示）：
 
-```mermaid
-flowchart TD
-    Client["用户前端 / 审批台 (AG-UI SSE/WS)"] <--> Gateway["Control Plane Gateway (调度与审批信号路由)"]
-    Gateway <--> Worker["无状态 Harness Worker 池 (runAgentLoop)"]
-    Worker -- "发射 AgentEvent" --> EventStore["Append-Only Event Store (事件溯源日志)"]
-    Gateway <--> CPStore["Checkpoint & Idempotency Store (检查点与幂等账本)"]
-    Worker -- "检查/写入幂等键" --> CPStore
-    Worker -- "无状态 MCP Streamable HTTP / Async Tasks" --> Tools["外部业务系统与长耗时工具"]
-    EventStore -- "增量流订阅" --> Client
-```
+![图 8-1：生产级 Agent Control Plane 拓扑与崩溃安全存储架构](../../assets/diagrams/ch08-control-plane-topology.svg)
 
 ---
 
@@ -81,211 +72,25 @@ flowchart TD
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–163 行）的真实代码：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。本书配套工程的崩溃安全实现位于 [event-store.ts](../../code-examples/src/runtime/event-store.ts)（完整 163 行，配合图 8-1 底部存储层结构阅读），它落下了四个生产级硬细节，也划清了日志的能力边界：
 
-```ts
-// 来源: code-examples/src/runtime/event-store.ts (L13–L163)
-import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import path from "node:path";
-import type { AgentEvent } from "../core/events.js";
-
-export interface StoredEnvelope {
-  readonly seq: number;
-  readonly event: AgentEvent;
-}
-
-export class JsonlEventStore {
-  private readonly baseDir: string;
-  private readonly seqMap = new Map<string, number>();
-  private readonly writeChains = new Map<string, Promise<unknown>>();
-
-  constructor(baseDir: string) {
-    this.baseDir = path.resolve(baseDir);
-  }
-
-  private fileFor(sessionId: string): string {
-    const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    // `v2.` prefix contains `.`, which is outside the base64url alphabet, making
-    // canonical hex filenames mathematically disjoint from any legacy base64url file.
-    return path.join(this.baseDir, `v2.${encoded}.events.jsonl`);
-  }
-
-  private legacyFileFor(sessionId: string): string {
-    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
-    return path.join(this.baseDir, `${encoded}.events.jsonl`);
-  }
-
-  private parseRawLog(
-    sessionId: string,
-    raw: string
-  ): { readonly envelopes: StoredEnvelope[]; readonly validLines: string[]; readonly hadTornTail: boolean } {
-    // Preserve exact newline termination: every index < rawLines.length - 1 ended with \n;
-    // ONLY index === rawLines.length - 1 is an unterminated trailing fragment.
-    const rawLines = raw.split(/\r?\n/);
-    const envelopes: StoredEnvelope[] = [];
-    const validLines: string[] = [];
-    let hadTornTail = false;
-
-    for (let i = 0; i < rawLines.length; i++) {
-      const line = rawLines[i]!;
-      const isUnterminatedTail = i === rawLines.length - 1;
-      if (line.trim().length === 0) continue;
-      try {
-        const parsed = JSON.parse(line) as StoredEnvelope;
-        envelopes.push(parsed);
-        validLines.push(line);
-      } catch (parseErr) {
-        // Tolerate ONLY an unterminated partial last line from an abrupt crash.
-        // Any newline-terminated invalid record (even if followed by spaces) MUST fail loudly.
-        if (isUnterminatedTail) {
-          hadTornTail = true;
-          break;
-        }
-        throw new Error(
-          `Corrupt event log for session "${sessionId}" at line ${i + 1}: ${
-            parseErr instanceof Error ? parseErr.message : String(parseErr)
-          }`
-        );
-      }
-    }
-    return { envelopes, validLines, hadTornTail };
-  }
-
-  private async readVerifiedRaw(sessionId: string): Promise<{ readonly raw: string; readonly fromLegacy: boolean } | null> {
-    try {
-      const raw = await readFile(this.fileFor(sessionId), "utf8");
-      return { raw, fromLegacy: false };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-
-    // Verified backward-compatible fallback for legacy `base64url` logs:
-    // verify EVERY record's `event.sessionId` so mixed-ownership files are never migrated.
-    try {
-      const legacyRaw = await readFile(this.legacyFileFor(sessionId), "utf8");
-      const parsed = this.parseRawLog(sessionId, legacyRaw);
-      if (parsed.envelopes.length === 0) return null;
-      const ownCount = parsed.envelopes.filter((env) => env.event.sessionId === sessionId).length;
-      if (ownCount === 0) return null;
-      if (ownCount !== parsed.envelopes.length) {
-        throw new Error(
-          `Mixed-session legacy event log detected for "${sessionId}"; refusing automatic migration.`
-        );
-      }
-      return { raw: legacyRaw, fromLegacy: true };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw err;
-    }
-  }
-
-  private async atomicWrite(target: string, content: string): Promise<void> {
-    const tmp = `${target}.${randomUUID()}.tmp`;
-    const handle = await open(tmp, "w");
-    try {
-      await handle.writeFile(content, "utf8");
-      await handle.sync();
-    } catch (err) {
-      await handle.close();
-      await unlink(tmp).catch(() => undefined);
-      throw err;
-    }
-    await handle.close();
-    await rename(tmp, target);
-  }
-
-  /** Recovers last valid seq and atomically trims any unterminated torn trailing line before new appends. */
-  private async recoverSession(sessionId: string): Promise<number> {
-    const found = await this.readVerifiedRaw(sessionId);
-    if (!found) return 0;
-
-    const { envelopes, validLines, hadTornTail } = this.parseRawLog(sessionId, found.raw);
-    const missingFinalNewline = found.raw.length > 0 && !found.raw.endsWith("\n");
-    if (found.fromLegacy || hadTornTail || missingFinalNewline) {
-      const cleaned = validLines.length > 0 ? validLines.join("\n") + "\n" : "";
-      await this.atomicWrite(this.fileFor(sessionId), cleaned);
-    }
-
-    return envelopes.length > 0 ? envelopes[envelopes.length - 1]!.seq : 0;
-  }
-
-  async append(event: AgentEvent): Promise<StoredEnvelope> {
-    const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
-    const task = prev.then(async () => {
-      await mkdir(this.baseDir, { recursive: true });
-      // Always verify disk integrity and recover latest seq inside the serialized chain
-      // so even an existing store instance refuses to append onto a corrupted log.
-      const lastSeq = await this.recoverSession(event.sessionId);
-      const nextSeq = lastSeq + 1;
-      this.seqMap.set(event.sessionId, nextSeq);
-      const envelope: StoredEnvelope = { seq: nextSeq, event };
-      await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
-      return envelope;
-    });
-    this.writeChains.set(
-      event.sessionId,
-      task.catch(() => undefined)
-    );
-    return task;
-  }
-
-  async readAll(sessionId: string): Promise<StoredEnvelope[]> {
-    const found = await this.readVerifiedRaw(sessionId);
-    if (!found) return [];
-    return this.parseRawLog(sessionId, found.raw).envelopes;
-  }
-}
-```
-
-这段 150 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
-
-- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–37 行）采用带 `v2.` 命名空间前缀的无损小写 **`hex` 编码**（`v2.${hex}.events.jsonl`，因 `.` 不在 `base64url` 字符集中，在数学上与任何旧 `base64url` 文件名完全不相交）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 同文件 `readVerifiedRaw()`（第 80–106 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会逐条校验全部记录的 `event.sessionId === sessionId`（若混入其他会话记录则 Fail-Closed 报错拒绝迁移），绝不在大小写不敏感卷上跨会话误读。每次在串行写队列内调用 `append()`（第 138–156 行）时，都会先执行 `recoverSession()`（第 124–136 行）核验磁盘完整性并回读最新 `seq`（即便是同一存活实例遇到外部磁盘损坏也会立即拒绝追加）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
-- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 158–162 行）与 `parseRawLog()`（第 44–78 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**按原始换行位置严格判定，仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行——一旦遇到**已以换行符结尾但 JSON 无效**的记录（即使其后还跟有尾随空格）或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
-- **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `createAgUiTranslator` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
+- **不相交 `v2.<hex>` 命名空间 + 逐条验权旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（L32–L37）采用带 `v2.` 命名空间前缀的无损小写 **`hex` 编码**（`v2.${hex}.events.jsonl`，因 `.` 不在 `base64url` 字符集中，在数学上与任何旧 `base64url` 文件名完全不相交）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 `readVerifiedRaw()`（L80–L106）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会逐条校验全部记录的 `event.sessionId === sessionId`（若混入其他会话记录则 Fail-Closed 报错拒绝迁移），绝不在大小写不敏感卷上跨会话误读。每次在串行写队列内调用 `append()`（L138–L156）时，都会先执行 `recoverSession()`（L124–L136）核验磁盘完整性并回读最新 `seq`（即便是同一存活实例遇到外部磁盘损坏也会立即拒绝追加）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（L108–L121，临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中通过专项测试验证）。
+- **Fail-Closed 读取与按换行位置严格判定损坏**：`readAll()`（L158–L162）与 `parseRawLog()`（L44–L78）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**按原始换行位置严格判定**，仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行——一旦遇到**已以换行符结尾但 JSON 无效**的记录（即使其后还跟有尾随空格）或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
+- **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `createAgUiTranslator` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
 - **集群演进边界（架构推断）**：`JsonlEventStore` 适用于单节点演示与本地代理；部署到多副本集群时，必须将其替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），并在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入。
 
 ---
 
 ### 机制二：检查点挂起与幂等键防重放（`durable-runner.ts`）
 
-解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–129 行）的完整核心实现：
+解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**（完整实现见 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)）。图 8-2 展示了会话在正常运行、人工挂起、崩溃重启与双写窗口下的完整状态流转：
+
+![图 8-2：持久执行生命周期状态机与双写窗口等效一次语义](../../assets/diagrams/ch08-durable-state-machine.svg)
+
+下面只摘取 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 中决定崩溃安全与去重语义的两段最关键代码。第一段是 `FileCheckpointStore.save()`（L44–L60），通过“随机临时文件 + `handle.sync()` 刷盘 + 原子 `rename`”保证检查点落盘绝不留下半截损坏 JSON：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L11–L129)
-import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import path from "node:path";
-import type { Message, ToolCall, ToolResult } from "../core/types.js";
-
-export interface SessionCheckpoint {
-  readonly sessionId: string;
-  readonly status: "running" | "waiting_human_approval" | "completed" | "rejected";
-  readonly messages: readonly Message[];
-  readonly pendingToolCall?: ToolCall;
-  readonly pendingReason?: string;
-  readonly completedEffects: Record<string, ToolResult>;
-  readonly updatedAt: string;
-}
-
-export class FileCheckpointStore {
-  private readonly dir: string;
-
-  constructor(dir: string) {
-    this.dir = path.resolve(dir);
-  }
-
-  private pathFor(sessionId: string): string {
-    const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    // `v2.` prefix contains `.` (outside base64url), guaranteeing disjointness from legacy files.
-    return path.join(this.dir, `v2.${encoded}.checkpoint.json`);
-  }
-
-  private legacyPathFor(sessionId: string): string {
-    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
-    return path.join(this.dir, `${encoded}.checkpoint.json`);
-  }
-
+// 来源: code-examples/src/runtime/durable-runner.ts (L44–L60)
   /** Atomic write: write to temp file, flush to disk (`sync`), then atomically rename. */
   async save(cp: SessionCheckpoint): Promise<void> {
     await mkdir(this.dir, { recursive: true });
@@ -303,49 +108,12 @@ export class FileCheckpointStore {
     await handle.close();
     await rename(tmp, target);
   }
+```
 
-  /** Fail-closed load: returns null ONLY on ENOENT; throws on corrupt/unreadable files. */
-  async load(sessionId: string): Promise<SessionCheckpoint | null> {
-    try {
-      const raw = await readFile(this.pathFor(sessionId), "utf8");
-      return JSON.parse(raw) as SessionCheckpoint;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
+第二段是 `executeIdempotentEffect()`（L91–L129）挂载到 `sessionId` 级串行锁链 `inflightLocks`（L101–L102 `const lockKey = fallbackCheckpoint.sessionId`）之后的临界区核心（L104–L122）——先从磁盘重载最新检查点再判断是否命中账本，避免陈旧内存快照穿透去重或覆盖并发兄弟结果：
 
-    // Verified backward-compatible fallback for legacy `base64url` checkpoints:
-    // accept ONLY if `parsed.sessionId === sessionId` (prevents case-insensitive collisions).
-    try {
-      const legacyRaw = await readFile(this.legacyPathFor(sessionId), "utf8");
-      const parsed = JSON.parse(legacyRaw) as SessionCheckpoint;
-      return parsed.sessionId === sessionId ? parsed : null;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw err;
-    }
-  }
-}
-
-const inflightLocks = new Map<string, Promise<unknown>>();
-
-/**
- * Serializes concurrent checkpoint updates per `sessionId`, reloads the latest
- * persisted checkpoint from disk before deciding, and replays cached outcomes cleanly.
- * Note: For multi-host clusters, replace this in-process lock with a DB transaction/unique key.
- */
-export async function executeIdempotentEffect(
-  store: FileCheckpointStore,
-  fallbackCheckpoint: SessionCheckpoint,
-  idempotencyKey: string,
-  effectFn: () => Promise<ToolResult>
-): Promise<{
-  readonly result: ToolResult;
-  readonly replayed: boolean;
-  readonly checkpoint: SessionCheckpoint;
-}> {
-  const lockKey = fallbackCheckpoint.sessionId;
-  const prev = inflightLocks.get(lockKey) ?? Promise.resolve();
-
+```ts
+// 来源: code-examples/src/runtime/durable-runner.ts (L104–L122)
   const run = prev.then(async () => {
     const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
     const cached = latest.completedEffects[idempotencyKey];
@@ -365,239 +133,18 @@ export async function executeIdempotentEffect(
     await store.save(updated);
     return { result: freshResult, replayed: false, checkpoint: updated };
   });
-
-  inflightLocks.set(
-    lockKey,
-    run.catch(() => undefined)
-  );
-  return run;
-}
 ```
 
-盯紧这段代码如何把四个最容易线上出事故的脆弱环节一一封死：
+盯紧 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 与图 8-2 如何把四个最容易线上出事故的脆弱环节一一封死：
 
-1. **无碰撞命名 + 原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.pathFor()`（第 33–36 行）与 `JsonlEventStore` 一样采用无损小写 **`hex` 编码**（`toString("hex")`），在 macOS APFS / Windows 大小写不敏感文件系统上杜绝检查点文件名碰撞；`save()`（第 39–54 行）先写入同目录随机临时文件并执行 `handle.sync()` 刷盘，成功后再用原子 `rename` 替换目标文件，防止写到一半断电产生半截损坏 JSON；对应地，`load()`（第 57–66 行）坚持 **Fail-Closed** 原则——**仅在 `ENOENT`（首次运行尚无文件）时返回 `null`**，若磁盘 JSON 损坏或读取异常立刻抛出，绝不静默返回 `null` 而把 `completedEffects` 账本抹零造成重复打款。
-2. **零资源占用的跨进程 HITL + 批次预授权无残留**：在 `code-examples/src/core/agent-loop.ts`（第 246–301 行）中，面对模型单轮吐出的多个工具调用，主循环先在 **Phase A 对整批调用跑完 `preToolUse` 预授权**——只要任一不可逆工具（如 `issue_refund`）返回 `ask_human`，循环就立刻发射 `tool_call_blocked` 事件并以 `interrupted_for_approval` 干净终止，**确保同批次的兄弟副作用工具一个都没提前执行**。Control Plane 把 `status: "waiting_human_approval"`、截去未执行轮次后的 `messages` 与真实捕获的 `pendingToolCall` 原子落盘后，**当前 Worker 进程就可以彻底释放内存甚至原地缩容关机**。哪怕审批主管第二天早上才点下“同意”，全新拉起的 Worker 调用 `storeB.load(sessionId)` 即可无损续接。
-3. **会话级串行合并 + 磁盘重载防穿透（以及多副本边界）**：在 `executeIdempotentEffect`（第 69–114 行）里，`inflightLocks` 直接按 **`sessionId` 粒度**（第 86 行 `const lockKey = fallbackCheckpoint.sessionId`）对同一会话的所有检查点更新串行排队，且进入临界区后先调用 `store.load(...)` 从磁盘重读最新检查点再判断是否已执行并合并写回——这样不仅防止同键并发或陈旧内存快照穿透去重，更确保**同一会话内两个不同幂等键的并发副作用**能安全依次合并、绝不互相覆盖对方的 `completedEffects` 记录。需要诚实界定其适用范围：这种本地文件 + 进程内锁适用于单节点/串行重放缓存；**多副本生产集群必须替换为共享数据库的原子占坑（atomic claim / 唯一约束表），配合下游 API 的 `Idempotency-Key` 透传，并对超时未知结果补齐交易状态查询对账（reconciliation query）**。
-4. **不可变业务请求键守住资金红线**：工具层构造 `idempotencyKey` 时应绑定**不可变的业务请求单号**（例如第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中的 `refund-req:${String(args.requestId)}` 即 `refund-req:REQ-9042`，而**不能**把可变金额拼进键里，否则参数微调就会绕过去重触发第二次退款）。上述契约由两套测试分别守护：`code-examples/tests/end-to-end-cases.test.ts` 验证端到端退款场景下 `refundExecutions` 严格为 `1`、`finalCheckpointStatus === "completed"`；`code-examples/tests/sandbox-multiagent-runtime.test.ts` 则直接验证 `JsonlEventStore` 跨进程重启的单调递增 `seq`、崩溃截断半行自动裁切恢复（`[1, 2, 3]`）与 `hex` 大小写不敏感隔离，以及 `executeIdempotentEffect` 在同键并发、跨实例磁盘重载和**同会话不同键并发合并**（`charge:req-2` 与 `charge:req-3` 均完整落盘不覆盖）下的严格语义。
+1. **无碰撞 `v2.<hex>` 命名 + 原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.pathFor()`（L33–L37）与 `JsonlEventStore` 一样采用带 `v2.` 前缀的无损小写 **`hex` 编码**（`v2.${hex}.checkpoint.json`），与旧 `base64url` 文件完全不相交并在 macOS APFS / Windows 大小写不敏感文件系统上杜绝碰撞；`save()`（L44–L60）刷盘后原子 `rename`；对应地，`load()`（L62–L81）坚持 **Fail-Closed** 原则——**仅在 `ENOENT`（首次运行尚无文件）时返回 `null`**（回读旧 `base64url` 文件时同样严格核验 `parsed.sessionId === sessionId`），若磁盘 JSON 损坏或读取异常立刻抛出，绝不静默返回 `null` 而把 `completedEffects` 账本抹零造成重复打款。
+2. **零资源占用的跨进程 HITL + 批次预授权无残留**：在 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L246–L301）中，面对模型单轮吐出的多个工具调用，主循环先在 **Phase A 对整批调用跑完 `preToolUse` 预授权**——只要任一不可逆工具（如 `issue_refund`）返回 `ask_human`，循环就立刻发射 `tool_call_blocked` 事件并以 `interrupted_for_approval` 干净终止，**确保同批次的兄弟副作用工具一个都没提前执行**。Control Plane 把 `status: "waiting_human_approval"`、截去未执行轮次后的 `messages` 与真实捕获的 `pendingToolCall` 原子落盘后，**当前 Worker 进程就可以彻底释放内存甚至原地缩容关机**。哪怕审批主管第二天早上才点下“同意”，全新拉起的 Worker 调用 `storeB.load(sessionId)` 即可无损续接。
+3. **会话级串行合并 + 磁盘重载防穿透（以及多副本边界）**：在 `executeIdempotentEffect`（L91–L129）里，`inflightLocks` 直接按 **`sessionId` 粒度**（L101 `const lockKey = fallbackCheckpoint.sessionId`）对同一会话的所有检查点更新串行排队，且进入临界区后先调用 `store.load(...)` 从磁盘重读最新检查点再判断是否已执行并合并写回——这样不仅防止同键并发或陈旧内存快照穿透去重，更确保**同一会话内两个不同幂等键的并发副作用**能安全依次合并、绝不互相覆盖对方的 `completedEffects` 记录。需要诚实界定其适用范围：这种本地文件 + 进程内锁适用于单节点/串行重放缓存；**多副本生产集群必须替换为共享数据库的原子占坑（atomic claim / 唯一约束表），配合下游 API 的 `Idempotency-Key` 透传，并对超时未知结果补齐交易状态查询对账（reconciliation query）**。
+4. **不可变业务请求键与双进程 HITL 端到端闭环**：在 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts)（完整两阶段闭环见 L63–L269，第 14 章将端到端演练）中，`issue_refund` 工具以**不可变业务请求单号** `refund-req:${String(args.requestId)}`（如 `refund-req:REQ-9042`，而**不能**把可变金额拼进键里，否则参数微调就会绕过去重）作为 `idempotencyKey` 调用 `executeIdempotentEffect`。第一阶段（进程 A：`storeA`、`eventStoreA`、`busA`）触发 `tool_call_blocked`（`requiresApproval: true`）后，有状态翻译器 `createAgUiTranslator("run-phase-1")` 自动发射符合 AG-UI 1.0 规范的 `interrupt` 结局，控制面截去未执行轮次并将真实捕获的 `pendingToolCall` 原子落盘；审批通过后，模拟重启的新进程实例 B（`storeB`、`eventStoreB`）从磁盘加载检查点、签发绑定具体参数的一次性 `ApprovalGrant`，再经 `runAgentLoop` 完整走过策略门禁与事件总线完成退款；最后新实例 C（`storeC`）在断言 `run2.stopReason === "completed"` 且 `refundKey` 已落盘后，以**故意抛错的守卫回调**调用 `executeIdempotentEffect` 并校验 `replayCheck.replayed === true`——从结构上证明故障重投绝不会触发第二次真实扣款。上述契约分别由 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)（断言 `refundExecutions === 1`、`finalCheckpointStatus === "completed"`）与 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts)（覆盖跨重启递增 `seq`、半行裁切、`hex` 隔离与同会话异键并发合并 `charge:req-2` / `charge:req-3`）持续守护。
 
-下面节选 `code-examples/src/examples/enterprise-agent-demo.ts` 中的两段真实代码（保留原缩进与行号），直观展示 `EventBus`、`FileCheckpointStore`、`ApprovalGrant` 与 `executeIdempotentEffect` 如何咬合成完整闭环（第 14 章将端到端运行整个场景）：
+不过，老练的分布式系统工程师看到 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) L111–L120 一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行 L120 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
 
-```ts
-// 来源: code-examples/src/examples/enterprise-agent-demo.ts (L63–L89)
-      const issueRefundTool: RegisteredTool = {
-        definition: {
-          name: "issue_refund",
-          description: "Issue an irreversible payment refund for a specific refund request ID.",
-          parameters: {
-            type: "object",
-            properties: {
-              requestId: { type: "string", description: "Business refund ticket/request ID" },
-              orderId: { type: "string", description: "Order identifier" },
-              amountUsd: { type: "number", description: "Refund amount in USD" },
-            },
-            required: ["requestId", "orderId", "amountUsd"],
-          },
-          sideEffect: "irreversible",
-        },
-        async execute(args) {
-          // Key by immutable business request ID—NOT by mutable amount—so amount tampering cannot create a second refund.
-          const key = `refund-req:${String(args.requestId)}`;
-          const execOut = await executeIdempotentEffect(store, fallbackCp, key, async () => {
-            refundExecutions++;
-            return {
-              output: `Refunded $${args.amountUsd} for ${args.orderId} (req=${args.requestId}, tx=TX-8821)`,
-            };
-          });
-          return execOut.result;
-        },
-      };
-```
-
-当第一阶段主循环触发 `tool_call_blocked`（`requiresApproval: true`）退出时，`EventBus` 上挂载的有状态翻译器 `createAgUiTranslator("run-phase-1")` 自动记住被拦截的 `toolCallId`，使 `RUN_FINISHED` 发射符合 AG-UI 1.0 规范的 `interrupt` 结局；控制面同步从真实事件捕获 `pendingToolCall` 并原子落盘。审批通过后，模拟重启的新进程实例（`storeB`、`eventStoreB`）从磁盘重新加载检查点、签发绑定具体参数的一次性 `ApprovalGrant`，再经 `runAgentLoop`（配合 `createAgUiTranslator("run-phase-2")`）完整走过策略门禁与事件总线完成退款。最后，代码先断言 `run2.stopReason === "completed"`，再用全新实例 `storeC` 从磁盘确认 `refundKey` 缓存已真实落盘，并以**故意抛错的守卫回调**调用 `executeIdempotentEffect`（同时校验 `replayCheck.replayed === true`）——从结构上保证故障路径绝不可能意外触发第二次真实退款或错误地把检查点标为 `completed`：
-
-```ts
-// 来源: code-examples/src/examples/enterprise-agent-demo.ts (L110–L269)
-    let capturedBlockedCall: ToolCall | undefined;
-
-    const busA = new EventBus();
-    const translatePhase1 = createAgUiTranslator("run-phase-1");
-    busA.subscribe(async (ev) => {
-      await eventStoreA.append(ev);
-      if (ev.type === "tool_call_blocked" && ev.requiresApproval) {
-        capturedBlockedCall = ev.toolCall;
-      }
-      for (const ag of translatePhase1(ev)) {
-        agUiFrames.push(encodeSseFrame(ag));
-      }
-    });
-
-    const phase1Provider = new ScriptedModelProvider([
-      {
-        finishReason: "tool_calls",
-        usage: { inputTokens: 400, outputTokens: 30 },
-        message: {
-          role: "assistant",
-          content: "Checking order ORD-9042 first.",
-          toolCalls: [{ id: "tc-lookup", name: "lookup_order", arguments: { orderId: "ORD-9042" } }],
-        },
-      },
-      {
-        finishReason: "tool_calls",
-        usage: { inputTokens: 520, outputTokens: 35 },
-        message: {
-          role: "assistant",
-          content: "Order verified. Requesting $180 refund for REQ-9042.",
-          toolCalls: [
-            {
-              id: "tc-refund",
-              name: "issue_refund",
-              arguments: { requestId: refundRequestId, orderId: "ORD-9042", amountUsd: 180 },
-            },
-          ],
-        },
-      },
-    ]);
-
-    const run1 = await runAgentLoop(initialCp.messages, {
-      sessionId,
-      model: "enterprise-sim-v1",
-      systemPrompt: "Verify order records before initiating any refund.",
-      provider: phase1Provider,
-      tools: toolsA,
-      eventBus: busA,
-      hooks: createPolicyHook({ toolDefinitions: toolsA.map((t) => t.definition) }),
-    });
-
-    if (!capturedBlockedCall) {
-      throw new Error("Expected Phase 1 to emit a tool_call_blocked approval event.");
-    }
-
-    // Persist paused checkpoint derived strictly from the real blocked event (no hardcoding).
-    // Strip the trailing unexecuted assistant tool-call turn so Phase 2 replays cleanly upon approval.
-    const historyBeforeBlockedTurn = run1.messages.slice(0, -1);
-    await storeA.save({
-      ...initialCp,
-      status: "waiting_human_approval",
-      messages: historyBeforeBlockedTurn,
-      pendingToolCall: capturedBlockedCall,
-      pendingReason: run1.errorMessage,
-      updatedAt: new Date().toISOString(),
-    });
-
-    // ================= PHASE 2 (Simulated Fresh Process Instance B) =================
-    const storeB = new FileCheckpointStore(stateDir);
-    const eventStoreB = new JsonlEventStore(stateDir);
-    const loaded = await storeB.load(sessionId);
-    if (!loaded?.pendingToolCall) throw new Error("Reloaded checkpoint missing pendingToolCall");
-
-    // Human inspects structured toolName + arguments and mints a single-use bound ApprovalGrant
-    const grant = createApprovalGrant({
-      sessionId,
-      callId: loaded.pendingToolCall.id,
-      toolName: loaded.pendingToolCall.name,
-      arguments: loaded.pendingToolCall.arguments,
-      approvedBy: "finance-reviewer@example.com",
-    });
-
-    const toolsB = buildTools(storeB, loaded);
-    const busB = new EventBus();
-    const translatePhase2 = createAgUiTranslator("run-phase-2");
-    busB.subscribe(async (ev) => {
-      await eventStoreB.append(ev);
-      for (const ag of translatePhase2(ev)) {
-        agUiFrames.push(encodeSseFrame(ag));
-      }
-    });
-
-    // Resumed loop re-issues the exact approved tool call -> passes through createPolicyHook & EventBus
-    const phase2Provider = new ScriptedModelProvider([
-      {
-        finishReason: "tool_calls",
-        usage: { inputTokens: 540, outputTokens: 35 },
-        message: {
-          role: "assistant",
-          content: "Executing human-approved refund for REQ-9042.",
-          toolCalls: [loaded.pendingToolCall],
-        },
-      },
-      {
-        finishReason: "stop",
-        usage: { inputTokens: 610, outputTokens: 40 },
-        message: {
-          role: "assistant",
-          content: "Human approval verified. Refund of $180 for ORD-9042 completed (TX-8821).",
-        },
-      },
-    ]);
-
-    const run2 = await runAgentLoop(loaded.messages, {
-      sessionId,
-      model: "enterprise-sim-v1",
-      systemPrompt: "Verify order records before initiating any refund.",
-      provider: phase2Provider,
-      tools: toolsB,
-      eventBus: busB,
-      hooks: createPolicyHook({
-        toolDefinitions: toolsB.map((t) => t.definition),
-        approvalGrants: [grant],
-      }),
-    });
-
-    if (run2.stopReason !== "completed") {
-      throw new Error(`Expected Phase 2 to complete cleanly, got: ${run2.stopReason}`);
-    }
-
-    // Verify from a fresh store instance (`storeC`) that the refund outcome is persisted on disk
-    // and that a crash-retry idempotent replay NEVER invokes a live payment callback.
-    const storeC = new FileCheckpointStore(stateDir);
-    const reloadedAfterRun2 = await storeC.load(sessionId);
-    const refundKey = `refund-req:${String(loaded.pendingToolCall.arguments.requestId)}`;
-    if (!reloadedAfterRun2?.completedEffects[refundKey]) {
-      throw new Error(`Expected cached idempotency record "${refundKey}" on disk after Phase 2.`);
-    }
-    const replayCheck = await executeIdempotentEffect(
-      storeC,
-      reloadedAfterRun2,
-      refundKey,
-      async () => {
-        throw new Error("Replay fault: live refund callback MUST NOT run when cached on disk.");
-      }
-    );
-    if (!replayCheck.replayed) {
-      throw new Error("Expected crash-retry replayCheck.replayed === true.");
-    }
-
-    // Finalize checkpoint state cleanly only after Phase 2 and persistence verification succeed
-    const finalCp: SessionCheckpoint = {
-      ...replayCheck.checkpoint,
-      status: "completed",
-      messages: run2.messages,
-      pendingToolCall: undefined,
-      pendingReason: undefined,
-      updatedAt: new Date().toISOString(),
-    };
-    await storeC.save(finalCp);
-```
-
-```mermaid
-stateDiagram-v2
-    [*] --> Running: 启动会话
-    Running --> WaitingHumanApproval: preToolUse 返回 ask_human，落盘释放进程
-    Running --> Crashed: 进程 OOM / 网络中断
-    Crashed --> ReplayingFromCheckpoint: 新 Worker 加载 Checkpoint
-    ReplayingFromCheckpoint --> Running: 命中幂等账本跳过已执行副作用
-    WaitingHumanApproval --> ResumingApproved: 收到审批通过信号
-    WaitingHumanApproval --> Rejected: 收到审批拒绝或超时
-    ResumingApproved --> Running: 执行已批工具并记入 completedEffects
-    Running --> Completed: 正常产出最终回复
-    Completed --> [*]
-    Rejected --> [*]
-```
-
-不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 111–120 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 120 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
-
-问得好——这正是经典的 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭外部动作完成至本地检查点原子落盘之间的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面采用「本地至少一次执行 + 幂等去重（At-Least-Once + Deduplication）」，同时把同一个不可变业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头（或在下游不支持幂等头、请求超时结果未知时，通过交易状态查询接口先对账再决定是否补发）。** 这样即便在双写窗口内宕机，重启重投到达下游时也能由下游同键去重并返回原交易回执，从而实现真正的端到端**「等效一次（Effectively-Once）」**语义。
+问得好——这正是图 8-2 底部标注的经典 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭外部动作完成至本地检查点原子落盘之间的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面采用「本地至少一次执行 + 幂等去重（At-Least-Once + Deduplication）」，同时把同一个不可变业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头（或在下游不支持幂等头、请求超时结果未知时，通过交易状态查询接口先对账再决定是否补发）。** 这样即便在双写窗口内宕机，重启重投到达下游时也能由下游同键去重并返回原交易回执，从而实现真正的端到端**「等效一次（Effectively-Once）」**语义。
 
 ---
 
@@ -661,7 +208,9 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 ## 8.5 开源源码级对照：单会话 DAG 家谱树 × 多会话事件溯源控制面
 
-纸上谈兵容易显得抽象，把两类 2026 年极具代表性的开源实现摆在一起对比——**Pi**（`earendil-works/pi`，commit `cb45898`，极简单会话 Agent Harness）[13] 与 **T3 Code**（`pingdotgg/t3code`，commit `42444929`，多 Provider 并发 Agent Control Plane）[14]——能把本章所有原则瞬间具象成可复用的架构蓝图：
+纸上谈兵容易显得抽象，把两类 2026 年极具代表性的开源实现摆在一起对比——**Pi**（`earendil-works/pi`，commit `cb45898`，极简单会话 Agent Harness）[13] 与 **T3 Code**（`pingdotgg/t3code`，commit `42444929`，多 Provider 并发 Agent Control Plane）[14]——能把本章所有原则瞬间具象成可复用的架构蓝图（如图 8-3 所示）：
+
+![图 8-3：Pi 单会话极简 Harness vs T3 Code 多 Provider 控制面源码对照](../../assets/diagrams/ch08-pi-vs-t3code-architecture.svg)
 
 1. **单会话持久化用「树形 JSONL」，多会话控制面用「事件溯源 + Outbox」**
    - 在单会话 Harness（Pi，commit `cb45898`）里，整段会话被存成只追加、不原地修改的 **DAG 树形 JSONL**（每条记录带 `id` 与 `parentId`）：用户分叉重试、做上下文压缩、甚至隐藏出错的一轮，都只需向文件尾追加新节点，发给模型前再按当前叶节点动态投影出干净消息流 [13]。

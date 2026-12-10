@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 648" width="1120" height="648" role="img" aria-label="pass@k（探索上限）vs pass^k（生产可靠性）双曲线对比">
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
+<rect x="1" y="1" width="1118" height="646" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#2563EB" opacity="0.9"/>
+<rect x="32" y="22" width="76" height="24" rx="12" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
+<text x="70.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">图 10-2</text>
+<text x="120" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">pass@k（探索上限）vs pass^k（生产可靠性）双曲线对比</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">单次成功率 p = 75%（k = 1..8）：同一模型在「至少成功一次」与「连续全部成功」下呈现截然相反的数学演化</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="28" y="96" width="664" height="472" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="28" y="96" width="664" height="32" rx="12" fill="#F8FAFC"/>
+<rect x="28" y="116" width="664" height="12" fill="#F8FAFC"/>
+<line x1="28" y1="128" x2="692" y2="128" stroke="#CBD5E1" stroke-width="1"/>
+<circle cx="44" cy="112" r="4.5" fill="#334155"/>
+<text x="56" y="116.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#0F172A">概率演化曲线（p = 0.75，k = 1..8）</text>
+<rect x="602" y="103" width="80" height="18" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+<text x="642.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#334155">实测公式绘制</text>
+<rect x="96.0" y="166.0" width="560.0" height="330.0" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1"/>
+<line x1="96.0" y1="496.0" x2="656.0" y2="496.0" stroke="#CBD5E1" stroke-width="1"/>
+<text x="86.0" y="500.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">0%</text>
+<line x1="96.0" y1="430.0" x2="656.0" y2="430.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="86.0" y="434.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">20%</text>
+<line x1="96.0" y1="364.0" x2="656.0" y2="364.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="86.0" y="368.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">40%</text>
+<line x1="96.0" y1="298.0" x2="656.0" y2="298.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="86.0" y="302.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">60%</text>
+<line x1="96.0" y1="232.0" x2="656.0" y2="232.0" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="86.0" y="236.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">80%</text>
+<line x1="96.0" y1="166.0" x2="656.0" y2="166.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="86.0" y="170.0" text-anchor="end" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11" fill="#64748B">100%</text>
+<line x1="122.0" y1="166.0" x2="122.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="122.0" y1="496.0" x2="122.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="122.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=1</text>
+<line x1="194.0" y1="166.0" x2="194.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="194.0" y1="496.0" x2="194.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="194.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=2</text>
+<line x1="266.0" y1="166.0" x2="266.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="266.0" y1="496.0" x2="266.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="266.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=3</text>
+<line x1="338.0" y1="166.0" x2="338.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="338.0" y1="496.0" x2="338.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="338.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=4</text>
+<line x1="410.0" y1="166.0" x2="410.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="410.0" y1="496.0" x2="410.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="410.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=5</text>
+<line x1="482.0" y1="166.0" x2="482.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="482.0" y1="496.0" x2="482.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="482.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=6</text>
+<line x1="554.0" y1="166.0" x2="554.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="554.0" y1="496.0" x2="554.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="554.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=7</text>
+<line x1="626.0" y1="166.0" x2="626.0" y2="496.0" stroke="#F1F5F9" stroke-width="1"/>
+<line x1="626.0" y1="496.0" x2="626.0" y2="501.0" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="626.0" y="517.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">k=8</text>
+<text x="376.0" y="540.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#475569">独立重复尝试次数 k</text>
+<text x="96.0" y="154.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#475569">成功概率 (%)</text>
+<line x1="358" y1="150" x2="384" y2="150" stroke="#2563EB" stroke-width="3" stroke-linecap="round"/>
+<circle cx="371" cy="150" r="4" fill="#2563EB"/>
+<text x="392" y="154" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1E3A8A">pass@k = 1-(1-p)^k</text>
+<line x1="536" y1="150" x2="562" y2="150" stroke="#E11D48" stroke-width="3" stroke-linecap="round"/>
+<circle cx="549" cy="150" r="4" fill="#E11D48"/>
+<text x="570" y="154" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#881337">pass^k = p^k</text>
+<polygon points="122.0,248.5 194.0,186.6 266.0,171.2 338.0,167.3 410.0,166.3 482.0,166.1 554.0,166.0 626.0,166.0 626.0,463.0 554.0,452.0 482.0,437.3 410.0,417.7 338.0,391.6 266.0,356.8 194.0,310.4 122.0,248.5" fill="#6366F1" fill-opacity="0.07"/>
+<line x1="626.0" y1="176.0" x2="626.0" y2="453.0" stroke="#94A3B8" stroke-width="1.4" stroke-dasharray="4,3"/>
+<rect x="372" y="274" width="218" height="44" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" filter="url(#card-shadow)"/>
+<text x="481" y="293" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">k = 8 时剪刀差达 90.0%</text>
+<text x="481" y="310" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" fill="#475569">99.99% (上限) vs 10.0% (稳定)</text>
+<path d="M 122.0 248.5 C 134.0 238.2, 170.0 199.5, 194.0 186.6 C 218.0 173.7, 242.0 174.4, 266.0 171.2 C 290.0 167.9, 314.0 168.1, 338.0 167.3 C 362.0 166.5, 386.0 166.5, 410.0 166.3 C 434.0 166.1, 458.0 166.1, 482.0 166.1 C 506.0 166.0, 530.0 166.0, 554.0 166.0 C 578.0 166.0, 614.0 166.0, 626.0 166.0" fill="none" stroke="#2563EB" stroke-width="3" stroke-linecap="round"/>
+<path d="M 122.0 248.5 C 134.0 258.8, 170.0 292.3, 194.0 310.4 C 218.0 328.4, 242.0 343.2, 266.0 356.8 C 290.0 370.3, 314.0 381.4, 338.0 391.6 C 362.0 401.7, 386.0 410.1, 410.0 417.7 C 434.0 425.3, 458.0 431.6, 482.0 437.3 C 506.0 443.0, 530.0 447.7, 554.0 452.0 C 578.0 456.2, 614.0 461.1, 626.0 463.0" fill="none" stroke="#E11D48" stroke-width="3" stroke-linecap="round"/>
+<circle cx="122.0" cy="248.5" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<circle cx="194.0" cy="186.6" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<text x="194.0" y="206.6" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.8" font-weight="700" fill="#1D4ED8">93.8%</text>
+<circle cx="266.0" cy="171.2" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<text x="266.0" y="190.2" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.8" font-weight="700" fill="#1D4ED8">98.4%</text>
+<circle cx="338.0" cy="167.3" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<circle cx="410.0" cy="166.3" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<text x="410.0" y="185.3" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.8" font-weight="700" fill="#1D4ED8">99.9%</text>
+<circle cx="482.0" cy="166.1" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<circle cx="554.0" cy="166.0" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<circle cx="626.0" cy="166.0" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="593.5" y="177.3" width="57.1" height="21.5" rx="10.8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+<text x="622.0" y="191.7" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E3A8A">99.99%</text>
+<circle cx="122.0" cy="248.5" r="6.5" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.2"/>
+<rect x="138.7" y="237.8" width="50.6" height="21.5" rx="10.8" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1"/>
+<text x="164.0" y="252.2" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E1B4B">p=75%</text>
+<circle cx="194.0" cy="310.4" r="5.0" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<text x="194.0" y="330.4" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#9F1239">56.3%</text>
+<circle cx="266.0" cy="356.8" r="6.2" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="245.0" y="368.0" width="42.0" height="21.5" rx="10.8" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1"/>
+<text x="266.0" y="382.5" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#881337">42%</text>
+<circle cx="338.0" cy="391.6" r="5.0" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<text x="338.0" y="411.6" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#9F1239">31.6%</text>
+<circle cx="410.0" cy="417.7" r="6.2" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="389.0" y="428.9" width="42.0" height="21.5" rx="10.8" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1"/>
+<text x="410.0" y="443.4" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#881337">24%</text>
+<circle cx="482.0" cy="437.3" r="5.0" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<text x="482.0" y="457.3" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#9F1239">17.8%</text>
+<circle cx="554.0" cy="452.0" r="5.0" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<text x="554.0" y="472.0" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#9F1239">13.3%</text>
+<circle cx="626.0" cy="463.0" r="6.2" fill="#E11D48" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="596.7" y="428.2" width="50.6" height="21.5" rx="10.8" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1"/>
+<text x="622.0" y="442.6" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#881337">10.0%</text>
+<rect x="712" y="96" width="380" height="146" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="713" y="102" width="4" height="134" rx="2" fill="#2563EB"/>
+<text x="730.0" y="138.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">pass@k：探索能力上限</text>
+<text x="730.0" y="159.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 来源：Codex（Chen et al., 2021）</text>
+<text x="730.0" y="175.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 含义：k 次独立尝试中至少成功 1 次的概率</text>
+<text x="730.0" y="190.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 走势：随 k 增大单调上升（75% → 99.99%）</text>
+<text x="730.0" y="206.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 适用：研发探索、Best-of-N 采样、单测兜底代码生成</text>
+<rect x="1030" y="104" width="54" height="18" rx="9" fill="#DBEAFE" stroke="#93C5FD" stroke-width="0.9"/>
+<text x="1057.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#1D4ED8">探索上限</text>
+<rect x="712" y="256" width="380" height="152" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="713" y="262" width="4" height="140" rx="2" fill="#E11D48"/>
+<text x="730.0" y="293.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">pass^k：生产一致性可靠性</text>
+<text x="730.0" y="314.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 来源：τ-bench（Yao et al., 2024）</text>
+<text x="730.0" y="330.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 含义：k 次重复运行全部成功的联合概率</text>
+<text x="730.0" y="345.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 实测塌缩（p=75%）：pass^1=75% → pass^3=42% →</text>
+<text x="730.0" y="361.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">pass^5=24% → pass^8=10%</text>
+<text x="730.0" y="376.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 适用：面向终端用户的无人值守生产 SLA 验收</text>
+<rect x="1030" y="264" width="54" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<text x="1057.0" y="276.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">生产可靠</text>
+<rect x="712" y="422" width="380" height="146" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="713" y="428" width="4" height="134" rx="2" fill="#D97706"/>
+<text x="730.0" y="464.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">工程决策法则：上线准入看哪条线？</text>
+<text x="730.0" y="485.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">· 能力摸底看 pass@k：模型有无解此难题的潜力</text>
+<text x="730.0" y="501.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">· 生产放量看 pass^k：用户连用 5 次能否次次靠谱</text>
+<text x="730.0" y="516.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">· 抬高 pass^k 的关键不是赌单次 Prompt 运气，而是补齐确定性</text>
+<text x="730.0" y="532.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">护栏、工具契约与失败恢复闭环</text>
+<rect x="1030" y="430" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+<text x="1057.0" y="442.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">上线门禁</text>
+<rect x="28" y="584" width="1064" height="42" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+<rect x="28" y="584" width="4" height="42" rx="2" fill="#475569"/>
+<text x="42" y="609.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">警惕指标错配：单次 75% 成功率对应 pass@8 = 99.99%，极易在汇报中制造「几乎完美」幻觉；但对应的 pass^8 暴跌至 10.0%——多轮生产工作流必须用 pass^k 守门。</text>
+</svg>

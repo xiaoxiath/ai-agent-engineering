@@ -2,7 +2,7 @@
 
 刚在代码仓库里尝到甜头的团队，往往会信心十足地把同一套 Agent 架构直接搬进网页采购或售后客服系统——结果第一周就撞上两堵南墙：一边是 Browser Agent 打开外部供应商页面时，被藏在商品评论区的一段隐蔽指令拐跑，顺手把公司内网草稿粘贴进了第三方表单；另一边是退款 Agent 遇到支付网关超时重试，因为缺少审批拦截与幂等保护，对着同一笔 `$180` 订单连退了两次款。
 
-走出 IDE 之后，现实世界不再有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能撤回已经划出的真金白银或已经泄出的客户隐私。浏览器页面充满异步动态 DOM、弹窗劫持与不可信第三方内容，企业交易系统面对的是严苛的业务合规与不可逆资金副作用。先明确本章的工程边界：**§14.1（Browser 与 Computer-Use Agent）为架构与安全防御蓝图**（重点剖析视觉接地、DOM 快照陈旧性、人机交接与浏览器网络出口隔离，不单独附带真实浏览器驱动代码）；**§14.2–§14.3 及配套代码 `enterprise-agent-demo.ts` 则完整实现企业级交易型退款工作流的端到端闭环**——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等副作用日志与 AG-UI 流式协议装配到一起，并在 §14.4 给出渐进上线路线图。
+走出 IDE 之后，现实世界不再有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能撤回已经划出的真金白银或已经泄出的客户隐私。浏览器页面充满异步动态 DOM、弹窗劫持与不可信第三方内容，企业交易系统面对的是严苛的业务合规与不可逆资金副作用。先明确本章的工程边界：**§14.1（Browser 与 Computer-Use Agent）为架构与安全防御蓝图**（重点剖析视觉接地、DOM 快照陈旧性、人机交接与浏览器网络出口隔离，不单独附带真实浏览器驱动代码）；**§14.2–§14.3 及配套代码 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 则完整实现企业级交易型退款工作流的端到端闭环**——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等副作用日志与 AG-UI 流式协议装配到一起，并在 §14.4 给出四阶段渐进上线路线图。
 
 ---
 
@@ -56,77 +56,11 @@ AgentDojo（Debenedetti et al., 2024）通过 97 个真实工具交互任务与�
 3. **认证、人机校验与不可逆确认强制交人**：凡涉及账号密码登录、二次验证（2FA）、人机验证码（CAPTCHA）、最终下单/表单提交或资金支付确认，一律暂停会话并将控制权移交人类在可见界面亲自完成，严禁把明文凭证塞进上下文或尝试绕过校验。
 4. **控制面单调污点阻断**：在 Harness 策略引擎中对外部网页内容打上 `untrusted_external` 溯源标签，即便触发上下文压缩也通过摘要元数据保留污点记录，实施结构性外发阻断。
 
-这正是 `code-examples/src/security/policy-engine.ts` 中的真实防线（与企业业务 Agent 共享同一套控制面策略引擎）：
+把双通道感知（AXTree 首选 + OmniParser / SoM 兜底）、DOM 重排快照复验门禁、高危人工接管、临时沙箱 + Egress Proxy 网络隔离，以及控制面单调污点阻断装配在一起，就构成了图 14-1 所示的浏览器纵深防御蓝图：
 
-```ts
-// 摘自 code-examples/src/security/policy-engine.ts (lines 125-188)
-    preToolUse({ sessionId, toolCall, messages, phase }): PreToolDecision {
-      const consumeGrant = phase !== "precheck";
+![图 14-1：Browser / Computer-Use Agent 双通道感知与出口代理隔离蓝图](../../assets/diagrams/ch14-browser-agent-blueprint.svg)
 
-      // 1. Explicit environment denylist always wins (cannot be overridden)
-      if (denied.has(toolCall.name)) {
-        return {
-          action: "deny",
-          reason: `Tool "${toolCall.name}" is explicitly denied by environment policy.`,
-        };
-      }
-
-      // 2. Fail-Closed on unregistered tools
-      const def = defMap.get(toolCall.name);
-      if (!def) {
-        return {
-          action: "deny",
-          reason: `Tool "${toolCall.name}" is not registered in policy toolDefinitions (fail-closed).`,
-        };
-      }
-
-      const grantKey = `${sessionId}::${toolCall.id}`;
-      const grant = remainingGrants.get(grantKey);
-      const argsHash = fingerprintToolInvocation(toolCall.name, toolCall.arguments);
-      const grantMatches =
-        grant !== undefined &&
-        grant.toolName === toolCall.name &&
-        grant.argsHash === argsHash;
-
-      // 3. Structural Lethal Trifecta barrier runs BEFORE generic approval bypass
-      if (def.sideEffect === "external_network") {
-        const exposure = detectLethalTrifectaExposure(messages, privateReaders);
-        if (exposure.hasPrivateData && exposure.hasUntrustedContent) {
-          if (grantMatches && grant.allowTaintedOutbound) {
-            if (consumeGrant) remainingGrants.delete(grantKey);
-            return { action: "allow" };
-          }
-          return {
-            action: "deny",
-            reason:
-              `Lethal Trifecta guard blocked "${toolCall.name}": session contains both private data ` +
-              `and untrusted external content; outbound communication is prohibited without isolation.`,
-          };
-        }
-      }
-
-      // 4. Irreversible or unclassified tools default to human approval (fail-closed)
-      const needsApproval =
-        requireApproval.has(toolCall.name) ||
-        def.sideEffect === "irreversible" ||
-        def.sideEffect === undefined;
-
-      if (needsApproval) {
-        if (grantMatches) {
-          if (consumeGrant) remainingGrants.delete(grantKey); // Single-use atomic consumption at execution
-          return { action: "allow" };
-        }
-        return {
-          action: "ask_human",
-          reason: `Tool "${toolCall.name}" requires explicit human approval bound to its exact arguments.`,
-        };
-      }
-
-      return { action: "allow" };
-    },
-```
-
-注意这段策略钩子的四层确定性约束：① 硬拒名单（`deniedTools`）优先级最高且不可被任何审批覆盖；② 未注册工具 Fail-Closed 拒绝；③ 致命三要素外发阻断排在普通审批放行之前，且 `detectLethalTrifectaExposure` 同时检查实时消息与压缩摘要里的 `compactedToolNames` / `taintedPrivateData`，防止上下文压缩“洗白”污点（除非审批凭证显式携带 `allowTaintedOutbound: true`）；④ 所有 `irreversible` 或未声明 `sideEffect` 的工具默认进入 `ask_human`，且必须凭借绑定了 `sessionId + callId + toolName + sha256(规范化参数)` 的一次性 `ApprovalGrant`（仅在执行阶段 `phase !== "precheck"` 原子消费，避免多工具批次预检误消耗）才可放行。
+控制面的工具级防线由与企业业务 Agent 共享的 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（第 9 章已逐行剖析）实现。其 `preToolUse` 钩子按固定优先级执行四层确定性裁决：① **硬拒名单（`deniedTools`）最高优先**且不可被任何审批覆盖；② **未注册工具默认 Fail-Closed 拒绝**；③ **致命三要素外发阻断排在普通审批放行之前**，对 `sideEffect: "external_network"` 工具调用 `detectLethalTrifectaExposure` 同时核查实时消息与压缩摘要中的 `compactedToolNames` / `taintedPrivateData`（防止上下文压缩「洗白」污点），除非凭证显式携带 `allowTaintedOutbound: true`；④ **所有 `irreversible` 或未声明 `sideEffect` 的工具默认进入 `ask_human`**，仅凭绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的一次性 `ApprovalGrant`（且只在执行阶段 `phase !== "precheck"` 原子消费，避免多工具批次预检误消耗）才可放行。
 
 ---
 
@@ -146,35 +80,26 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ---
 
-## 14.3 端到端代码实战拆解：`enterprise-agent-demo.ts` 全书支柱总装
+## 14.3 端到端实战拆解：`enterprise-agent-demo.ts` 全书支柱总装
 
-我们通过 `code-examples/src/examples/enterprise-agent-demo.ts` 看一次完整的生产级总装。需要提前说明其运行边界：该演示在单个离线 CLI 脚本中采用确定性 `ScriptedModelProvider` 与内存模拟支付回调，但真实走完了**原子磁盘检查点落盘 → 新实例从磁盘重载 → 密码学绑定一次性审批 → 经由 `runAgentLoop` 与 `createPolicyHook` 恢复执行 → 第三个独立实例跨进程幂等重放**的全链路，将全书五根支柱严丝合缝地拧成一条退款流水线：
+我们通过 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 看一次完整的生产级总装。需要提前说明其运行边界：该演示在单个离线 CLI 脚本中采用确定性 `ScriptedModelProvider` 与内存模拟支付回调，但真实走完了**原子磁盘检查点落盘 → 新实例从磁盘重载 → 密码学绑定一次性审批 → 经由 `runAgentLoop` 与 `createPolicyHook` 恢复执行 → 第三个独立实例跨进程幂等重放**的全链路，将全书五根支柱严丝合缝地拧成一条退款流水线：
 
-1. **Fail-Closed 最小权限策略与绑定审批（第 9 章）**：`createPolicyHook` 放行只读工具 `lookup_order`，遇到 `sideEffect: "irreversible"` 的 `issue_refund` 确定性拦截并触发 `interrupted_for_approval`；恢复阶段必须由人工审阅参数后签发绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的单次 `ApprovalGrant`，并重新经过 `runAgentLoop` + `createPolicyHook` + `EventBus` 核验放行，绝不绕开策略层直调工具。
-2. **真实事件捕获与原子检查点跨进程恢复（第 8 章）**：Phase 1 从 `EventBus` 的真实 `tool_call_blocked` 事件动态捕获 `pendingToolCall`（零硬编码参数），通过 `FileCheckpointStore`（临时文件 + `fsync` + 原子 `rename`）落盘；Phase 2 创建全新的 `storeB` / `eventStoreB` 实例模拟新进程从磁盘重载恢复。
-3. **业务操作 ID 幂等与跨实例去重（第 8 章）**：`executeIdempotentEffect` 使用**不可变业务请求 ID** `refund-req:REQ-9042` 作为幂等键（绝不把可被篡改的金额拼进键名），在执行前按**会话粒度（`sessionId`）**串行加锁并重读磁盘最新检查点（检查点文件以小写 `hex` 编码命名），确保即便是第三个新实例 `storeC` 验证 `completedEffects[refundKey]` 已落盘并以“一旦触发即抛错”的守卫回调模拟崩溃重试，依然保持 `refundExecutions === 1`。
-4. **追加式事件溯源审计（第 8 章）**：`JsonlEventStore` 跨实例延续单调递增序号，顺序持久化 Phase 1 与 Phase 2 全部 17 条原始 `AgentEvent`。
-5. **AG-UI 1.0 实时审批与拒审分离（第 12 章）**：`createAgUiTranslator`（底层调用 `translateToAgUiEvents`）与 `encodeSseFrame` 遵循 **AG-UI 1.0 协议** [13]，在会话启动时先发基线 `STATE_SNAPSHOT`，将 `requiresApproval: true`（写 `/pendingApproval` 含结构化原始参数）与硬策略拒绝（追加 `/blockedToolCalls/-`）严格分道，杜绝被硬拒绝的违规调用误渲染成审批卡片，并在 Phase 1 暂停时于 `RUN_FINISHED` 中发出标准 `outcome: { type: "interrupt", interrupts: [...] }`。
+![图 14-2：企业级退款 Agent 跨进程持久化审批与幂等重放时序](../../assets/diagrams/ch14-enterprise-refund-sequence.svg)
 
-先看 `issue_refund` 工具如何按不可变业务请求 ID 做幂等封装（`code-examples/src/examples/enterprise-agent-demo.ts`, lines 63-89）：
+对照图 14-2 的两阶段跨进程时序，各生产支柱及其完整参考实现收口如下（底层机制已在第 8、9、12 章逐行剖析，此处通过源码链接直达）：
+
+| 生产支柱 | 核心组件与源码链接 | 在退款流水线中的确定性契约 |
+| :--- | :--- | :--- |
+| **策略门禁与强绑定审批** | `createPolicyHook` / `createApprovalGrant`（[policy-engine.ts](../../code-examples/src/security/policy-engine.ts)） | 放行只读 `lookup_order`，拦截 `irreversible` 的 `issue_refund` 触发 `interrupted_for_approval`；恢复时必须凭绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的单次 `ApprovalGrant` 完整穿过 `runAgentLoop` + `createPolicyHook` 核验放行，绝不绕开策略层直调工具 |
+| **原子检查点与跨实例恢复** | `FileCheckpointStore`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | Phase 1 从 `EventBus` 的真实 `tool_call_blocked` 事件动态捕获 `pendingToolCall`（零硬编码），以带 `v2.` 前缀的小写 `hex` 文件名（防大小写不敏感文件系统碰撞）经临时文件 + `fsync` + 原子 `rename` 落盘；`load` 仅在 `ENOENT` 时返回 `null`、损坏 JSON 直接抛错 Fail-Closed；Phase 2 新建 `storeB` 模拟新进程重载 |
+| **会话串行与业务键幂等** | `executeIdempotentEffect`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | 按 `sessionId` 粒度串行加锁，执行前重读磁盘最新检查点，以**不可变业务请求 ID**（`refund-req:REQ-9042`）作为幂等键缓存 `completedEffects`，彻底封死跨实例重试或参数篡改导致的二次扣款 |
+| **追加式事件溯源审计** | `JsonlEventStore`（[event-store.ts](../../code-examples/src/runtime/event-store.ts)） | 跨进程实例 `eventStoreA` / `eventStoreB` 延续单调递增序号，无遗漏持久化 Phase 1 与 Phase 2 全部 17 条原始 `AgentEvent` |
+| **AG-UI 1.0 审批/拒审分道** | `createAgUiTranslator` / `encodeSseFrame`（[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)） | 遵循 **AG-UI 1.0 协议** [13]：会话启动自动补发基线 `STATE_SNAPSHOT`；将 `requiresApproval: true`（写 `/pendingApproval` 含结构化参数）与硬策略拒绝（追加 `/blockedToolCalls/-`）严格分道，并在 Phase 1 暂停时于 `RUN_FINISHED` 中发出标准 `outcome: { type: "interrupt", interrupts: [...] }` |
+
+整条流水线中，有两段最值得一线架构师盯紧的业务级防错契约。第一段位于 `issue_refund`（`sideEffect: "irreversible"`）的执行体内：**幂等键必须锚定不可变的业务工单号 `requestId`，绝不把可被篡改或重算的 `amountUsd` 拼进键名**，否则一旦模型或重试逻辑把金额改成不同数字就会穿透幂等表造成二次扣款：
 
 ```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (lines 63-89)
-      const issueRefundTool: RegisteredTool = {
-        definition: {
-          name: "issue_refund",
-          description: "Issue an irreversible payment refund for a specific refund request ID.",
-          parameters: {
-            type: "object",
-            properties: {
-              requestId: { type: "string", description: "Business refund ticket/request ID" },
-              orderId: { type: "string", description: "Order identifier" },
-              amountUsd: { type: "number", description: "Refund amount in USD" },
-            },
-            required: ["requestId", "orderId", "amountUsd"],
-          },
-          sideEffect: "irreversible",
-        },
+// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L78–L88)
         async execute(args) {
           // Key by immutable business request ID—NOT by mutable amount—so amount tampering cannot create a second refund.
           const key = `refund-req:${String(args.requestId)}`;
@@ -186,101 +111,12 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
           });
           return execOut.result;
         },
-      };
 ```
 
-Phase 1 订阅 `EventBus`，一边把所有原始事件追加写入 JSONL 审计库并通过有状态的 `createAgUiTranslator("run-phase-1")` 翻译为 AG-UI 1.0 SSE 帧，一边直接从真实的 `tool_call_blocked` 事件捕获待审批调用（`code-examples/src/examples/enterprise-agent-demo.ts`, lines 112-122）：
+第二段位于 Phase 2 恢复执行完成之后：演示先断言 `run2.stopReason === "completed"`，再新建第三个全新磁盘存储实例 `storeC` 重载检查点（L242–L247 校验 `completedEffects[refundKey]` 已落盘），随后传入一个**一旦执行即抛错的崩溃重试守卫回调**调用 `executeIdempotentEffect`，确认 `replayCheck.replayed === true` 后才把检查点原子收口为 `status: "completed"` 并清空挂起状态：
 
 ```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (lines 112-122)
-    const busA = new EventBus();
-    const translatePhase1 = createAgUiTranslator("run-phase-1");
-    busA.subscribe(async (ev) => {
-      await eventStoreA.append(ev);
-      if (ev.type === "tool_call_blocked" && ev.requiresApproval) {
-        capturedBlockedCall = ev.toolCall;
-      }
-      for (const ag of translatePhase1(ev)) {
-        agUiFrames.push(encodeSseFrame(ag));
-      }
-    });
-```
-
-接下来看 Phase 1 原子落盘检查点，以及 Phase 2 模拟**全新进程实例（`storeB` / `eventStoreB`）**从磁盘重载检查点并签发强绑定一次性 `ApprovalGrant`（`code-examples/src/examples/enterprise-agent-demo.ts`, lines 161-200）：
-
-```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (lines 161-200)
-    if (!capturedBlockedCall) {
-      throw new Error("Expected Phase 1 to emit a tool_call_blocked approval event.");
-    }
-
-    // Persist paused checkpoint derived strictly from the real blocked event (no hardcoding).
-    // Strip the trailing unexecuted assistant tool-call turn so Phase 2 replays cleanly upon approval.
-    const historyBeforeBlockedTurn = run1.messages.slice(0, -1);
-    await storeA.save({
-      ...initialCp,
-      status: "waiting_human_approval",
-      messages: historyBeforeBlockedTurn,
-      pendingToolCall: capturedBlockedCall,
-      pendingReason: run1.errorMessage,
-      updatedAt: new Date().toISOString(),
-    });
-
-    // ================= PHASE 2 (Simulated Fresh Process Instance B) =================
-    const storeB = new FileCheckpointStore(stateDir);
-    const eventStoreB = new JsonlEventStore(stateDir);
-    const loaded = await storeB.load(sessionId);
-    if (!loaded?.pendingToolCall) throw new Error("Reloaded checkpoint missing pendingToolCall");
-
-    // Human inspects structured toolName + arguments and mints a single-use bound ApprovalGrant
-    const grant = createApprovalGrant({
-      sessionId,
-      callId: loaded.pendingToolCall.id,
-      toolName: loaded.pendingToolCall.name,
-      arguments: loaded.pendingToolCall.arguments,
-      approvedBy: "finance-reviewer@example.com",
-    });
-
-    const toolsB = buildTools(storeB, loaded);
-    const busB = new EventBus();
-    const translatePhase2 = createAgUiTranslator("run-phase-2");
-    busB.subscribe(async (ev) => {
-      await eventStoreB.append(ev);
-      for (const ag of translatePhase2(ev)) {
-        agUiFrames.push(encodeSseFrame(ag));
-      }
-    });
-```
-
-随后把带有 `approvalGrants: [grant]` 的策略钩子注入恢复后的 `runAgentLoop`——被批准的 `issue_refund` 真实穿过 `createPolicyHook` 核验（原子消费单次凭证）、真实执行并通过 `busB` 记入审计与 AG-UI 流；紧接着代码先断言 `run2.stopReason === "completed"`，再构造第三个全新实例 `storeC` 从磁盘重载，确认 `completedEffects[refundKey]` 已真实落盘，并用一个**一旦执行即抛错的重放守卫回调**调用 `executeIdempotentEffect` 验证 `replayCheck.replayed === true`，全部通过后才原子更新检查点状态为 `status: "completed"` 并清空 `pendingToolCall`（`code-examples/src/examples/enterprise-agent-demo.ts`, lines 223-271）：
-
-```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (lines 223-271)
-    const run2 = await runAgentLoop(loaded.messages, {
-      sessionId,
-      model: "enterprise-sim-v1",
-      systemPrompt: "Verify order records before initiating any refund.",
-      provider: phase2Provider,
-      tools: toolsB,
-      eventBus: busB,
-      hooks: createPolicyHook({
-        toolDefinitions: toolsB.map((t) => t.definition),
-        approvalGrants: [grant],
-      }),
-    });
-
-    if (run2.stopReason !== "completed") {
-      throw new Error(`Expected Phase 2 to complete cleanly, got: ${run2.stopReason}`);
-    }
-
-    // Verify from a fresh store instance (`storeC`) that the refund outcome is persisted on disk
-    // and that a crash-retry idempotent replay NEVER invokes a live payment callback.
-    const storeC = new FileCheckpointStore(stateDir);
-    const reloadedAfterRun2 = await storeC.load(sessionId);
-    const refundKey = `refund-req:${String(loaded.pendingToolCall.arguments.requestId)}`;
-    if (!reloadedAfterRun2?.completedEffects[refundKey]) {
-      throw new Error(`Expected cached idempotency record "${refundKey}" on disk after Phase 2.`);
-    }
+// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L248–L269)
     const replayCheck = await executeIdempotentEffect(
       storeC,
       reloadedAfterRun2,
@@ -303,129 +139,6 @@ Phase 1 订阅 `EventBus`，一边把所有原始事件追加写入 JSONL 审计
       updatedAt: new Date().toISOString(),
     };
     await storeC.save(finalCp);
-
-    const allStoredEvents = await eventStoreB.readAll(sessionId);
-```
-
-支撑上述可靠性的底层实现同样简洁透明。其一是 `code-examples/src/runtime/durable-runner.ts`：其中 `FileCheckpointStore.pathFor`（lines 33-37）使用带 `v2.` 前缀的小写 `hex` 编码生成检查点文件名（杜绝大小写不敏感文件系统上的碰撞风险，并在 `load` 中提供经 `sessionId` 严格校验的旧 `base64url` 升级回读兼容），`save`（lines 45-60）采用临时文件写入 + `handle.sync()` 刷盘 + `rename()` 原子替换，`load`（lines 63-81）仅在 `ENOENT` 时返回 `null`、遇到损坏 JSON 直接抛错 Fail-Closed；而 `executeIdempotentEffect`（lines 91-129）按**会话粒度（`sessionId`）**串行化并发检查点更新，先从磁盘重读最新检查点再决定执行或重放：
-
-```ts
-// 摘自 code-examples/src/runtime/durable-runner.ts (lines 91-129)
-export async function executeIdempotentEffect(
-  store: FileCheckpointStore,
-  fallbackCheckpoint: SessionCheckpoint,
-  idempotencyKey: string,
-  effectFn: () => Promise<ToolResult>
-): Promise<{
-  readonly result: ToolResult;
-  readonly replayed: boolean;
-  readonly checkpoint: SessionCheckpoint;
-}> {
-  const lockKey = fallbackCheckpoint.sessionId;
-  const prev = inflightLocks.get(lockKey) ?? Promise.resolve();
-
-  const run = prev.then(async () => {
-    const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-    const cached = latest.completedEffects[idempotencyKey];
-    if (cached) {
-      return { result: cached, replayed: true, checkpoint: latest };
-    }
-
-    const freshResult = await effectFn();
-    const updated: SessionCheckpoint = {
-      ...latest,
-      completedEffects: {
-        ...latest.completedEffects,
-        [idempotencyKey]: freshResult,
-      },
-      updatedAt: new Date().toISOString(),
-    };
-    await store.save(updated);
-    return { result: freshResult, replayed: false, checkpoint: updated };
-  });
-
-  inflightLocks.set(
-    lockKey,
-    run.catch(() => undefined)
-  );
-  return run;
-}
-```
-
-其二是 `code-examples/src/protocols/ag-ui-stream.ts` 的事件适配逻辑：`run_started` 自动补发基线 `STATE_SNAPSHOT`（让前端 JSON Patch 有锚点可依），`tool_call_completed` 拆分为 `TOOL_CALL_END` + `TOOL_CALL_RESULT`（附 `messageId`），`tool_call_blocked` 严格区分人工审批与硬策略拒绝（lines 122-160），并且有状态的 `createAgUiTranslator`（lines 219-232）会记住触发审批的 `toolCallId`，让 Phase 1 暂停时的 `RUN_FINISHED`（lines 161-177）发出符合 AG-UI 1.0 规范的 `outcome: { type: "interrupt", interrupts: [...] }`（异常失败则发出 `RUN_ERROR`）：
-
-```ts
-// 摘自 code-examples/src/protocols/ag-ui-stream.ts (lines 122-160)
-    case "tool_call_blocked":
-      if (event.requiresApproval) {
-        return [
-          {
-            type: "STATE_DELTA",
-            timestamp: event.timestamp,
-            delta: [
-              {
-                op: "replace",
-                path: "/pendingApproval",
-                value: {
-                  toolCallId: event.toolCall.id,
-                  toolName: event.toolCall.name,
-                  arguments: event.toolCall.arguments,
-                  reason: event.reason,
-                },
-              },
-            ],
-          },
-        ];
-      }
-      // Hard denials MUST NOT populate /pendingApproval; append to /blockedToolCalls instead.
-      return [
-        {
-          type: "STATE_DELTA",
-          timestamp: event.timestamp,
-          delta: [
-            {
-              op: "add",
-              path: "/blockedToolCalls/-",
-              value: {
-                toolCallId: event.toolCall.id,
-                toolName: event.toolCall.name,
-                reason: event.reason,
-              },
-            },
-          ],
-        },
-      ];
-```
-
-整个两阶段中断、磁盘重载、强绑定审批恢复与跨实例幂等验证的交互流转如下所示：
-
-```mermaid
-sequenceDiagram
-    participant U as 客户 / 发起方
-    participant L as Agent Harness Loop
-    participant P as Policy Hook (策略引擎)
-    participant D as Checkpoint & JSONL Store
-    participant UI as 前端审批台 (AG-UI SSE)
-    participant PAY as 支付接口 (幂等保护)
-
-    U->>L: 申请退单 ORD-9042 (工单 REQ-9042, $180)
-    L->>P: preToolUse(lookup_order)
-    P-->>L: allow (read_only)
-    L->>UI: TOOL_CALL_START / TOOL_CALL_END / TOOL_CALL_RESULT
-    L->>P: preToolUse(issue_refund)
-    P-->>L: ask_human (irreversible)
-    L->>UI: STATE_DELTA (/pendingApproval 含结构化参数) + RUN_FINISHED (outcome: interrupt)
-    L->>D: 原子落盘 Checkpoint (waiting_human_approval + 真实 blocked call)
-    Note over L,D: 进程 A 退出释放算力，由模拟新进程 B 从磁盘重载
-    UI->>D: 人工审核参数 -> 签发绑定一次性 ApprovalGrant
-    D->>L: 注入 ApprovalGrant 恢复 runAgentLoop (Phase 2)
-    L->>P: preToolUse(issue_refund) 校验 sessionId + callId + sha256(args)
-    P-->>L: allow (原子消费单次凭证)
-    L->>PAY: executeIdempotentEffect(refund-req:REQ-9042)
-    PAY-->>D: 执行退款 TX-8821 并原子写入 completedEffects
-    L->>UI: TOOL_CALL_START / TOOL_CALL_END / TOOL_CALL_RESULT + RUN_FINISHED (outcome: success)
-    Note over D,PAY: 断言 run2 completed -> 新实例 C 校验磁盘记录并用抛错守卫重放 (refundExecutions = 1)
-    D->>D: 验证通过后原子更新 Checkpoint status = completed 并清空 pendingToolCall
 ```
 
 在 `code-examples/` 目录下执行 `npm run demo:enterprise`，拿到实测输出：
@@ -457,26 +170,16 @@ sequenceDiagram
 
 ## 14.4 生产上线渐进自主路线图（Progressive Autonomy Playbook）
 
-即使架构图画得无懈可击，没有任何负责任的工程团队会把一个全新的交易型或浏览器 Agent 第一天就直接全自动放上生产核心链路。结合 OpenAI *A Practical Guide to Building Agents*（2025）中关于分层护栏与人机升级触发条件的实践 [18]，以及 Anthropic 的能力评测/回归评测方法论 [12]，工程经验总结出一套三阶段**渐进自主上线路线图（Progressive Autonomy Playbook）**：
+即使架构图画得无懈可击，没有任何负责任的工程团队会把一个全新的交易型或浏览器 Agent 第一天就直接全自动放上生产核心链路。结合 OpenAI *A Practical Guide to Building Agents*（2025）中关于分层护栏与人机升级触发条件的实践 [18]，以及 Anthropic 的能力评测/回归评测方法论 [12]，工程经验总结出一套四阶段**渐进自主上线路线图（Progressive Autonomy Playbook）**（下图中标注的自主度百分比为工程经验示意梯度，用于表达风险释放节奏，并非公开基准实证指标）：
 
-```mermaid
-stateDiagram-v2
-    [*] --> S1: 上线只读影子流水线
-    S1: 阶段 1：Shadow Mode (只读影子比对)
-    S2: 阶段 2：Draft / Human-Gated (人机审批门禁)
-    S3: 阶段 3：Policy-Scoped Autonomy (策略定界自主)
-
-    S1 --> S2: 回归评测 pass^k 稳定达标 + 零高危策略违例
-    S2 --> S3: 人工拒审/改写率持续收敛 + 补齐边界规则
-    S3 --> S2: Kill Switch 一键降级 (模型变更 / 异常熔断)
-    S2 --> S1: 发现严重误判或外部接口漂移
-```
+![图 14-3：高风险企业 Agent 四阶段渐进上线与熔断回滚演进](../../assets/diagrams/ch14-production-rollout-stages.svg)
 
 | 上线阶段 | 权限边界与运行方式 | 核心观测指标 | 晋级门禁与回退机制（工程经验） |
 | :--- | :--- | :--- | :--- |
-| **阶段 1：Shadow Mode（只读影子比对）** | 接入真实生产流量，仅允许调用只读工具；所有写动作被 `preToolUse` 截留记入影子日志，不触达外部系统 | 影子决策与资深人工历史处理的一致率、策略拦截触发频次、单会话成本 | 在真实流量抽样构建的回归评测集上连续稳定达标，且零致命三要素或越权尝试；异常时直接关闭影子开关，对线上零影响 |
-| **阶段 2：Draft / Human-Gated（人工审批门禁）** | Agent 完成耗时的多源查单、政策核对与表单起草；每一笔外部写动作都走 `ask_human` + AG-UI 卡片，由人类一键确认并带幂等键执行 | 人工审批通过率、人工修改/驳回原因分布、端到端处理耗时 | 高频驳回原因转化为确定性策略规则或工具改进；任何工具出现漂移可立即退回阶段 1 |
-| **阶段 3：Policy-Scoped Autonomy（策略定界自主）** | 仅对**低风险、可逆或严格限额内**的动作解除人工阻断；高额资金、权限变更、批量外发永久保留 HITL，并叠加频率熔断与预算上限 | 对线上抽样工单在隔离回放环境中定期执行离线 `pass^k` 回归测试，并在线监控真实交易成功率、策略违规率、异常退款/调用速率告警、OTel 追踪与成本账单 | 必须预埋按工具粒度的配置级 **Kill Switch**——一旦底层模型升级、促销规则突变或触发熔断阈值，秒级降级回阶段 2，无需发版 |
+| **阶段 1：Shadow 影子模式**（示意自主度 0%） | 接入真实生产流量旁路评估，仅允许调用只读工具；所有写动作被 `preToolUse` 截留记入影子日志，对外部业务系统 0 写副作用 | 影子决策与资深人工历史处理的一致率、策略拦截触发频次、单会话成本 | 在真实流量抽样构建的回归评测集上连续稳定达标，且零致命三要素或越权尝试；异常时直接关闭影子开关，对线上零影响 |
+| **阶段 2：Copilot 辅助草稿**（示意自主度 25%） | Agent 完成耗时的多源查单、政策核对与结构化方案起草；所有外部写动作均由人工在可见界面全量审阅并确认执行 | 人工审批通过率、端到端处理耗时、人工修改/驳回原因归类分布 | 将高频驳回原因转化为确定性策略规则或工具边界改进；发现严重误判或外部接口漂移时立即退回阶段 1 只读排查 |
+| **阶段 3：HITL 强绑定审批**（示意自主度 65%） | 对低危、可逆动作放开自动执行提效；高危/不可逆动作经 `ask_human` + AG-UI 卡片按参数哈希（`sha256`）签发单次 `ApprovalGrant`，严守 Fail-Closed 与幂等保护 | 定期抽样离线 `pass^k` 回归评测得分、线上 OTel 追踪、合规率与审批转化耗时 | 离线 `pass^k` 与线上异常率长期达标后方可晋级；工具出现漂移时可一键降级回阶段 2 或阶段 1 |
+| **阶段 4：受限自动执行**（示意自主度 85%） | 仅对**小额白名单与严格限额内**开放策略定界自动执行，叠加硬预算熔断与频率限流；超大额资金、权限变更与批量外发永久保留 HITL | 真实交易成功率、异常退款/调用速率告警、策略违规率、OTel 追踪与成本账单 | 必须预埋按工具粒度的配置级 **Kill Switch**——一旦底层模型升级、促销规则突变或触发熔断阈值，秒级回滚至阶段 3，无需发版；严重异常退回阶段 1 只读排查 |
 
 落地这套路线图时，可观测性基础设施不能事后补装。在第一天就把 `EventBus` 对接到遵循 **OpenTelemetry GenAI Semantic Conventions** [19] 的追踪链路中，并接入支持 OTLP 的开源可观测与评测平台（如 **Langfuse** [20] 或 **Arize Phoenix** [21]），把每一次模型调用、工具报错、策略拦截、人工审批结果与实际费用串成同一条 `traceId`。唯有如此，团队才能把线上真实被人工驳回的案例源源不断地沉淀回回归评测集，让系统越跑越稳。
 

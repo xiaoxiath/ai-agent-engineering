@@ -46,6 +46,10 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 2. **重复执行一致性急剧下滑**：τ-bench 在零售、航空等强业务规则场景下提出 `pass^k` 指标，专门衡量**同一任务独立重复试验 `k` 次全部合规成功**的可靠性 [10]（在各次试验独立同分布（i.i.d.）的假设下，若单次成功率为 $p$，连续成功概率按 $p^k$ 几何衰减）。把原本可由代码确定完成的业务规则交给概率模型自由发挥，重复交付的稳定性就会迅速恶化。
 3. **排障与审计复杂度飙升**：确定性流水线出错时看堆栈就能定位；自由循环的 Agent 每次跑出来的轨迹都可能不同，缺少完整事件记录与评测体系就根本无从回归。
 
+图 1-1 将控制流归属、风险门禁与 `pass^k` 一致性衰减浓缩为一张架构选型决策树，配合下方决策矩阵可直接用于立项评审：
+
+![图 1-1：Workflow 与 Agent 选型决策树与可靠性边界](../../assets/diagrams/ch01-workflow-vs-agent.svg)
+
 > **工程经验**：凡是能画成一张有限状态机或确定性流程图解决的问题，就不要交给 Agent 自由发挥。只有当中间状态不可预知、必须依据外部环境反馈反复试错才能收敛时，才值得为「自主控制流」付费。
 
 下表给出生产选型的硬边界，明确指出每种模式的适用区与**失效边界**：
@@ -66,35 +70,9 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 很多原型代码之所以无法进入生产，是因为它们把三件完全不同生命周期的事情揉成了一团：模型 HTTP 请求、工具循环、审批数据库和前端 SSE 推送全写在一个文件里。一旦要换模型、加离线单测、或者把命令行工具改造成后台异步服务，整套代码就得推倒重来。
 
-生产级 Agent 系统应当按职责严格切分为三层：
+生产级 Agent 系统应当按职责严格切分为三层（图 1-2）：
 
-```mermaid
-flowchart TD
-    subgraph CP["Control Plane（多会话生产控制面）"]
-        SCHED["多会话调度与 Worktree 隔离"]
-        ES["事件溯源存储与崩溃恢复"]
-        UI["流式交互网关（ACP / AG-UI / CLI）"]
-        OBS["可观测性与成本账本（OTel）"]
-    end
-
-    subgraph HARNESS["Harness（单会话确定性执行框架）"]
-        LOOP["最小执行循环（Model -> Tool -> Observation）"]
-        CTX["上下文与 KV Cache 管理"]
-        HOOKS["Lifecycle Hooks（策略 / 审批 / 截断）"]
-        TOOLS["工具契约与沙箱执行（Guides + Sensors）"]
-    end
-
-    subgraph MODEL["Model（概率推理内核）"]
-        LLM["ModelProvider 抽象（前沿云端 / 本地模型 / ScriptedMock）"]
-    end
-
-    CP -->|"下发任务 / AbortSignal / 注入审批恢复"| LOOP
-    LOOP -->|"只读结构化事件流（EventBus）"| CP
-    LOOP <-->|"beforeModelCall / preToolUse / postToolUse"| HOOKS
-    LOOP <-->|"稳定前缀 + 压缩历史"| CTX
-    LOOP <-->|"执行工具并回传观测（Sensors）"| TOOLS
-    LOOP <-->|"标准化 ModelRequest / ModelResponse"| LLM
-```
+![图 1-2：生产级 Agent 三层解耦架构：Control Plane × Harness × Model](../../assets/diagrams/ch01-three-layer-architecture.svg)
 
 三层各自守住什么职责、不能越什么雷池？
 
@@ -138,36 +116,23 @@ Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指�
 
 ## 1.5 用代码立住第一道契约：`types.ts` 与 `mock-provider.ts`
 
-架构原则如果只停留在框图里，落地时很容易走样。全书配套的零第三方依赖 TypeScript 工程（`code-examples/`）从第一行代码起，就用严格的类型定义把 Model、Harness 和 Control Plane 的边界钉死。
+架构原则如果只停留在框图里，落地时很容易走样。全书配套的零第三方依赖 TypeScript 工程（`code-examples/`）从第一行代码起，就在 [types.ts](../../code-examples/src/core/types.ts) 与 [mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中用严格的类型契约把 Model、Harness 和 Control Plane 的边界钉死。
 
-先看 `code-examples/src/core/types.ts` 的前半部分——它定义了消息、调用与用量契约：
+下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L136`）中跨越全书的核心契约与架构预埋字段：
 
-```typescript
-// code-examples/src/core/types.ts (L7-L46)
-export type Role = "system" | "user" | "assistant" | "tool";
+| 核心类型 | 源码位置 | 关键字段 | 跨章工程职责 |
+|---|---|---|---|
+| `ToolCall` | `L9–L15` | `id`, `name`, `arguments`, `rawArgumentsError?` | 归一化工具调用；畸形 JSON 参数通过 `rawArgumentsError` 交由主循环转成可恢复错误喂回模型 |
+| `TokenUsage` | `L24–L29` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWriteTokens?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），对齐 OpenAI `prompt_tokens` 与 OTel GenAI 规范 |
+| `Message` | `L31–L46` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `compactedToolNames?` | 贯穿上下文压缩（可逆落盘指针）与安全策略（来源标签与单调污点继承） |
+| `ToolDefinition` / `ToolResult` | `L61–L85` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
+| `ModelRequest` / `ModelResponse` | `L92–L105` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断误判为成功 |
+| `AgentRunResult` | `L123–L136` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与累计账单，彻底告别解析异常字符串 |
 
-export interface ToolCall {
-  readonly id: string;
-  readonly name: string;
-  readonly arguments: Record<string, unknown>;
-  /** Populated when the wire provider emitted malformed JSON arguments. */
-  readonly rawArgumentsError?: string;
-}
+其中，[types.ts](../../code-examples/src/core/types.ts) 的 `Message` 契约直接承载了全书上下文管理与安全防线的元数据地基：
 
-/**
- * Normalized token usage contract across providers:
- * - `inputTokens` represents TOTAL input tokens (uncached + cacheRead + cacheWrite),
- *   matching OpenAI (`prompt_tokens`) and OpenTelemetry GenAI conventions.
- * - Adapters for Anthropic (whose raw `input_tokens` excludes cache reads/writes)
- *   MUST sum `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`.
- */
-export interface TokenUsage {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cacheReadTokens?: number;
-  readonly cacheWriteTokens?: number;
-}
-
+```ts
+// code-examples/src/core/types.ts (L31-L46)
 export interface Message {
   readonly role: Role;
   readonly content: string;
@@ -186,62 +151,16 @@ export interface Message {
 }
 ```
 
-不要把这段类型当成普通的样板代码，里面预埋了多处专为生产架构准备的「地基」：
+不要把这套类型当成普通的样板代码，里面预埋了三处专为生产架构准备的「地基」：
 
 - **`TokenUsage` 统一了跨厂商输入口径并拆分缓存字段**：契约明确规定 `inputTokens` 采用**归一化总输入口径**（`uncached + cacheRead + cacheWrite`，与 OpenAI `prompt_tokens` 及 OpenTelemetry GenAI 语义一致）；而 Anthropic 原始响应中的 `input_tokens` 不含缓存读写，因此必须在适配器层（第 11 章的 `normalizeAnthropicUsage()`）显式求和归一化。同时拆分出 `cacheReadTokens` 与 `cacheWriteTokens`，才能精确核算多轮执行中的缓存经济账——以 Anthropic 官方 Prompt Caching 计费规则为例，缓存命中读取（Cache Read）仅为基准输入价的 **0.1×**（节省 90%），而 5 分钟 TTL 写入为 1.25×、1 小时 TTL 写入为 2× [19]。
-- **`ToolCall.rawArgumentsError` 与 `Message.offloadedPath` 为容错与压缩留出通道**：当模型在线上吐出残缺 JSON 参数时，适配器不必当场崩盘，而是通过 `rawArgumentsError` 交由第 2 章主循环转成可恢复错误喂回模型；当大体积工具输出被卸载落盘后，`Message.offloadedPath` 会在第 3 章 Tier-1 压缩中保留磁盘指针，确保模型仍可按需回读原文。
+- **`ToolCall.rawArgumentsError` 与 `Message.offloadedPath` 为容错与压缩留出通道**：当模型在线上吐出残缺 JSON 参数时，适配器不必当场崩盘，而是通过 `rawArgumentsError` 交由第 2 章主循环转成可恢复错误喂回模型；当大体积工具输出被卸载落盘后，`ToolResult.offloadedPath` 与 `Message.offloadedPath` 衔接，在第 3 章 Tier-1 压缩中保留磁盘指针，确保模型仍可按需回读原文。
 - **`Message.provenance` 配合单调污点继承守住安全底线**：用户输入（`trusted_user`）与不可信外部内容（`untrusted_external`）在类型层面就被严格区分。但必须明确边界：**仅有 `provenance` 字段本身并不足以阻断「致命三要素」外泄**——它必须同时配合（1）对所有不可信外部输出实施**默认闭环（fail-closed）标记**，以及（2）在上下文压缩与摘要生成时通过 `taintedPrivateData` 与 `compactedToolNames` 做**单调污点继承（monotonic taint carry-over）**，防止一轮摘要把私有数据或外部污点「洗白」（第 3 章与第 9 章完整实现）。
 
-再看 `code-examples/src/core/types.ts` 中工具定义、模型供应商抽象与终态契约：
+再看把三层边界彻底立住的两段核心契约——单方法模型供应商接口 `ModelProvider` 与九态显式终态 `StopReason`：
 
-```typescript
-// code-examples/src/core/types.ts (L61-L136)
-export interface ToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly parameters: ToolParametersSchema;
-  /** Declares whether the tool mutates external state or only reads. */
-  readonly sideEffect?: "read_only" | "write_local" | "external_network" | "irreversible";
-  /** Optional: if true, tool schema is deferred until discovered via Tool Search (Ch04). */
-  readonly deferred?: boolean;
-}
-
-export interface ToolExecutionContext {
-  readonly sessionId: string;
-  readonly step: number;
-  readonly workspaceRoot?: string;
-  readonly signal?: AbortSignal;
-}
-
-export interface ToolResult {
-  readonly output: string;
-  readonly isError?: boolean;
-  /** Optional artifact path when large raw output was offloaded to disk (Ch03/Ch04). */
-  readonly offloadedPath?: string;
-  readonly provenance?: "tool_output" | "untrusted_external";
-  readonly metadata?: Record<string, unknown>;
-}
-
-export interface RegisteredTool {
-  readonly definition: ToolDefinition;
-  execute(args: Record<string, unknown>, ctx: ToolExecutionContext): Promise<ToolResult>;
-}
-
-export interface ModelRequest {
-  readonly model: string;
-  readonly systemPrompt: string;
-  readonly messages: readonly Message[];
-  readonly tools: readonly ToolDefinition[];
-  readonly temperature?: number;
-  readonly maxTokens?: number;
-}
-
-export interface ModelResponse {
-  readonly message: Message;
-  readonly finishReason: "stop" | "tool_calls" | "length" | "content_filter" | "error";
-  readonly usage: TokenUsage;
-}
-
+```ts
+// code-examples/src/core/types.ts (L107-L121)
 export interface ModelProvider {
   readonly name: string;
   generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse>;
@@ -257,74 +176,17 @@ export type StopReason =
   | "aborted"
   | "interrupted_for_approval"
   | "error";
-
-export interface AgentRunResult {
-  readonly sessionId: string;
-  readonly stopReason: StopReason;
-  readonly finalOutput: string;
-  readonly messages: readonly Message[];
-  readonly steps: number;
-  readonly totalUsage: {
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-  };
-  readonly errorMessage?: string;
-}
 ```
 
-把这组类型串起来看，三层边界立刻变得一目了然：
+这两段定义直接钉死了三层之间的隔离墙：
 
-- `ToolDefinition.sideEffect` 把只读查询与不可逆外部操作区分开；`deferred` 为第 4 章的延迟工具发现预留开关；`ToolResult.offloadedPath` 与 `Message.offloadedPath` 衔接，为大体积工具输出落盘留出可恢复指针。
-- `ModelProvider` 只有一个 `generate(request, signal)` 方法，`ModelResponse.finishReason` 显式区分 `"stop"`、`"tool_calls"`、`"length"`、`"content_filter"` 与 `"error"`——避免因触及 `maxTokens` 截断或触发内容安全过滤而被误判为正常完成。只要守住这个单方法接口，Harness 内核就彻底独立于任何具体模型厂商。
+- `ModelProvider` 只有一个 `generate(request, signal)` 方法，并搭配 `ModelResponse.finishReason`（显式区分 `"stop"`、`"tool_calls"`、`"length"`、`"content_filter"` 与 `"error"`），避免因触及 `maxTokens` 截断或触发内容安全过滤而被误判为正常完成。只要守住这个单方法接口，Harness 内核就彻底独立于任何具体模型厂商。
 - `StopReason` 用**九态联合类型**把正常完成（`completed`）、输出截断（`truncated`）、步数打满（`max_steps`）、死循环（`doom_loop`）、预算超限（`budget_exceeded`）、非预算 Hook 中止（`hook_aborted`）、主动取消（`aborted`）、审批挂起（`interrupted_for_approval`）与系统报错（`error`）完全摊在明面上，Control Plane 只需按 `stopReason` 分发后续状态流转，再也不用解析模糊的异常字符串。
 
-有了 `ModelProvider` 这道隔离墙，我们立刻获得一个对工程质量至关重要的副产品：**全离线、100% 确定性的 Harness 单元测试能力**。
+有了 `ModelProvider` 这道隔离墙，我们立刻获得一个对工程质量至关重要的副产品：**全离线、100% 确定性的 Harness 单元测试能力**。真实大模型响应慢、花钱且带采样随机性；为此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 同时提供了测试替身与生产适配器两套实现：
 
-真实大模型不仅响应慢、花钱，还天生带有采样随机性。如果每次改动死循环检测或审批拦截逻辑都要去调线上 API，团队很快就会放弃写测试。看 `code-examples/src/core/mock-provider.ts` 如何用三十余行代码解决这个问题：
-
-```typescript
-// code-examples/src/core/mock-provider.ts (L8-L38)
-export type ScriptedTurn =
-  | ModelResponse
-  | ((request: ModelRequest, turnIndex: number) => ModelResponse | Promise<ModelResponse>);
-
-export class ScriptedModelProvider implements ModelProvider {
-  readonly name = "scripted-mock";
-  private readonly turns: ScriptedTurn[];
-  private cursor = 0;
-  readonly recordedRequests: ModelRequest[] = [];
-
-  constructor(turns: readonly ScriptedTurn[]) {
-    this.turns = [...turns];
-  }
-
-  async generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse> {
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
-    // Deep-clone request snapshot so subsequent message pushes cannot mutate past recordings.
-    const snapshot = structuredClone(request);
-    this.recordedRequests.push(snapshot);
-    const turn = this.turns[this.cursor];
-    if (!turn) {
-      throw new Error(
-        `ScriptedModelProvider exhausted at turn ${this.cursor} (configured ${this.turns.length} turns)`
-      );
-    }
-    const idx = this.cursor++;
-    return typeof turn === "function" ? await turn(snapshot, idx) : turn;
-  }
-}
-```
-
-`ScriptedModelProvider` 的巧妙之处在于两点：
-
-1. **可控的确定性故障注入与取消模拟**：你可以精确编排「第 1 轮返回非法工具名 → 第 2 轮重复三次相同报错调用 → 第 3 轮触发敏感外泄工具」，也能测试已取消的 `AbortSignal` 抛出 `AbortError`，在毫秒级离线测试中把 Harness 的每一条保护分支跑透。
-2. **不可变深拷贝请求录像（`recordedRequests`）**：`generate()` 在录制前会先对入参执行 `structuredClone(request)` 深拷贝快照，确保主循环后续向 `messages` 数组追加新消息时绝不会污染早期录像。测试脚本运行完毕后直接检查 `recordedRequests[0]`，拿到的就是第 1 轮真实发给模型的输入快照，从而精准断言两轮请求的 `tools` 顺序是否逐字节一致、拒绝消息是否按 `toolCallId` 正确回填、上下文压缩后 Token 是否确实下降。
-
-当需要切到真实模型时，同一文件里的 `OpenAICompatibleProvider`（`code-examples/src/core/mock-provider.ts` L50–L194）基于 Node.js 原生 `fetch` 实现了同一个 `ModelProvider` 接口，可直接对接 OpenAI、OpenRouter、vLLM 或任意兼容网关。它不仅透传 `AbortSignal` 并提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，还对工具参数的 `JSON.parse` 做了安全包裹（畸形或非对象 JSON 会写入 `rawArgumentsError` 而非抛异常炸掉整次会话），并原样保留上游真实的 `finish_reason`（`length` / `content_filter` / `stop` / `tool_calls`）。从测试替身切到生产模型，只需替换配置里的一个 `provider` 实例，Harness 内核代码一行不用改。
+1. **`ScriptedModelProvider`（`L8–L38`）——可控故障注入与不可变录像**：接收静态响应或动态回调构成的 `ScriptedTurn` 序列，可在毫秒级离线单测中精确编排「非法工具名 → 连续三次重复报错 → 触发外泄拦截」及 `AbortSignal` 抛出 `AbortError` 的全部分支；每次 `generate()` 在录制前会先执行 `structuredClone(request)` 深拷贝写入 `recordedRequests`，确保主循环后续向 `messages` 追加消息绝不污染早期录像，便于精准断言 `tools` 顺序逐字节一致、拒绝消息按 `toolCallId` 正确回填以及压缩后 Token 确实下降。
+2. **`OpenAICompatibleProvider`（`L50–L196`）——零依赖真实模型适配器**：基于 Node.js 原生 `fetch` 实现同一个 `ModelProvider` 接口，可直接对接 OpenAI、OpenRouter、vLLM 或任意兼容网关。它透传 `AbortSignal`，提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，对工具参数的 `JSON.parse` 做安全包裹（畸形或非对象 JSON 写入 `rawArgumentsError` 而非抛异常炸毁会话），并原样保留上游真实的 `finish_reason`。从测试替身切到生产模型，只需替换配置里的一个 `provider` 实例，Harness 内核代码一行不用改。
 
 **`ScriptedModelProvider` 的失效边界**：脚本化 Mock 只能验证 **Harness 的确定性代码逻辑**（循环控制、Hook 拦截、事件发射、压缩算法），绝不能替代面向真实模型的端到端能力评测。模型到底能不能看懂你写的工具描述、面对真实脏数据会不会犯糊涂，必须留给第 10 章的真实模型评测套件来回答。
 

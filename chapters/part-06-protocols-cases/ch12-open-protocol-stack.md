@@ -10,14 +10,7 @@
 
 理解 2026 年的 Agent 协议生态，最好的办法是把 **Agent Harness 控制面** 放在圆心，顺着四个方向看它分别与谁对话：向下连接工具与数据，横向连接外部对等 Agent，向开发工具连接代码编辑器/IDE，向上连接最终用户的交互界面。需要说明的是，下图并非某家标准组织颁布的官方层级模型，而是**本书按连接对象组织的工程分层视图**：
 
-```mermaid
-flowchart TD
-    User["用户前端 (Web / Mobile / Desktop)"] <-->|"AG-UI (SSE / WebSocket 单向事件流 + HTTP 提交)"| Harness["Agent Harness 控制面"]
-    IDE["代码编辑器 / IDE (Zed / JetBrains 等)"] <-->|"ACP (本地 stdio JSON-RPC 2.0)"| CodingAgent["编码 Agent 进程"]
-    CodingAgent -.->|"复用同一套 Harness 运行时"| Harness
-    Harness <-->|"A2A v1.0 (Agent Card + 跨系统任务委派)"| Peer["外部对等 Agent (跨团队 / 跨组织)"]
-    Harness <-->|"MCP 2026-07-28 (无状态 Streamable HTTP)"| Tools["工具 / 数据库 / SaaS API"]
-```
+![图 12-1：2026 Agent 四层开放协议栈与 AAIF 10 项目厂商中立治理](../../assets/diagrams/ch12-four-layer-protocol-stack.svg)
 
 这四份协议各守一条边界，互不替代：
 
@@ -62,94 +55,31 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 为了防止核心规范无限膨胀，MCP `2026-07-28` 把高阶能力收口为显式声明的插件化扩展 [2]：
 - **`io.modelcontextprotocol/tasks`**：异步长任务扩展。面对编译构建、全库扫描、跨源深度研究等无法在单次 HTTP 请求内返回的耗时工具，服务端返回任务句柄，支持标准化的状态轮询与进度更新，告别同步 HTTP 网关的请求超时断连。
-- **`io.modelcontextprotocol/ui`（MCP Apps）**：允许 MCP Server 向宿主客户端返回内联交互式 UI（如参数表单、图表卡片、局部确认界面）。但交互能力增强也同步放大了安全风险：**OWASP MCP Top 10** [10] 明确列出的 **Tool Poisoning**（工具描述或返回中暗藏诱导指令）与 **Rug Pull**（上线审核后静默篡改工具定义或 UI 载荷）会直接威胁宿主环境。上线外部 MCP Server 前，务必结合第 9 章实现的 `ToolPinRegistry`（`code-examples/src/security/tool-pinning.ts`）对工具名、描述与 Schema 做 SHA-256 哈希钉扎，同时把 MCP Apps 渲染严格关在无宿主凭证权限的沙箱 iframe 中。
+- **`io.modelcontextprotocol/ui`（MCP Apps）**：允许 MCP Server 向宿主客户端返回内联交互式 UI（如参数表单、图表卡片、局部确认界面）。但交互能力增强也同步放大了安全风险：**OWASP MCP Top 10** [10] 明确列出的 **Tool Poisoning**（工具描述或返回中暗藏诱导指令）与 **Rug Pull**（上线审核后静默篡改工具定义或 UI 载荷）会直接威胁宿主环境。上线外部 MCP Server 前，务必结合第 9 章实现的 `ToolPinRegistry`（[tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts)）对工具名、描述与 Schema 做 SHA-256 哈希钉扎，同时把 MCP Apps 渲染严格关在无宿主凭证权限的沙箱 iframe 中。
 
 另一个高频生产陷阱是“工具越多越聪明”的幻觉：直接把几十台 MCP Server 的 `tools/list` 全量注入模型上下文，不仅迅速撑爆输入 Token 账单，还会稀释模型对关键工具的选择准确率。Anthropic 的 **Code execution with MCP** [11] 与 Cloudflare 的 **Code Mode** [12]（将超过 2,500 个 API 端点折叠为 `search()` 与 `execute()` 约 1,000 tokens，通过动态沙箱执行 TypeScript 代码按需编排）已经给出了清晰答案——面对高基数远程工具，应当在代码执行环境里按需检索与组合，而不是一次性塞满上下文窗口。
 
-### 代码剖析：实现无状态 Streamable HTTP MCP 处理器
+### 架构与契约剖析：无状态 Streamable HTTP 四道入站校验
 
-查看本书配套代码 `code-examples/src/protocols/mcp-stateless-http.ts`（L45–L289；同文件 L18–L43 定义 `MCP_PROTOCOL_VERSION = "2026-07-28"`、请求/响应接口与大小写无关读头辅助函数 `getHeaderCaseInsensitive`）。需要诚实说明定位：**这是一个零外部依赖的进程内分发器（in-process dispatcher）**，目的是把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者；真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 来承载底层 HTTP 传输、流式响应与 OAuth 集成：
+本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L18–L289，含 `MCP_PROTOCOL_VERSION = "2026-07-28"` 与 `StatelessMcpHandler`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 12-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
+
+![图 12-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch12-mcp-stateless-validation.svg)
+
+`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L56–L288）的每一道校验闸门与标准响应语义对照如下：
+
+| 流水线阶段 | 源码位置 | 校验规则 / 行为 | 失败或异常返回语义 |
+| :--- | :--- | :--- | :--- |
+| **入口预检** | L65–L75 | 核验 `req.jsonrpc === "2.0"` | HTTP `400` + JSON-RPC `-32600` |
+| **闸门 1：方法头匹配** | L77–L94 | 所有 POST 请求必填 `Mcp-Method` 头且严格等于 `req.method` | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
+| **闸门 2：双通道版本一致** | L96–L121 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
+| **闸门 3：支持版本检查** | L123–L141 | 除 `server/discover` 外，校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
+| **闸门 4：`tools/call` 校验** | L181–L239 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性与 `validateToolArgs()` Schema | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
+| **无状态分发与异常捕获** | L143–L179、L241–L287 | `server/discover` 返回发现元数据；`tools/list` 按 UTF-16 码点排序；`tools/call` 包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
+
+以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“放行 `server/discover` 探测、对其他方法的过旧/未知版本精确回报 `-32022` 与支持列表”的契约：
 
 ```ts
-// 文件路径：code-examples/src/protocols/mcp-stateless-http.ts（L45–L289）
-export class StatelessMcpHandler {
-  private readonly serverName: string;
-  private readonly serverVersion: string;
-  private readonly tools = new Map<string, RegisteredTool>();
-
-  constructor(serverName: string, serverVersion: string, tools: readonly RegisteredTool[]) {
-    this.serverName = serverName;
-    this.serverVersion = serverVersion;
-    for (const t of tools) this.tools.set(t.definition.name, t);
-  }
-
-  async handlePost(
-    req: JsonRpcRequest,
-    requestHeaders?: Record<string, string>
-  ): Promise<StatelessMcpResponse> {
-    const responseHeaders: Record<string, string> = {
-      "content-type": "application/json",
-      "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-    };
-
-    if (req.jsonrpc !== "2.0") {
-      return {
-        status: 400,
-        headers: responseHeaders,
-        body: {
-          jsonrpc: "2.0",
-          id: req.id ?? null,
-          error: { code: -32600, message: "Invalid JSON-RPC version; expected 2.0" },
-        },
-      };
-    }
-
-    // 1. Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
-    const headerMethod = getHeaderCaseInsensitive(requestHeaders, "mcp-method");
-    if (!headerMethod || headerMethod !== req.method) {
-      return {
-        status: 400,
-        headers: responseHeaders,
-        body: {
-          jsonrpc: "2.0",
-          id: req.id,
-          error: {
-            code: -32020,
-            message: !headerMethod
-              ? `Missing required header Mcp-Method (expected "${req.method}")`
-              : `Header Mcp-Method ("${headerMethod}") does not match body method ("${req.method}")`,
-          },
-        },
-      };
-    }
-
-    // 2. Required `MCP-Protocol-Version` header AND `_meta["io.modelcontextprotocol/protocolVersion"]`
-    //    MUST both be present and identical on every modern 2026-07-28 POST request (-32020 otherwise).
-    const headerVersion = getHeaderCaseInsensitive(requestHeaders, "mcp-protocol-version");
-    const meta = req.params?._meta as Record<string, unknown> | undefined;
-    const metaVersion =
-      typeof meta?.["io.modelcontextprotocol/protocolVersion"] === "string"
-        ? (meta["io.modelcontextprotocol/protocolVersion"] as string)
-        : undefined;
-
-    if (!headerVersion || !metaVersion || headerVersion !== metaVersion) {
-      return {
-        status: 400,
-        headers: responseHeaders,
-        body: {
-          jsonrpc: "2.0",
-          id: req.id,
-          error: {
-            code: -32020,
-            message:
-              !headerVersion || !metaVersion
-                ? 'Both MCP-Protocol-Version header and params._meta["io.modelcontextprotocol/protocolVersion"] are required.'
-                : `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
-          },
-        },
-      };
-    }
-
+// 源码路径：code-examples/src/protocols/mcp-stateless-http.ts (L123–L141)
     // 3. Reject unsupported protocol version on non-discovery requests with -32022 + supported list
     if (req.method !== "server/discover" && headerVersion !== MCP_PROTOCOL_VERSION) {
       return {
@@ -169,160 +99,12 @@ export class StatelessMcpHandler {
         },
       };
     }
-
-    if (req.method === "server/discover") {
-      return {
-        status: 200,
-        headers: responseHeaders,
-        body: {
-          jsonrpc: "2.0",
-          id: req.id,
-          result: {
-            supportedVersions: [MCP_PROTOCOL_VERSION],
-            capabilities: {
-              tools: { listChanged: false },
-            },
-            _meta: {
-              "io.modelcontextprotocol/serverInfo": {
-                name: this.serverName,
-                version: this.serverVersion,
-              },
-            },
-          },
-        },
-      };
-    }
-
-    if (req.method === "tools/list") {
-      const list = [...this.tools.values()]
-        .sort((a, b) => (a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0))
-        .map((t) => ({
-          name: t.definition.name,
-          description: t.definition.description,
-          inputSchema: t.definition.parameters,
-        }));
-      return {
-        status: 200,
-        headers: responseHeaders,
-        body: { jsonrpc: "2.0", id: req.id, result: { tools: list } },
-      };
-    }
-
-    if (req.method === "tools/call") {
-      const name = String(req.params?.name ?? "");
-      const headerToolName = getHeaderCaseInsensitive(requestHeaders, "mcp-name");
-      if (!headerToolName || headerToolName !== name) {
-        return {
-          status: 400,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            error: {
-              code: -32020,
-              message: !headerToolName
-                ? `Missing required header Mcp-Name (expected "${name}")`
-                : `Header Mcp-Name ("${headerToolName}") does not match body tool name ("${name}")`,
-            },
-          },
-        };
-      }
-
-      const tool = this.tools.get(name);
-      if (!tool) {
-        return {
-          status: 200,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            error: { code: -32602, message: `Unknown tool "${name}"` },
-          },
-        };
-      }
-
-      const rawArgs = req.params?.arguments ?? {};
-      if (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
-        return {
-          status: 200,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            error: { code: -32602, message: "Tool arguments must be a JSON object" },
-          },
-        };
-      }
-
-      const args = rawArgs as Record<string, unknown>;
-      const validationErr = validateToolArgs(tool.definition, args);
-      if (validationErr) {
-        return {
-          status: 200,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            error: { code: -32602, message: validationErr },
-          },
-        };
-      }
-
-      try {
-        const result = await tool.execute(args, {
-          sessionId: `stateless-${req.id}`,
-          step: 1,
-        });
-        return {
-          status: 200,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            result: {
-              content: [{ type: "text", text: result.output }],
-              isError: Boolean(result.isError),
-            },
-          },
-        };
-      } catch (err) {
-        return {
-          status: 200,
-          headers: responseHeaders,
-          body: {
-            jsonrpc: "2.0",
-            id: req.id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: `[TOOL_EXECUTION_ERROR] ${err instanceof Error ? err.message : String(err)}`,
-                },
-              ],
-              isError: true,
-            },
-          },
-        };
-      }
-    }
-
-    return {
-      status: 404,
-      headers: responseHeaders,
-      body: {
-        jsonrpc: "2.0",
-        id: req.id,
-        error: { code: -32601, message: `Unsupported MCP method "${req.method}"` },
-      },
-    };
-  }
-}
 ```
 
-留意五处与生产运维和安全直接相关的设计细节：
+结合完整源码 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，留意五处与生产运维和安全直接相关的设计细节：
 - **零连接状态（L45–L54、L143–L164）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
-- **必填入站路由头校验，堵死网关绕过（L56–L63、L77–L94、L182–L199）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L264–L296）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
-- **每请求必填双通道版本校验与标准错误码 `-32022`（L96–L141）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L298–L313）。
+- **必填入站路由头校验，堵死网关绕过（L56–L63、L77–L94、L182–L199）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
+- **每请求必填双通道版本校验与标准错误码 `-32022`（L96–L141）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L314）。
 - **保护调用方 KV Cache（L166–L179）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L168），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
 - **参数校验与规范的 JSON-RPC 错误捕获（L201–L287）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，不再对未知工具误返 HTTP 404；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
 
@@ -366,237 +148,26 @@ export class StatelessMcpHandler {
 - **状态基线（`STATE_SNAPSHOT`）与增量补丁（`STATE_DELTA`）**：先以 `STATE_SNAPSHOT` 下发完整状态基线，再用基于 RFC 6902 JSON Patch 的 `STATE_DELTA` 增量同步 UI 状态，前端无需反复全量拉取即可实时渲染执行面板、待审批卡片与阻断记录 [9]。
 - **与 MCP Apps / 生成式 UI 的协作分工**：MCP Apps（`io.modelcontextprotocol/ui`）[2] 解决的是“远端某个具体工具需要自带一块交互微界面”，而 AG-UI [9] 负责整条 Agent 会话的主干生命线、全局状态同步以及人机中断与恢复，两者在宿主前端内天然互补。
 
-下面这条时序图展示了本书 Harness 如何把 `preToolUse` 安全审批中断，经由 `EventBus` 与 AG-UI 适配器无损推送到前端界面，并由前端经 HTTP 请求回传人工审批决策：
+下面这张时序图展示了本书 Harness 如何把 `preToolUse` 策略判定（硬拒绝分流 A、人工审批中断分流 B 与异常失败分流 C）经由 `EventBus` 与 AG-UI 适配器无损推送到前端界面，并由前端经 HTTP POST 回传人工审批决策恢复新 Run：
 
-```mermaid
-sequenceDiagram
-    participant U as 前端界面 AG-UI Client
-    participant H as Agent Harness
-    participant B as EventBus 与 AG-UI 适配器
-    participant P as Policy Hook preToolUse
+![图 12-3：AG-UI 1.0 实时事件流、审批分流与 interrupt 终态时序](../../assets/diagrams/ch12-agui-interrupt-sequence.svg)
 
-    U->>H: HTTP POST 发起业务任务请求
-    H->>B: emit run_started / step_started
-    B-->>U: SSE 帧 RUN_STARTED + STATE_SNAPSHOT + STEP_STARTED
-    H->>P: preToolUse 检查高危工具调用
-    P-->>H: 返回 ask_human 要求人工审批
-    H->>B: emit tool_call_blocked requiresApproval=true
-    B-->>U: SSE 帧 STATE_DELTA (replace /pendingApproval)
-    H->>B: emit run_finished stopReason=interrupted_for_approval
-    B-->>U: SSE 帧 RUN_FINISHED (outcome: interrupt)
-    U->>U: 渲染审批确认卡片并展示结构化参数
-    U->>H: HTTP POST 提交人工批准决策以恢复执行
-```
+### 契约与代码剖析：内部 Harness 事件映射为 AG-UI 1.0 最小化 SSE 流
 
-### 代码剖析：把内部 Harness 事件映射为 AG-UI 1.0 最小化 SSE 流
+配套实现 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)（L16–L236）是对齐 **AG-UI 1.0 核心事件契约的最小化子集**。因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射与 SSE 帧编码（`translateToAgUiEvents`，L84–L213）：
 
-直接看 `code-examples/src/protocols/ag-ui-stream.ts`（L16–L220）的完整实现。先划清边界：**这里实现的是对齐 AG-UI 1.0 核心事件契约的最小化子集**，因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射与 SSE 帧编码：
+| 内部 `AgentEvent` | 译出的 AG-UI 1.0 事件流 | 关键语义与安全不变量 |
+| :--- | :--- | :--- |
+| `run_started`（L90–L98） | `RUN_STARTED`（含 `runId`）+ `STATE_SNAPSHOT` | 初始化 `{ pendingApproval: null, blockedToolCalls: [] }` 基线，防止后续 JSON Patch 路径不存在 |
+| `step_started` / `tool_call_started`（L99–L109） | `STEP_STARTED` / `TOOL_CALL_START` | 实时驱动前端步骤条与工具调用卡片状态 |
+| `tool_call_completed`（L110–L121） | `TOOL_CALL_END` + `TOOL_CALL_RESULT` | 事件成对闭合，并携带必填 `messageId` 与 `role: "tool"`（不夹带非标准 `isError`） |
+| `tool_call_blocked`（L122–L160） | `STATE_DELTA`（RFC 6902 JSON Patch） | `requiresApproval: true` → `replace /pendingApproval`（附原始 `arguments`）；硬拒绝 `false` → `add /blockedToolCalls/-`，绝不误渲染审批按钮 |
+| `run_finished`（L161–L209） | `RUN_FINISHED`（带 `outcome`）或 `RUN_ERROR` | `interrupted_for_approval` → `outcome: interrupt`；`aborted` → `cancelled`；`completed` → `success`；其余异常终态 → **`RUN_ERROR`** |
+
+因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入通过有状态翻译器 `createAgUiTranslator(runId)` 在单次 Run 内记住审批上下文，并通过 `encodeSseFrame` 编码输出标准 SSE 帧：
 
 ```ts
-// 文件路径：code-examples/src/protocols/ag-ui-stream.ts（L16–L236）
-export interface AgUiInterrupt {
-  readonly id: string;
-  readonly reason: string;
-  readonly message: string;
-  readonly toolCallId?: string;
-}
-
-export type AgUiRunFinishedOutcome =
-  | { readonly type: "success" }
-  | { readonly type: "interrupt"; readonly interrupts: readonly AgUiInterrupt[] }
-  | { readonly type: "cancelled" };
-
-export type AgUiEvent =
-  | {
-      readonly type: "RUN_STARTED";
-      readonly threadId: string;
-      readonly runId: string;
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "STATE_SNAPSHOT";
-      readonly snapshot: Record<string, unknown>;
-      readonly timestamp: number;
-    }
-  | { readonly type: "STEP_STARTED"; readonly stepName: string; readonly timestamp: number }
-  | {
-      readonly type: "TOOL_CALL_START";
-      readonly toolCallId: string;
-      readonly toolCallName: string;
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "TOOL_CALL_END";
-      readonly toolCallId: string;
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "TOOL_CALL_RESULT";
-      readonly messageId: string;
-      readonly toolCallId: string;
-      readonly content: string;
-      readonly role: "tool";
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "STATE_DELTA";
-      readonly delta: readonly {
-        readonly op: "replace" | "add" | "remove";
-        readonly path: string;
-        readonly value?: unknown;
-      }[];
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "RUN_FINISHED";
-      readonly threadId: string;
-      readonly runId: string;
-      readonly outcome: AgUiRunFinishedOutcome;
-      readonly result?: Record<string, unknown>;
-      readonly timestamp: number;
-    }
-  | {
-      readonly type: "RUN_ERROR";
-      readonly message: string;
-      readonly code: string;
-      readonly timestamp: number;
-    };
-
-export function translateToAgUiEvents(
-  event: AgentEvent,
-  runId = `run-${event.sessionId}`,
-  pendingInterrupt?: AgUiInterrupt
-): AgUiEvent[] {
-  switch (event.type) {
-    case "run_started":
-      return [
-        { type: "RUN_STARTED", threadId: event.sessionId, runId, timestamp: event.timestamp },
-        {
-          type: "STATE_SNAPSHOT",
-          timestamp: event.timestamp,
-          snapshot: { pendingApproval: null, blockedToolCalls: [] },
-        },
-      ];
-    case "step_started":
-      return [{ type: "STEP_STARTED", stepName: `step-${event.step}`, timestamp: event.timestamp }];
-    case "tool_call_started":
-      return [
-        {
-          type: "TOOL_CALL_START",
-          toolCallId: event.toolCall.id,
-          toolCallName: event.toolCall.name,
-          timestamp: event.timestamp,
-        },
-      ];
-    case "tool_call_completed":
-      return [
-        { type: "TOOL_CALL_END", toolCallId: event.toolCall.id, timestamp: event.timestamp },
-        {
-          type: "TOOL_CALL_RESULT",
-          messageId: `msg-${event.toolCall.id}`,
-          toolCallId: event.toolCall.id,
-          content: event.result.output,
-          role: "tool",
-          timestamp: event.timestamp,
-        },
-      ];
-    case "tool_call_blocked":
-      if (event.requiresApproval) {
-        return [
-          {
-            type: "STATE_DELTA",
-            timestamp: event.timestamp,
-            delta: [
-              {
-                op: "replace",
-                path: "/pendingApproval",
-                value: {
-                  toolCallId: event.toolCall.id,
-                  toolName: event.toolCall.name,
-                  arguments: event.toolCall.arguments,
-                  reason: event.reason,
-                },
-              },
-            ],
-          },
-        ];
-      }
-      // Hard denials MUST NOT populate /pendingApproval; append to /blockedToolCalls instead.
-      return [
-        {
-          type: "STATE_DELTA",
-          timestamp: event.timestamp,
-          delta: [
-            {
-              op: "add",
-              path: "/blockedToolCalls/-",
-              value: {
-                toolCallId: event.toolCall.id,
-                toolName: event.toolCall.name,
-                reason: event.reason,
-              },
-            },
-          ],
-        },
-      ];
-    case "run_finished": {
-      if (event.stopReason === "interrupted_for_approval") {
-        const interrupt: AgUiInterrupt = pendingInterrupt ?? {
-          id: `interrupt-${runId}`,
-          reason: "human_approval_required",
-          message: "Human approval is required before resuming this run.",
-        };
-        return [
-          {
-            type: "RUN_FINISHED",
-            threadId: event.sessionId,
-            runId,
-            outcome: { type: "interrupt", interrupts: [interrupt] },
-            timestamp: event.timestamp,
-          },
-        ];
-      }
-      if (event.stopReason === "aborted") {
-        return [
-          {
-            type: "RUN_FINISHED",
-            threadId: event.sessionId,
-            runId,
-            outcome: { type: "cancelled" },
-            timestamp: event.timestamp,
-          },
-        ];
-      }
-      if (event.stopReason === "completed") {
-        return [
-          {
-            type: "RUN_FINISHED",
-            threadId: event.sessionId,
-            runId,
-            outcome: { type: "success" },
-            result: { stopReason: event.stopReason, steps: event.steps },
-            timestamp: event.timestamp,
-          },
-        ];
-      }
-      return [
-        {
-          type: "RUN_ERROR",
-          message: `Run terminated with stopReason="${event.stopReason}" after ${event.steps} steps.`,
-          code: event.stopReason,
-          timestamp: event.timestamp,
-        },
-      ];
-    }
-    default:
-      return [];
-  }
-}
-
-/**
- * Stateful per-run AG-UI translator that remembers approval-blocking tool calls
- * so `RUN_FINISHED` emits a conformant AG-UI 1.0 `interrupt` outcome carrying `toolCallId`.
- */
+// 源码路径：code-examples/src/protocols/ag-ui-stream.ts (L219–L236)
 export function createAgUiTranslator(runId: string): (event: AgentEvent) => AgUiEvent[] {
   let lastApprovalInterrupt: AgUiInterrupt | undefined;
   return (event: AgentEvent): AgUiEvent[] => {
@@ -617,11 +188,11 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 }
 ```
 
-留意这段适配器中五项对齐 AG-UI 1.0 规范的关键设计与生产补全要点：
+结合完整源码 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)，留意五项对齐 AG-UI 1.0 规范的关键设计与生产补全要点：
 1. **完整生命周期字段与事件成对闭合（L29–L34、L41–L59、L69–L82、L110–L121）**：`RUN_STARTED` 与 `RUN_FINISHED` 均携带必填 **`runId`**；工具返回时，一条内部 `tool_call_completed` 翻译为 **`TOOL_CALL_END`**（关闭调用）加 **`TOOL_CALL_RESULT`**（携带必填 **`messageId`** 与 `role: "tool"`，不再夹带非标准的 `isError` 字段）。
 2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L90–L98）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
-3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L341–L354 验证）。
-4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，让翻译器记住触发挂起的审批调用上下文，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L356–L390 验证）。
+3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L342–L355 验证）。
+4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L357–L390 验证）。
 5. **最小化子集的生产补全**：真实生产环境部署 AG-UI 1.0 时，除上述子集外，还应补充配对的 `STEP_FINISHED`（与流式文本 `TEXT_MESSAGE_*` 事件）、在用户提交审批后显式下发 `STATE_DELTA` 将 `/pendingApproval` 清空为 `null`，并实现客户端到宿主的审批 HTTP POST 接口以及基于游标（如 `Last-Event-ID`）的断线重连重放。
 
 > **失效边界**：对于无 UI 界面的后台定时巡检、Webhook 自动工单分拣或离线批处理 Agent，引入 AG-UI 毫无收益，直接把事件写进 OTel Trace 与 `JsonlEventStore` 即可。

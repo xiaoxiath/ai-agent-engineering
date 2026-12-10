@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-label="MCP 2026-07-28 无状态 Streamable HTTP 请求校验流水线">
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
+<rect x="1" y="1" width="1118" height="688" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#D97706" opacity="0.9"/>
+<rect x="32" y="22" width="136" height="24" rx="12" fill="#FEF3C7" stroke="#FCD34D" stroke-width="1"/>
+<text x="100.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#92400E">图 12-2 · 校验流程图</text>
+<text x="180" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">MCP 2026-07-28 无状态 Streamable HTTP 请求校验流水线</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">前置 L7 网关免解析 Body 按头路由限流 · MCP Server 四道强制入站校验闸门 · 确定性码点排序与异常隔离</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="32" y="96" width="354" height="118" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="33" y="102" width="4" height="106" rx="2" fill="#2563EB"/>
+<text x="50.0" y="124.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">MCP Client · HTTP POST</text>
+<text x="50.0" y="145.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">Headers: MCP-Protocol-Version · Mcp-Method (必填)</text>
+<text x="50.0" y="161.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">         Mcp-Name (tools/call 时必填)</text>
+<text x="50.0" y="176.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">Body: JSON-RPC 2.0 + params._meta[</text>
+<text x="50.0" y="192.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">      &quot;io.modelcontextprotocol/protocolVersion&quot;]</text>
+<rect x="334" y="104" width="44" height="18" rx="9" fill="#DBEAFE" stroke="#93C5FD" stroke-width="0.9"/>
+<text x="356.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#1D4ED8">无状态</text>
+<path d="M 388.0 155.0 L 424.0 155.0" fill="none" stroke="#2563EB" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-blue)"/>
+<rect x="426" y="96" width="316" height="118" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="427" y="102" width="4" height="106" rx="2" fill="#059669"/>
+<text x="444.0" y="124.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">L7 API 网关 / WAF / 限流器</text>
+<text x="444.0" y="145.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 免解析不透明 JSON-RPC Body</text>
+<text x="444.0" y="161.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 直接读取 Mcp-Method / Mcp-Name 头</text>
+<text x="444.0" y="176.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 按工具粒度精准路由、配额限流与审计</text>
+<text x="444.0" y="192.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 零 Mcp-Session-Id 粘性，自由弹性扩缩</text>
+<rect x="668" y="104" width="66" height="18" rx="9" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="0.9"/>
+<text x="701.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#065F46">Zero-Body</text>
+<path d="M 744.0 155.0 L 780.0 155.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="782" y="96" width="306" height="118" rx="10" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="783" y="102" width="4" height="106" rx="2" fill="#4F46E5"/>
+<text x="800.0" y="124.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E1B4B">MCP Server 入口预检</text>
+<text x="800.0" y="145.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 核验 req.jsonrpc === &quot;2.0&quot;</text>
+<text x="800.0" y="161.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">  （否则返回 HTTP 400 / -32600）</text>
+<text x="800.0" y="176.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 防止客户端伪造或绕过网关请求头</text>
+<text x="800.0" y="192.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 进入下方四道强制顺序校验闸门</text>
+<rect x="1036" y="104" width="44" height="18" rx="9" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="0.9"/>
+<text x="1058.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#3730A3">Entry</text>
+<rect x="32" y="246" width="1056" height="258" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+<rect x="32" y="246" width="1056" height="32" rx="12" fill="#FEF3C7"/>
+<rect x="32" y="266" width="1056" height="12" fill="#FEF3C7"/>
+<line x1="32" y1="278" x2="1088" y2="278" stroke="#FCD34D" stroke-width="1"/>
+<circle cx="48" cy="262" r="4.5" fill="#D97706"/>
+<text x="60" y="266.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#78350F">MCP Server 四道强制校验闸门（StatelessMcpHandler）</text>
+<rect x="992" y="253" width="86" height="18" rx="9" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+<text x="1035.0" y="265.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#D97706">4-Gate Check</text>
+<path d="M 935.0 214.0 L 935.0 225.0 Q 935.0 232.0 928.0 232.0 L 178.0 232.0 Q 171.0 232.0 171.0 239.0 L 171.0 294.0" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-indigo)"/>
+<rect x="50" y="296" width="242" height="102" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="51" y="302" width="4" height="90" rx="2" fill="#4F46E5"/>
+<text x="68.0" y="324.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">1. Mcp-Method 必填匹配</text>
+<text x="68.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">所有 POST 请求均必填</text>
+<text x="68.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">Mcp-Method 头且与</text>
+<text x="68.0" y="376.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">Body req.method 严格一致</text>
+<path d="M 171.0 398.0 L 171.0 424.0" fill="none" stroke="#E11D48" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+<rect x="50" y="426" width="242" height="62" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3"/>
+<rect x="51" y="432" width="4" height="50" rx="2" fill="#E11D48"/>
+<text x="68.0" y="449.8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#881337">HTTP 400 · -32020</text>
+<text x="68.0" y="470.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">HeaderMismatch 堵死网关绕过</text>
+<path d="M 294.0 347.0 L 306.0 347.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="308" y="296" width="242" height="102" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="309" y="302" width="4" height="90" rx="2" fill="#4F46E5"/>
+<text x="326.0" y="324.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">2. 双通道版本必填一致</text>
+<text x="326.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">HTTP 头 MCP-Protocol-Version</text>
+<text x="326.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">与 Body _meta 版本字段</text>
+<text x="326.0" y="376.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">必须同时存在且完全相等</text>
+<path d="M 429.0 398.0 L 429.0 424.0" fill="none" stroke="#E11D48" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+<rect x="308" y="426" width="242" height="62" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3"/>
+<rect x="309" y="432" width="4" height="50" rx="2" fill="#E11D48"/>
+<text x="326.0" y="449.8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#881337">HTTP 400 · -32020</text>
+<text x="326.0" y="470.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">HeaderMismatch 缺失或冲突</text>
+<path d="M 552.0 347.0 L 564.0 347.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="566" y="296" width="242" height="102" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="567" y="302" width="4" height="90" rx="2" fill="#4F46E5"/>
+<text x="584.0" y="324.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">3. 支持版本检查</text>
+<text x="584.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">非 server/discover 方法时</text>
+<text x="584.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">校验版本号是否在服务端</text>
+<text x="584.0" y="376.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">支持列表 (2026-07-28)</text>
+<path d="M 687.0 398.0 L 687.0 424.0" fill="none" stroke="#E11D48" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+<rect x="566" y="426" width="242" height="62" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3"/>
+<rect x="567" y="432" width="4" height="50" rx="2" fill="#E11D48"/>
+<text x="584.0" y="449.8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#881337">HTTP 400 · -32022</text>
+<text x="584.0" y="470.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">附 error.data.supported 供协商</text>
+<path d="M 810.0 347.0 L 822.0 347.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="824" y="296" width="242" height="102" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="825" y="302" width="4" height="90" rx="2" fill="#4F46E5"/>
+<text x="842.0" y="324.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">4. tools/call &amp; Schema 校验</text>
+<text x="842.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">tools/call 校验 Mcp-Name</text>
+<text x="842.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">与 params.name 匹配，并做</text>
+<text x="842.0" y="376.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">工具存在性与参数 Schema 校验</text>
+<path d="M 945.0 398.0 L 945.0 424.0" fill="none" stroke="#E11D48" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-rose)"/>
+<rect x="824" y="426" width="242" height="62" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3"/>
+<rect x="825" y="432" width="4" height="50" rx="2" fill="#E11D48"/>
+<text x="842.0" y="449.8" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#881337">400/-32020 · -32602</text>
+<text x="842.0" y="470.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">未知方法返回 404 / -32601</text>
+<rect x="32" y="532" width="1056" height="134" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+<rect x="32" y="532" width="1056" height="32" rx="12" fill="#D1FAE5"/>
+<rect x="32" y="552" width="1056" height="12" fill="#D1FAE5"/>
+<line x1="32" y1="564" x2="1088" y2="564" stroke="#6EE7B7" stroke-width="1"/>
+<circle cx="48" cy="548" r="4.5" fill="#059669"/>
+<text x="60" y="552.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">校验通过 → 无状态方法分发与确定性响应（HTTP 200 · 响应头回写 MCP-Protocol-Version）</text>
+<rect x="1030" y="539" width="48" height="18" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1"/>
+<text x="1054.0" y="551.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#059669">Pass</text>
+<path d="M 1066.0 347.0 L 1072.0 347.0 Q 1078.0 347.0 1078.0 353.0 L 1078.0 512.0 Q 1078.0 518.0 1072.0 518.0 L 566.0 518.0 Q 560.0 518.0 560.0 524.0 L 560.0 532.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)"/>
+<rect x="787.5" y="507.2" width="85.0" height="21.5" rx="10.8" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
+<text x="830.0" y="521.7" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#064E3B">全部 4 门通过</text>
+<rect x="50" y="574" width="296" height="78" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="51" y="580" width="4" height="66" rx="2" fill="#2563EB"/>
+<text x="68.0" y="598.0" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">server/discover</text>
+<text x="68.0" y="619.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">无状态返回 supportedVersions、capabilities</text>
+<text x="68.0" y="634.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">与 _meta.serverInfo</text>
+<rect x="366" y="574" width="354" height="78" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="367" y="580" width="4" height="66" rx="2" fill="#4F46E5"/>
+<text x="384.0" y="598.0" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">tools/list（确定性码点排序）</text>
+<text x="384.0" y="619.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">按工具名 UTF-16 码点排序输出 Schema，防止键序漂移击穿</text>
+<text x="384.0" y="634.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">模型 KV Cache</text>
+<rect x="740" y="574" width="330" height="78" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="741" y="580" width="4" height="66" rx="2" fill="#059669"/>
+<text x="758.0" y="598.0" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">tools/call（异常安全捕获）</text>
+<text x="758.0" y="619.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">工具执行抛错捕获并返回 HTTP 200 + isError: true 供</text>
+<text x="758.0" y="634.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">模型自愈重试</text>
+</svg>

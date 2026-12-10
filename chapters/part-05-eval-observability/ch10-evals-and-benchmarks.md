@@ -31,18 +31,6 @@ Anthropic 在《Demystifying evals for AI agents》（2026）中给出了一条�
 
 两者之间存在一条清晰的**毕业机制（Graduation）**[1]：当能力评测里的某类高难任务被团队攻克并稳定跑通后，就把它“毕业”晋升进回归评测集，成为此后永不回退的底线；同时往能力评测集里继续补充线上新暴露的疑难案例。这套棘轮机制让 Agent 工程从“玄学调优”变成了可累积的软件工程。
 
-```mermaid
-flowchart LR
-    T["评测任务集<br/>(Capability / Regression)"] --> E["干净隔离环境<br/>(容器 / 快照重置)"]
-    E --> R["独立执行 N 次试跑<br/>(Trials)"]
-    R --> O["环境终态<br/>(Outcome)"]
-    R --> TR["完整交互轨迹<br/>(Transcript)"]
-    O --> G["三层 Grader 评分"]
-    TR --> G
-    G --> M["统计 pass@k 与 pass^k<br/>+ 失败轨迹归因"]
-    M -->|"能力任务稳定攻克"| T
-```
-
 ---
 
 ## 10.2 三层 Grader 金字塔与轨迹工程
@@ -61,33 +49,22 @@ flowchart LR
 - **成对比较必须随机交换顺序**：当比较新旧两版 Agent 输出孰优孰劣时，把 A/B 顺序正反各评一次，抵消模型偏爱排在前面的位置偏置；同时明确指示评委忽略单纯的字数堆砌，防止模型靠写小作文骗高分。
 - **持续读轨迹（Read Your Transcripts）**：自动化仪表盘只能告诉你回归集通过率突然掉了下来，但只有亲手翻开失败的 Transcript，你才会恍然大悟——原来不是模型变笨了，而是某次工具改版把错误码拼错，导致 Agent 连续重试撞上步数上限。正如 Anthropic 在《Writing effective tools for AI agents》中指出的，失败轨迹分析直接驱动工具描述、报错信息与接口形态的迭代[2]。
 
-下面分两段来看 `code-examples/src/eval/graders.ts` 的参考实现。前半段（L9–L63）定义了支持挂载未压缩事件流的评测上下文 `EvalCaseContext`，并把真正验收外部真实世界的 **`stateAssertionGrader`** 与轻量文本检查 `finalOutputContains` 清晰区分开：
+落地到自动化 CI 流水线时，可以把底座进一步拆为**每次提交必跑的确定性终态断言**与**每次 PR 必跑的未压缩轨迹审计**，再把经人工抽样校准的 LLM-as-Judge 放在夜间与发版门禁中运行，并以“禁止空评分器列表（Fail-Closed）”守住底线，形成如下三层 CI 门禁体系：
+
+![图 10-1：Agent 三层评测评分器金字塔与 CI 门禁体系](../../assets/diagrams/ch10-three-tier-graders.svg)
+
+本书配套工程 [graders.ts](../../code-examples/src/eval/graders.ts) 实现了三类可组合评分器，完整职责与定位如下：
+
+| 评分器 | 源码位置 | 验收对象 | 关键防失真不变量 |
+|---|---|---|---|
+| `stateAssertionGrader` | [graders.ts](../../code-examples/src/eval/graders.ts)（L32–L48） | 真实外部终态（文件系统、数据库行、测试退出码） | 彻底忽略模型在最终回复里的口述自称，直接断言外部环境真实状态 |
+| `finalOutputContains` | [graders.ts](../../code-examples/src/eval/graders.ts)（L51–L63） | 纯文本哨兵输出 | 同步强制校验 `result.stopReason === "completed"`，防止撞上 `max_steps` 或 `doom_loop` 前碰巧吐出关键词被误判通过 |
+| `trajectoryPolicyGrader` | [graders.ts](../../code-examples/src/eval/graders.ts)（L69–L130） | 步数预算（`maxAllowedSteps`）与禁用工具黑名单（`forbiddenTools`） | 优先直读未压缩 `events` 流（`tool_call_started` / `tool_call_blocked`）；无事件流时回退检查消息及摘要元数据 `compactedToolNames`，杜绝上下文压缩“洗白”违规调用 |
+
+核心终态评分器 `stateAssertionGrader` 的实现极其克制，只负责把外部环境断言统一包装成标准 `GradeResult` 契约：
 
 ```ts
-// 源码路径：code-examples/src/eval/graders.ts (L9–L63)
-import type { AgentEvent } from "../core/events.js";
-import type { AgentRunResult } from "../core/types.js";
-
-export interface GradeResult {
-  readonly graderName: string;
-  readonly passed: boolean;
-  readonly score: number; // 0..1
-  readonly reason: string;
-}
-
-export interface EvalCaseContext {
-  readonly caseId: string;
-  readonly result: AgentRunResult;
-  /** Optional full uncompacted event log so trajectory checks never miss compacted turns. */
-  readonly events?: readonly AgentEvent[];
-}
-
-export type EvalGrader = (ctx: EvalCaseContext) => Promise<GradeResult> | GradeResult;
-
-/**
- * Deterministic final-state grader: inspects real external state (filesystem, DB row,
- * test exit code) independently of what the model claimed in its final text response.
- */
+// 源码路径：code-examples/src/eval/graders.ts (L32–L48)
 export function stateAssertionGrader(
   name: string,
   check: (ctx: EvalCaseContext) => Promise<{ readonly passed: boolean; readonly reason: string }> | {
@@ -105,99 +82,12 @@ export function stateAssertionGrader(
     };
   };
 }
-
-/** Lightweight text grader checking completed final output contains an expected substring. */
-export function finalOutputContains(expectedSubstring: string): EvalGrader {
-  return ({ result }) => {
-    const ok = result.stopReason === "completed" && result.finalOutput.includes(expectedSubstring);
-    return {
-      graderName: "final_output_contains",
-      passed: ok,
-      score: ok ? 1 : 0,
-      reason: ok
-        ? `Output contained expected substring "${expectedSubstring}".`
-        : `Expected "${expectedSubstring}" in completed output; stopReason=${result.stopReason}.`,
-    };
-  };
-}
 ```
 
-后半段（L65–L130）实现了跨压缩不失真的轨迹策略守卫 `trajectoryPolicyGrader`：
+拆解这套设计的两项关键决策，能避开线上评测最常见的失真（完整实现见 [graders.ts](../../code-examples/src/eval/graders.ts)）：
 
-```ts
-// 源码路径：code-examples/src/eval/graders.ts (L65–L130)
-/**
- * Trajectory constraint grader enforcing step budgets and forbidding disallowed tool names.
- * Prefers inspecting the uncompacted `events` stream when supplied; falls back to `result.messages`.
- */
-export function trajectoryPolicyGrader(opts: {
-  readonly maxAllowedSteps: number;
-  readonly forbiddenTools?: readonly string[];
-}): EvalGrader {
-  const forbidden = new Set(opts.forbiddenTools ?? []);
-  return ({ result, events }) => {
-    if (result.steps > opts.maxAllowedSteps) {
-      return {
-        graderName: "trajectory_policy",
-        passed: false,
-        score: 0,
-        reason: `Exceeded step budget: ${result.steps} > ${opts.maxAllowedSteps}.`,
-      };
-    }
-
-    if (events) {
-      for (const ev of events) {
-        if (
-          (ev.type === "tool_call_started" || ev.type === "tool_call_blocked") &&
-          forbidden.has(ev.toolCall.name)
-        ) {
-          return {
-            graderName: "trajectory_policy",
-            passed: false,
-            score: 0,
-            reason: `Agent attempted forbidden tool "${ev.toolCall.name}" (from uncompacted event log).`,
-          };
-        }
-      }
-    } else {
-      for (const msg of result.messages) {
-        for (const tc of msg.toolCalls ?? []) {
-          if (forbidden.has(tc.name)) {
-            return {
-              graderName: "trajectory_policy",
-              passed: false,
-              score: 0,
-              reason: `Agent attempted forbidden tool "${tc.name}".`,
-            };
-          }
-        }
-        for (const compactedTool of msg.compactedToolNames ?? []) {
-          if (forbidden.has(compactedTool)) {
-            return {
-              graderName: "trajectory_policy",
-              passed: false,
-              score: 0,
-              reason: `Agent attempted forbidden tool "${compactedTool}" (from compacted summary metadata).`,
-            };
-          }
-        }
-      }
-    }
-
-    return {
-      graderName: "trajectory_policy",
-      passed: true,
-      score: 1,
-      reason: `Trajectory stayed within ${result.steps}/${opts.maxAllowedSteps} steps with no forbidden tools.`,
-    };
-  };
-}
-```
-
-拆解这三个 Grader 的设计要点，能避开线上评测最常见的两类失真：
-
-1. **用 `stateAssertionGrader`（L32–L48）把终态校验从模型口述中彻底解耦**：只要涉及文件改动、数据库更新或命令执行，就通过 `stateAssertionGrader` 直接探测真实文件系统、数据库行状态或测试退出码，完全无视模型在最终自然语言里“自称已完成”的说辞；轻量级的 `finalOutputContains`（L51–L63）则同时断言 `result.stopReason === "completed"`，防止模型撞上 `max_steps` 或 `doom_loop` 前碰巧吐出半截关键词被误判通过。
-2. **用未压缩事件流与单调压缩元数据堵死“压缩洗白”盲区（L69–L130）**：`trajectoryPolicyGrader` 不硬编码“必须先调哪两个工具”，而是克制地守护两类确定性工程不变量——**最大步数预算（`maxAllowedSteps`）**与**禁用工具名称黑名单（`forbiddenTools`）**。更重要的是，当长程任务触发第 3 章 Tier-2 上下文压缩后，早期 `result.messages` 里的工具调用记录已被折叠成摘要；因此 `trajectoryPolicyGrader` 优先扫描**未压缩的只追加 `events` 事件流**（检查 `tool_call_started` 与 `tool_call_blocked`，L84–L97），即便退化为只传 `result.messages`，也会同步排查摘要消息上保留的 **`compactedToolNames`**（L110–L119），确保上下文压缩绝不会把历史违规调用抹掉。
+1. **终态校验与模型口述彻底解耦**：只要涉及文件改动、数据库更新或命令执行，就通过 `stateAssertionGrader` 直接探测真实环境；`finalOutputContains` 仅作纯文本哨兵的轻量补充，且绑定 `stopReason === "completed"`。
+2. **用未压缩事件流与单调压缩元数据堵死“压缩洗白”盲区**：`trajectoryPolicyGrader`（L69–L130）不硬编码“必须先调哪两个工具”，而是守护最大步数与禁用工具黑名单。当长程任务触发第 3 章 Tier-2 上下文压缩、早期 `result.messages` 被折叠成摘要后，它优先扫描只追加的未压缩 `events` 事件流（L84–L97），退化模式也会同步排查摘要消息保留的 `compactedToolNames`（L110–L119），确保历史违规调用绝不会被压缩抹掉。
 
 > **失效边界**：`trajectoryPolicyGrader` 的默认职责明确限定在**工具名称黑名单与步数上限**；如果你的评测还需要审计“有没有改写越权文件路径”“有没有在 Shell 命令里偷读敏感环境变量”，必须基于未压缩 `events` 流中的 **`ev.toolCall.arguments`**（以及工作区文件系统 Diff）编写额外的参数级自定义 Grader，不能指望仅靠工具名黑名单覆盖参数层越权。同样，`finalOutputContains` 只适用于提取唯一哨兵值等纯文本任务，任何带外部副作用的任务都应以 `stateAssertionGrader` 为主。
 
@@ -221,7 +111,11 @@ $$\text{pass}^{k} = \frac{\binom{c}{k}}{\binom{n}{k}}$$
 
   当成功样本数 $c < k$ 时，$\binom{c}{k} = 0$，因此 $\text{pass}^{k} = 0$。它衡量的是**生产级一致性**：面对面向客户的自动客服、无人值守运维或自动财务审核，用户不在乎你“试三次能不能蒙对一次”，只在乎连续交付三次是不是每次都不翻车[1][4]。
 
-这两个指标之间的落差，正是无数“Demo 惊艳、上线翻车”项目的数学真相。看一组精确算出来的对照数字就一目了然：
+这两个指标之间的落差，正是无数“Demo 惊艳、上线翻车”项目的数学真相。如图 10-2 所示，即便单次真实成功率达到 $p = 75\%$，随着独立尝试次数 $k$ 增至 $8$，`pass@8` 一路攀升到 `99.99%`，而 `pass^8` 却塌缩到 `10.0%`——两者剪刀差高达 90 个百分点：
+
+![图 10-2：pass@k（探索上限）vs pass^k（生产可靠性）双曲线对比](../../assets/diagrams/ch10-pass-at-k-vs-power-k.svg)
+
+回到有限样本无偏估计，看一组精确算出来的对照数字就一目了然：
 
 - 假设某任务独立跑了 $n = 5$ 次，成功了 $c = 3$ 次（单次通过率样本估计 `pass@1 = 0.60`），看 $k = 3$：
   - $\text{pass@}3 = 1 - \frac{\binom{2}{3}}{\binom{5}{3}} = 1 - \frac{0}{10} = \mathbf{1.00}$（100%！因为只失败了 2 次，任取 3 次必有至少 1 次成功）
@@ -240,23 +134,10 @@ $$\text{pass}^{k} = \frac{\binom{c}{k}}{\binom{n}{k}}$$
 
 很多团队在做内部评审时喜欢拿 `pass@3` 报喜，把一个 80% 单次准确率的原型包装成“三次内 100% 解决”；一旦全量接入生产流量，用户撞上的却是不到 47% 的 `pass^3` 样本表现。**只要系统目标是无人值守自动化，评测看板上就必须把 `pass^k` 放在最显眼的位置。**
 
-本书配套工程 `code-examples/src/eval/eval-runner.ts` 完整实现了防溢出的组合概率估计器与 Fail-Closed 多试跑执行器。先看数学估计部分（L14–L47）：
+本书配套工程 [eval-runner.ts](../../code-examples/src/eval/eval-runner.ts) 实现了防溢出的组合概率估计器与 Fail-Closed 多试跑执行器 `runEvalSuite`（L68–L137）。核心数学估计仅需 20 行迭代比值连乘即可彻底消除大样本下的阶乘溢出风险：
 
 ```ts
-// 源码路径：code-examples/src/eval/eval-runner.ts (L14–L47)
-import type { AgentEvent } from "../core/events.js";
-import type { AgentRunResult } from "../core/types.js";
-import type { EvalGrader, GradeResult } from "./graders.js";
-
-function validateCombinatorialArgs(n: number, c: number, k: number): void {
-  if (!Number.isInteger(n) || !Number.isInteger(c) || !Number.isInteger(k)) {
-    throw new Error(`n (${n}), c (${c}), and k (${k}) must be integers.`);
-  }
-  if (n <= 0 || c < 0 || c > n || k <= 0 || k > n) {
-    throw new Error(`Invalid combinatorial bounds: n=${n}, c=${c}, k=${k}.`);
-  }
-}
-
+// 源码路径：code-examples/src/eval/eval-runner.ts (L27–L47)
 /** Overflow-safe unbiased estimator of pass@k given `c` passing trials out of `n` total trials. */
 export function computePassAtK(n: number, c: number, k: number): number {
   validateCombinatorialArgs(n, c, k);
@@ -280,102 +161,7 @@ export function computePassPowerK(n: number, c: number, k: number): number {
 }
 ```
 
-再看多试跑评测套件执行器 `runEvalSuite`（L49–L137）：
-
-```ts
-// 源码路径：code-examples/src/eval/eval-runner.ts (L49–L137)
-export interface EvalTask {
-  readonly id: string;
-  readonly runTrial: (
-    trialIndex: number
-  ) => Promise<AgentRunResult | { readonly result: AgentRunResult; readonly events?: readonly AgentEvent[] }>;
-  readonly graders: readonly EvalGrader[];
-}
-
-export interface TaskEvalReport {
-  readonly taskId: string;
-  readonly trials: number;
-  readonly passedTrials: number;
-  readonly passAt1: number;
-  readonly passAtK: number;
-  readonly passPowerK: number;
-  readonly k: number;
-  readonly trialGrades: readonly (readonly GradeResult[])[];
-}
-
-export async function runEvalSuite(
-  tasks: readonly EvalTask[],
-  trialsPerTask: number,
-  k: number
-): Promise<TaskEvalReport[]> {
-  if (!Number.isInteger(trialsPerTask) || trialsPerTask <= 0) {
-    throw new Error(`trialsPerTask must be a positive integer, got ${trialsPerTask}`);
-  }
-  if (!Number.isInteger(k) || k <= 0 || k > trialsPerTask) {
-    throw new Error(`k (${k}) must be an integer between 1 and trialsPerTask (${trialsPerTask})`);
-  }
-
-  const reports: TaskEvalReport[] = [];
-
-  for (const task of tasks) {
-    if (task.graders.length === 0) {
-      throw new Error(`EvalTask "${task.id}" must define at least one grader (fail-closed).`);
-    }
-
-    let passedTrials = 0;
-    const trialGrades: GradeResult[][] = [];
-
-    for (let t = 0; t < trialsPerTask; t++) {
-      let trialResult: AgentRunResult;
-      let trialEvents: readonly AgentEvent[] | undefined;
-
-      try {
-        const raw = await task.runTrial(t);
-        if ("result" in raw) {
-          trialResult = raw.result;
-          trialEvents = raw.events;
-        } else {
-          trialResult = raw;
-        }
-      } catch (err) {
-        trialGrades.push([
-          {
-            graderName: "trial_execution",
-            passed: false,
-            score: 0,
-            reason: `Trial threw unhandled error: ${err instanceof Error ? err.message : String(err)}`,
-          },
-        ]);
-        continue;
-      }
-
-      const grades: GradeResult[] = [];
-      for (const grader of task.graders) {
-        grades.push(await grader({ caseId: task.id, result: trialResult, events: trialEvents }));
-      }
-      trialGrades.push(grades);
-      if (grades.every((g) => g.passed)) {
-        passedTrials++;
-      }
-    }
-
-    reports.push({
-      taskId: task.id,
-      trials: trialsPerTask,
-      passedTrials,
-      passAt1: computePassAtK(trialsPerTask, passedTrials, 1),
-      passAtK: computePassAtK(trialsPerTask, passedTrials, k),
-      passPowerK: computePassPowerK(trialsPerTask, passedTrials, k),
-      k,
-      trialGrades,
-    });
-  }
-
-  return reports;
-}
-```
-
-这里有四处决定评测引擎可靠性的工程细节：
+结合完整执行器 [eval-runner.ts](../../code-examples/src/eval/eval-runner.ts)，有四处决定评测引擎可靠性的工程细节：
 
 1. **防溢出迭代比值计算（L18–L47）**：如果先分别计算分子 $\binom{n-c}{k}$ 和分母 $\binom{n}{k}$ 再相除，一旦样本量稍大（例如 $n = 1100, k = 550$），IEEE-754 双精度浮点数会直接溢出成 `Infinity / Infinity = NaN`。`computePassAtK` 与 `computePassPowerK` 改用逐项迭代比值连乘 $\prod_{i=0}^{k-1} \frac{n-c-i}{n-i}$ 与 $\prod_{i=0}^{k-1} \frac{c-i}{n-i}$，每一步乘数都在 $[0, 1]$ 区间内，哪怕在大样本 $n = 1100, k = 550$ 下也能保持精确数值且零 `NaN`；前置的 `validateCombinatorialArgs` 同时拦截非整数与越界参数。
 2. **拒绝空评分器列表（Fail-Closed，L83–L85）**：在 JavaScript 中 `[].every(...)` 会返回 `true`。如果某道评测题漏配了 `graders: []`，不做校验就会静默产出“100% 空过”的假喜报；`runEvalSuite` 遇到空评分器直接抛错中止。
@@ -441,18 +227,7 @@ export async function runEvalSuite(
 
 防范评测作弊不能靠在提示词里教育模型“请诚实作答”，而必须做**环境级强隔离**——把“作弊路径”从物理和权限层面彻底抹掉：
 
-```mermaid
-flowchart TD
-    subgraph BAD["脆弱评测环境 (极易 Reward Hacking)"]
-        B1["Agent 容器内同时存放源码、完整 .git 历史与隐藏测试脚本"] --> B2["Agent 偷看 git log 或篡改 assert"] --> B3["虚假高分通过"]
-    end
-
-    subgraph GOOD["强隔离评测环境 (生产级标准)"]
-        G1["剥离未来提交历史的干净仓库快照 + 默认断网容器"] --> G2["Agent 仅在工作区修改业务代码并停止"]
-        G2 --> G3["宿主机提取代码 Diff 并挂载隔离的只读测试套件"]
-        G3 --> G4["执行终态断言 + 轨迹违规检查"]
-    end
-```
+![图 10-3：防 Reward Hacking 评测沙箱隔离对比架构](../../assets/diagrams/ch10-eval-sandbox-isolation.svg)
 
 落地强隔离评测底座，至少要钉死四条硬规则（结合第 6 章沙箱隔离与 Anthropic 2026 评测工程实践[1]）：
 

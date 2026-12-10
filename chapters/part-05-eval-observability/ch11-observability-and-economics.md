@@ -18,18 +18,7 @@
 
 换个直觉类比：传统 APM 像给汽车装了水温表和车速表，却没有行车记录仪和瞬时油耗表。车子没抛锚、也没超速，但它可能正在原地绕着环岛兜了二十圈——直到油箱见底你才发现不对劲。
 
-本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（`code-examples/src/core/agent-loop.ts`，L69–L428）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（`code-examples/src/core/events.ts`，L78–L96）。可观测性追踪器、成本账本、轨迹持久化器都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑：
-
-```mermaid
-flowchart LR
-    Loop["Agent Harness 主循环 (runAgentLoop)"] --> Bus["EventBus 结构化事件流"]
-    Bus --> OTel["GenAiTelemetryCollector (内存 OTel Span 树)"]
-    Bus --> Cost["SessionCostTracker (缓存感知成本账本)"]
-    Bus --> Store["JsonlEventStore (追加式轨迹持久化)"]
-    OTel -->|"生产接入 OTLP Exporter"| Backend["OTLP 观测后端 (Jaeger / Langfuse / Arize / Datadog)"]
-    Cost --> Guard["beforeModelCall Hook (回合后预算熔断器)"]
-    Guard -.->|"下一轮前中止 (budget_exceeded)"| Loop
-```
+本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L69–L428）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（[events.ts](../../code-examples/src/core/events.ts)，L78–L96）。可观测性追踪器 `GenAiTelemetryCollector`、缓存感知成本账本 `SessionCostTracker` 以及轨迹持久化器 `JsonlEventStore` 都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑（详见图 11-1 的追踪隔离拓扑与图 11-2 的成本熔断闭环）。
 
 这条单向事件总线带来两个直接收益：一是**观测零侵入**，本书配套的 `GenAiTelemetryCollector` 为了零依赖教学与单元测试，先在内存中构建符合规范的 Span 树，上线生产只需接入 OpenTelemetry SDK 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog，全程无需改动 Agent 循环代码；二是**观测与控制闭环**，成本账本实时消费 `model_responded` 事件，同时向 `beforeModelCall` Hook 暴露预算熔断能力，在下一轮昂贵推理发出前直接踩下刹车。需要提前划清一条安全边界：下文 `GenAiTelemetryCollector` 的 `captureContent: false` 开关**仅管辖遥测 Span**，并不会自动替同在总线上的 `JsonlEventStore` 脱敏——轨迹持久层若要记录工具入参与输出，必须单独做脱敏或权限隔离。
 
@@ -59,148 +48,27 @@ flowchart LR
 
 OpenTelemetry GenAI 语义规范刻意反其道而行之：**默认绝不在标准 Span 属性中记录原始 Prompt、模型回复正文或工具调用参数** [1]。默认采集的只是结构化骨架——谁调了哪个模型、走了几步、花了多少 Token、调了哪个工具、耗时多久、是否出错。只有当团队在受控环境中显式开启 **Opt-in**（例如开发调试环境，或经过脱敏管道的专项排障采样），才按需记录事件正文或参数载荷。同时务必牢记：`captureContent: false` 只保护遥测 Span 不泄密，第 8 章的 `JsonlEventStore` 若同步订阅了 `EventBus`，仍会落盘完整工具事件载荷，必须单独配置脱敏与访问控制。
 
-### 代码剖析：构建 OTel GenAI 语义采集器
+### 架构剖析：OTel GenAI 语义采集与并发隔离
 
-下面直接看本书配套代码库 `code-examples/src/observability/telemetry.ts`（L34–L162）中的 `GenAiTelemetryCollector` 完整实现。它订阅第 2 章的 `EventBus`，把内部 `AgentEvent` 翻译为对齐 OTel GenAI 语义规范的内存 Span 树，并将 `captureContent` 默认锁定为 `false`：
+本书配套代码库 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 中的 `GenAiTelemetryCollector`（L34–L162）订阅第 2 章的共享 `EventBus`，把内部 `AgentEvent` 翻译为严格对齐 OTel GenAI 语义规范的内存 Span 树，并将 `captureContent` 默认锁定为 `false`。图 11-1 完整展示了共享总线的多会话并发隔离、三层低基数 Span 树与生产 OTLP 导出架构：
 
-```ts
-// 文件路径：code-examples/src/observability/telemetry.ts（L34–L162）
-export class GenAiTelemetryCollector {
-  readonly spans: GenAiSpan[] = [];
-  private readonly captureContent: boolean;
-  private readonly providerName: string;
-  private readonly activeRoots = new Map<string, GenAiSpan>();
-  private readonly inflightTools = new Map<string, GenAiSpan>();
+![图 11-1：OpenTelemetry GenAI SemConv 追踪树与共享 EventBus 隔离架构](../../assets/diagrams/ch11-otel-trace-tree.svg)
 
-  constructor(opts: { readonly providerName: string; readonly captureContent?: boolean }) {
-    this.providerName = opts.providerName;
-    this.captureContent = opts.captureContent ?? false;
-  }
+`GenAiTelemetryCollector.onEvent()`（[telemetry.ts](../../code-examples/src/observability/telemetry.ts)，L50–L161）将五类内部事件映射为精确的 Span 生命周期与属性契约：
 
-  attach(bus: EventBus): () => void {
-    return bus.subscribe((event) => this.onEvent(event));
-  }
+| 订阅事件 | 低基数 Span 名 | 标准 `gen_ai.*` 属性 | `agent.*` 扩展与错误语义 |
+| :--- | :--- | :--- | :--- |
+| `run_started`（L52–L74） | `invoke_agent` | `gen_ai.operation.name = "invoke_agent"`、`gen_ai.provider.name`、`gen_ai.request.model`；仅 `isRoot !== false` 时写入 `gen_ai.agent.invocation.root = true` | `agent.session.id`；以 `sessionId` 为键存入 `activeRoots` |
+| `model_responded`（L76–L108） | `chat <model>` | `gen_ai.operation.name = "chat"`、`gen_ai.request.model`、`gen_ai.usage.input_tokens` / `output_tokens`、`gen_ai.usage.cache_read.input_tokens` / `cache_write.input_tokens`、`gen_ai.response.finish_reasons: string[]` | `agent.step`；仅当显式开启 `captureContent` 时才写 `agent.output.preview`；`finishReason === "error"` 时标 `status = "error"` |
+| `tool_call_started`（L110–L133） | `execute_tool <name>` | `gen_ai.operation.name = "execute_tool"`、`gen_ai.tool.name`、`gen_ai.tool.call.id` | 仅当 `captureContent` 为真时写 `agent.tool.call.arguments`；以 `${sessionId}::${toolCallId}` 存入 `inflightTools` |
+| `tool_call_completed`（L135–L145） | 闭合对应工具 Span | — | 写入 `agent.tool.duration_ms`、按 `result.isError` 标记状态并从 `inflightTools` 清理 |
+| `run_finished`（L147–L159） | 闭合根 `invoke_agent` Span | — | 写入 `agent.stop_reason` 与 `agent.steps`；`stopReason` 为 `error` 或 `doom_loop` 时将根 Span 标红为 `status = "error"` 并释放 `activeRoots` |
 
-  private onEvent(event: AgentEvent): void {
-    switch (event.type) {
-      case "run_started": {
-        const attrs: Record<string, TelemetryAttributeValue> = {
-          "gen_ai.operation.name": "invoke_agent",
-          "gen_ai.provider.name": this.providerName,
-          "gen_ai.request.model": event.model,
-          "agent.session.id": event.sessionId,
-        };
-        // Per OTel GenAI registry, emit `gen_ai.agent.invocation.root: true` ONLY for root invocations.
-        if (event.isRoot !== false) {
-          attrs["gen_ai.agent.invocation.root"] = true;
-        }
-        const root: GenAiSpan = {
-          traceId: hexId(16),
-          spanId: hexId(8),
-          name: "invoke_agent",
-          startTimeMs: event.timestamp,
-          status: "ok",
-          attributes: attrs,
-        };
-        this.activeRoots.set(event.sessionId, root);
-        this.spans.push(root);
-        break;
-      }
-
-      case "model_responded": {
-        const root = this.activeRoots.get(event.sessionId);
-        if (!root) return;
-        const attrs: Record<string, TelemetryAttributeValue> = {
-          "gen_ai.operation.name": "chat",
-          "gen_ai.provider.name": this.providerName,
-          "gen_ai.request.model": event.model,
-          "gen_ai.usage.input_tokens": event.usage.inputTokens,
-          "gen_ai.usage.output_tokens": event.usage.outputTokens,
-          "gen_ai.response.finish_reasons": [event.finishReason],
-          "agent.step": event.step,
-        };
-        if (event.usage.cacheReadTokens !== undefined) {
-          attrs["gen_ai.usage.cache_read.input_tokens"] = event.usage.cacheReadTokens;
-        }
-        if (event.usage.cacheWriteTokens !== undefined) {
-          attrs["gen_ai.usage.cache_write.input_tokens"] = event.usage.cacheWriteTokens;
-        }
-        if (this.captureContent) {
-          attrs["agent.output.preview"] = event.contentPreview;
-        }
-        this.spans.push({
-          traceId: root.traceId,
-          spanId: hexId(8),
-          parentSpanId: root.spanId,
-          name: `chat ${event.model}`,
-          startTimeMs: event.timestamp,
-          endTimeMs: event.timestamp,
-          status: event.finishReason === "error" ? "error" : "ok",
-          attributes: attrs,
-        });
-        break;
-      }
-
-      case "tool_call_started": {
-        const root = this.activeRoots.get(event.sessionId);
-        if (!root) return;
-        const attrs: Record<string, TelemetryAttributeValue> = {
-          "gen_ai.operation.name": "execute_tool",
-          "gen_ai.tool.name": event.toolCall.name,
-          "gen_ai.tool.call.id": event.toolCall.id,
-        };
-        if (this.captureContent) {
-          attrs["agent.tool.call.arguments"] = JSON.stringify(event.toolCall.arguments);
-        }
-        const span: GenAiSpan = {
-          traceId: root.traceId,
-          spanId: hexId(8),
-          parentSpanId: root.spanId,
-          name: `execute_tool ${event.toolCall.name}`,
-          startTimeMs: event.timestamp,
-          status: "ok",
-          attributes: attrs,
-        };
-        this.inflightTools.set(`${event.sessionId}::${event.toolCall.id}`, span);
-        this.spans.push(span);
-        break;
-      }
-
-      case "tool_call_completed": {
-        const key = `${event.sessionId}::${event.toolCall.id}`;
-        const span = this.inflightTools.get(key);
-        if (span) {
-          span.endTimeMs = event.timestamp;
-          span.status = event.result.isError ? "error" : "ok";
-          span.attributes["agent.tool.duration_ms"] = event.durationMs;
-          this.inflightTools.delete(key);
-        }
-        break;
-      }
-
-      case "run_finished": {
-        const root = this.activeRoots.get(event.sessionId);
-        if (root) {
-          root.endTimeMs = event.timestamp;
-          root.attributes["agent.stop_reason"] = event.stopReason;
-          root.attributes["agent.steps"] = event.steps;
-          if (event.stopReason === "error" || event.stopReason === "doom_loop") {
-            root.status = "error";
-          }
-          this.activeRoots.delete(event.sessionId);
-        }
-        break;
-      }
-    }
-  }
-}
-```
-
-留意这段代码里的五个生产级对齐细节：
+落地这套追踪器时，务必守住五个生产级对齐细节（完整源码见 [telemetry.ts](../../code-examples/src/observability/telemetry.ts)）：
 - **严格对齐 OTel GenAI 语义规范（L53–L106）**：缓存读写属性采用规范要求的点分拼写 `gen_ai.usage.cache_read.input_tokens` 与 `gen_ai.usage.cache_write.input_tokens`（而非错误的全下划线拼写）；`gen_ai.response.finish_reasons` 编码为 `string[]` 数组；`chat` Span 显式记录 `gen_ai.request.model`；`gen_ai.agent.invocation.root: true` 仅在 `event.isRoot !== false` 时写入（L60–L62），嵌套子 Agent 绝不写入 `false`。
 - **低基数 Span 命名与干净的命名空间隔离（L57、L66、L86、L95、L101、L119、L125、L141）**：Span 名固定为 `invoke_agent`、`chat <model>`、`execute_tool <name>`，绝不把 `sessionId` 或 `step` 拼进 Span 名里炸毁观测后端基数；所有 Harness 扩展字段统一放入 `agent.*`（`agent.session.id`、`agent.step`、`agent.output.preview`、`agent.tool.call.arguments`、`agent.tool.duration_ms`），不污染保留的 `gen_ai.*`。
 - **多会话并发隔离，杜绝 Span 串扰（L38–L39、L71、L130、L136、L156）**：用 `activeRoots`（按 `sessionId` 索引）和 `inflightTools`（按 `${sessionId}::${toolCallId}` 复合键索引）追踪活跃 Span，并在 `tool_call_completed` / `run_finished` 时清理。哪怕多个并发或嵌套子 Agent 会话共享同一条 `EventBus`，Span 树也绝不会互相覆盖。
-- **默认脱敏与语义级错误归因（L94–L96、L118–L120、L153–L155）**：在配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`（L174–L211）中，即使 `model_responded` 传入了 `contentPreview: "secret text must not be stored"`，只要 `captureContent: false`，`chat` Span 上的 `agent.output.preview` 严格为 `undefined`（工具参数同理）。同时 `run_finished` 把 Harness 捕获的 `doom_loop` 也标为 `status = "error"`——即便 HTTP 200 占满 100%，监控大盘依然会立刻标红。
+- **默认脱敏与语义级错误归因（L94–L96、L118–L120、L153–L155）**：在配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）中，即使 `model_responded` 传入了 `contentPreview: "secret text must not be stored"`，只要 `captureContent: false`，`chat` Span 上的 `agent.output.preview` 严格为 `undefined`（工具参数同理）。同时 `run_finished` 把 Harness 捕获的 `doom_loop` 也标为 `status = "error"`——即便 HTTP 200 占满 100%，监控大盘依然会立刻标红。
 - **教学简化与生产补全的诚实边界**：`GenAiTelemetryCollector` 是零外部依赖的**内存 Span 采集器**，用于本地验证与架构演示；生产部署应切换至标准 OpenTelemetry Tracer 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog。另外，`model_responded` 分支里 `startTimeMs` 与 `endTimeMs` 暂取同一时间戳（L102–L103），是因为最小化 `EventBus` 省略了 `model_call_started` 事件——上线时在 `provider.generate()` 前补发该事件即可精确计算整轮推理耗时（`durationMs`），若需流式首字体验还应单独采集 TTFT。最后再次提醒：`captureContent: false` 仅作用于遥测 Span，不会自动清洗 `JsonlEventStore` 中的持久化工具事件。
 
 > **失效边界：什么时候 OTel 全量追踪会反噬系统？**
@@ -234,7 +102,7 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 - **Anthropic Prompt Caching 计费规则** [5]：以基准未命中输入价为 `1.0×` 计，缓存命中读取（Cache Read）仅需 **`0.1×`（直降 90%）**；5 分钟 TTL 缓存写入为 **`1.25×`**，1 小时 TTL 缓存写入为 **`2×`**。
 - **OpenAI 自动前缀缓存** [6]：只要把静态提示词、工具定义与固定上下文放在请求最前端，命中前缀缓存即可自动享受输入折扣，并同步缩短首 Token 生成延迟（TTFT）。
 
-让我们用一组与配套单元测试（`code-examples/tests/security-eval-obs-proto.test.ts`，L181–L203）完全一致的算术来算清这笔账。下面仅对**输入侧 Token** 建模（暂不计输出 Token 与首次写入溢价）：假设某模型输入基准单价为 `$3 / 1M tokens`，某次长会话累计输入 `1,000,000 tokens`：
+让我们用一组与配套单元测试（[security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L197–L234）完全一致的算术来算清这笔账。下面仅对**输入侧 Token** 建模（暂不计输出 Token 与首次写入溢价）：假设某模型输入基准单价为 `$3 / 1M tokens`，某次长会话累计输入 `1,000,000 tokens`：
 
 | 场景 | 未命中输入（`1.0×`） | 缓存读取（`0.1×`） | 输入总成本 | 相对倍数 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -258,12 +126,16 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 
 **第二道防线：Harness 层预算熔断器。** 绝不能把“省钱”寄托在提示词里写一句“请尽量少调用工具”——一旦模型陷入幻觉死循环，提示词约束形同虚设。必须在 Harness 的确定性控制流（`beforeModelCall` Hook）里挂上不可绕过的预算闸门。
 
-### 代码剖析：缓存感知成本账本与预算熔断 Hook
+图 11-2 将 20 轮会话的 KV Cache 成本曲线（`$3.00` vs `$0.57`）、计费口径对齐以及预算熔断从“事后结算”到“呼叫前预留”的演进全景收束在一张图里：
 
-打开 `code-examples/src/observability/cost-tracker.ts`（L36–L130），可以看到这套实现如何显式处理供应商计费口径差异、支持多会话过滤，并以不到百行代码同时充当“实时账本”与“回合后熔断开关”：
+![图 11-2：20 轮对话 KV Cache 成本经济学与预算熔断演进](../../assets/diagrams/ch11-cache-cost-economics.svg)
+
+### 代码剖析：口径归一化与预算熔断 Hook
+
+完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（L53–L130，含 `record()` 缓存倍率计费、`attach()` 共享总线过滤与 `summary()` 命中率汇总）。这里精选全文件最容易踩坑的两个核心片段——先看解决供应商用量口径差异的 `normalizeAnthropicUsage`：
 
 ```ts
-// 文件路径：code-examples/src/observability/cost-tracker.ts（L36–L130）
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L36–L51)
 /** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
 export function normalizeAnthropicUsage(raw: {
   readonly input_tokens: number;
@@ -280,54 +152,12 @@ export function normalizeAnthropicUsage(raw: {
     cacheWriteTokens: cacheWrite,
   };
 }
+```
 
-export class SessionCostTracker {
-  private readonly pricing: ModelPricingPerMillion;
-  private readonly maxBudgetUsd: number;
-  private readonly sessionFilter?: string;
-  private uncachedInput = 0;
-  private cacheRead = 0;
-  private cacheWrite = 0;
-  private output = 0;
-  private totalCostUsd = 0;
+再看挂载到主循环 `beforeModelCall` 阶段、实现零侵入止损的预算熔断 Hook `asBudgetGuardHook`：
 
-  constructor(pricing: ModelPricingPerMillion, maxBudgetUsd: number, sessionFilter?: string) {
-    this.pricing = pricing;
-    this.maxBudgetUsd = maxBudgetUsd;
-    this.sessionFilter = sessionFilter;
-  }
-
-  record(usage: TokenUsage): number {
-    const readTokens = usage.cacheReadTokens ?? 0;
-    const writeTokens = usage.cacheWriteTokens ?? 0;
-    const uncached = Math.max(0, usage.inputTokens - readTokens - writeTokens);
-
-    const readMult = this.pricing.cacheReadMultiplier ?? 0.1;
-    const writeMult = this.pricing.cacheWriteMultiplier ?? 1.25;
-
-    const turnCost =
-      (uncached / 1_000_000) * this.pricing.inputUsd +
-      (readTokens / 1_000_000) * this.pricing.inputUsd * readMult +
-      (writeTokens / 1_000_000) * this.pricing.inputUsd * writeMult +
-      (usage.outputTokens / 1_000_000) * this.pricing.outputUsd;
-
-    this.uncachedInput += uncached;
-    this.cacheRead += readTokens;
-    this.cacheWrite += writeTokens;
-    this.output += usage.outputTokens;
-    this.totalCostUsd += turnCost;
-    return turnCost;
-  }
-
-  attach(bus: EventBus): () => void {
-    return bus.subscribe((event) => {
-      if (event.type === "model_responded") {
-        if (this.sessionFilter && event.sessionId !== this.sessionFilter) return;
-        this.record(event.usage);
-      }
-    });
-  }
-
+```ts
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L100–L117)
   /**
    * Post-turn budget guard hook: stops the loop before issuing a NEW turn once cumulative
    * settled spend reaches `maxBudgetUsd`. (To cap single-turn worst-case spend pre-flight,
@@ -346,26 +176,13 @@ export class SessionCostTracker {
       },
     };
   }
-
-  summary(): CostSummary {
-    const totalIn = this.uncachedInput + this.cacheRead + this.cacheWrite;
-    return {
-      totalCostUsd: Number(this.totalCostUsd.toFixed(6)),
-      uncachedInputTokens: this.uncachedInput,
-      cacheReadTokens: this.cacheRead,
-      cacheWriteTokens: this.cacheWrite,
-      outputTokens: this.output,
-      cacheHitRatio: totalIn > 0 ? this.cacheRead / totalIn : 0,
-    };
-  }
-}
 ```
 
-看看这套设计怎样严丝合缝地咬合进主循环，以及上线时必须清楚的边界：
-1. **`TokenUsage.inputTokens` 归一化契约与 `normalizeAnthropicUsage()`（L37–L51、L69–L89）**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `usage.inputTokens - readTokens - writeTokens` 还原未命中输入量。但 **Anthropic 原生响应里的 `usage.input_tokens` 不包含 `cache_read_input_tokens` 与 `cache_creation_input_tokens`**——若直接透传会算错甚至归零未命中输入，因此必须先经 `normalizeAnthropicUsage()` 汇总归一化。还需注意两条简化边界：Anthropic 同时区分 5 分钟（`1.25×`）与 1 小时（`2.0×`）缓存写倍率，而最小化账本仅建模单一 `cacheWriteMultiplier` 与单一会话定价 `ModelPricingPerMillion`；一旦同一会话启用多模型分层路由，生产账本必须按 `event.model` 查**分模型定价表**。
-2. **回合后预算熔断 vs 呼叫前预留（L105–L117）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd`，立即返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
+看看这套设计怎样严丝合缝地咬合进主循环，以及上线时必须清楚的边界（完整实现见 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)）：
+1. **`TokenUsage.inputTokens` 归一化契约与 `normalizeAnthropicUsage()`（L36–L51、L69–L89）**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `usage.inputTokens - readTokens - writeTokens` 还原未命中输入量。但 **Anthropic 原生响应里的 `usage.input_tokens` 不包含 `cache_read_input_tokens` 与 `cache_creation_input_tokens`**——若直接透传会算错甚至归零未命中输入，因此必须先经 `normalizeAnthropicUsage()` 汇总归一化。还需注意两条简化边界：Anthropic 同时区分 5 分钟（`1.25×`）与 1 小时（`2.0×`）缓存写倍率，而最小化账本仅建模单一 `cacheWriteMultiplier` 与单一会话定价 `ModelPricingPerMillion`；一旦同一会话启用多模型分层路由，生产账本必须按 `event.model` 查**分模型定价表**。
+2. **回合后预算熔断 vs 呼叫前预留（L100–L117）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd`，立即返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
 3. **共享总线的多会话隔离（L56、L63、L94）**：构造函数提供可选参数 `sessionFilter`，当多条并发或嵌套会话共享同一条 `EventBus` 时，按 `sessionId` 过滤可防止不同任务的成本账本互相串账。
-4. **与安全策略自由组合**：借助 `code-examples/src/core/hooks.ts`（L49–L89）里的 `composeHooks()`，你可以把预算熔断 Hook、上下文压缩 Hook 和第 9 章的安全策略 Hook 串成一条管线，互不干扰。
+4. **与安全策略自由组合**：借助 [hooks.ts](../../code-examples/src/core/hooks.ts)（L49–L89）里的 `composeHooks()`，你可以把预算熔断 Hook、上下文压缩 Hook 和第 9 章的安全策略 Hook 串成一条管线，互不干扰。
 
 > **失效边界：成本优化最容易踩的三个反效果**
 > 1. **过于激进的滑动窗口压缩反噬缓存**：每跑几轮就把最早的消息裁掉重写，看似省下了一小截上下文长度，实际上每次裁剪都把 KV Cache 前缀彻底打碎，结果从 `0.1×` 缓存读退化为 `1.0×` 全价重算，总账单反而暴涨。工程上宁可攒到高水位线再做一次结构化 Compaction，也不要每轮微调历史前缀（架构推断）。
@@ -389,7 +206,7 @@ export class SessionCostTracker {
 
 ### 排障闭环：从线上事故到离线回归评测
 
-当线上真的触发告警，最忌讳的做法是“对着模糊的用户投诉拍脑袋改两句 System Prompt 再重新上线”。依托第 8 章的只追加事件存储（`code-examples/src/runtime/event-store.ts`）与本章的 OTel `traceId`，标准排障流程可以收敛为四步闭环：
+当线上真的触发告警，最忌讳的做法是“对着模糊的用户投诉拍脑袋改两句 System Prompt 再重新上线”。依托第 8 章的只追加事件存储（[event-store.ts](../../code-examples/src/runtime/event-store.ts)）与本章的 OTel `traceId`，标准排障流程可以收敛为四步闭环：
 
 1. **按 Trace 定位坏步骤**：通过 OTLP 后端（Langfuse [2] 或 Arize Phoenix [3]）检索 `status = error` 或成本 Top-N 的 `invoke_agent` 根 Span，一眼锁定是哪一步模型推理开始跑偏，还是哪一次 `execute_tool` 返回了有毒或截断失真的内容。
 2. **凭 `sessionId` 拉取完整事件日志**：从受控权限的 `JsonlEventStore` 读取该会话的确定性事件序列，在本地沙箱里零 Token 成本重放工具返回值与状态转移，无需在线上复现生产副作用。

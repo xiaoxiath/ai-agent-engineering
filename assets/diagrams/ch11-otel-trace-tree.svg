@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-label="OpenTelemetry GenAI 语义规范 Span 追踪树与并发隔离">
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
+<rect x="1" y="1" width="1118" height="678" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#4F46E5" opacity="0.9"/>
+<rect x="32" y="22" width="143" height="24" rx="12" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="1"/>
+<text x="103.5" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#3730A3">图 11-1 · 追踪树结构图</text>
+<text x="187" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">OpenTelemetry GenAI 语义规范 Span 追踪树与并发隔离</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">低基数 Span 命名 · gen_ai.* 与 agent.* 命名空间分离 · 按 sessionId 隔离共享 EventBus · Privacy by Default</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="32" y="94" width="240" height="480" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+<rect x="32" y="94" width="240" height="32" rx="12" fill="#DBEAFE"/>
+<rect x="32" y="114" width="240" height="12" fill="#DBEAFE"/>
+<line x1="32" y1="126" x2="272" y2="126" stroke="#93C5FD" stroke-width="1"/>
+<circle cx="48" cy="110" r="4.5" fill="#2563EB"/>
+<text x="60" y="114.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">共享 EventBus 隔离</text>
+<rect x="181" y="101" width="81" height="18" rx="9" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1"/>
+<text x="221.5" y="113.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#2563EB">Per-Session</text>
+<rect x="48" y="142" width="208" height="108" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="49" y="148" width="4" height="96" rx="2" fill="#4F46E5"/>
+<text x="66.0" y="164.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">Session A</text>
+<text x="66.0" y="181.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">(sess-01)</text>
+<text x="66.0" y="202.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">根会话独立 Trace 树</text>
+<text x="66.0" y="218.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">activeRoots[&#x27;sess-01&#x27;]</text>
+<text x="66.0" y="233.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">inflightTools[&#x27;sess-01::c1&#x27;]</text>
+<rect x="204" y="150" width="44" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<text x="226.0" y="162.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">ROOT</text>
+<rect x="48" y="266" width="208" height="114" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="49" y="272" width="4" height="102" rx="2" fill="#7C3AED"/>
+<text x="66.0" y="291.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">Session B</text>
+<text x="66.0" y="308.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">(sub-02)</text>
+<text x="66.0" y="329.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">嵌套子 Agent 并发共享总线</text>
+<text x="66.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">isRoot=false 时不写 root 键</text>
+<text x="66.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">按复合键隔离，杜绝 Span 串扰</text>
+<rect x="204" y="274" width="44" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<text x="226.0" y="286.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">SUB</text>
+<rect x="48" y="404" width="208" height="150" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="49" y="410" width="4" height="138" rx="2" fill="#2563EB"/>
+<text x="66.0" y="433.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">Shared EventBus</text>
+<text x="66.0" y="454.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">统一发布生命周期事件：</text>
+<text x="66.0" y="469.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• run_started / run_finished</text>
+<text x="66.0" y="485.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• model_responded</text>
+<text x="66.0" y="500.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• tool_call_started /</text>
+<text x="66.0" y="516.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">completed</text>
+<text x="66.0" y="531.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">多会话并发推送至采集器</text>
+<path d="M 152.0 250.0 L 152.0 264.0" fill="none" stroke="#475569" stroke-width="1.4" stroke-linecap="round" marker-end="url(#arr-slate)"/>
+<path d="M 152.0 380.0 L 152.0 402.0" fill="none" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round" marker-end="url(#arr-blue)"/>
+<rect x="298" y="94" width="540" height="480" rx="12" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.5"/>
+<rect x="298" y="94" width="540" height="32" rx="12" fill="#E0E7FF"/>
+<rect x="298" y="114" width="540" height="12" fill="#E0E7FF"/>
+<line x1="298" y1="126" x2="838" y2="126" stroke="#A5B4FC" stroke-width="1"/>
+<circle cx="314" cy="110" r="4.5" fill="#4F46E5"/>
+<text x="326" y="114.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E1B4B">OTel GenAI Span 层次树 (GenAiTelemetryCollector)</text>
+<rect x="769" y="101" width="59" height="18" rx="9" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1"/>
+<text x="798.5" y="113.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#4F46E5">SemConv</text>
+<rect x="316" y="140" width="504" height="100" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="317" y="146" width="4" height="88" rx="2" fill="#4F46E5"/>
+<text x="334.0" y="167.2" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">invoke_agent</text>
+<text x="334.0" y="188.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">仅根调用写入：gen_ai.agent.invocation.root = true (dev)</text>
+<text x="334.0" y="203.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">命名空间隔离：agent.session.id · agent.steps · agent.stop_reason</text>
+<text x="334.0" y="219.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">语义错误归因：stop_reason 为 error / doom_loop 时标记 status = error</text>
+<rect x="740" y="148" width="72" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<text x="776.0" y="160.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">ROOT SPAN</text>
+<rect x="642" y="150" width="90" height="8" rx="4" fill="#A5B4FC"/>
+<rect x="352" y="258" width="468" height="104" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="353" y="264" width="4" height="92" rx="2" fill="#2563EB"/>
+<text x="370.0" y="287.2" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">chat &lt;model&gt;</text>
+<text x="370.0" y="308.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">gen_ai.request.model · gen_ai.response.finish_reasons: string[]</text>
+<text x="370.0" y="323.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">gen_ai.usage.cache_read.input_tokens · cache_write.input_tokens</text>
+<text x="370.0" y="339.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">点分规范键名 + agent.step 扩展属性（不拼入 Span 名防高基数）</text>
+<rect x="746" y="266" width="66" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<text x="779.0" y="278.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">LLM SPAN</text>
+<rect x="648" y="268" width="54" height="8" rx="4" fill="#93C5FD"/>
+<rect x="388" y="378" width="432" height="90" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="389" y="384" width="4" height="78" rx="2" fill="#059669"/>
+<text x="406.0" y="408.0" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0F172A">execute_tool &lt;name&gt;</text>
+<text x="406.0" y="429.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">agent.tool.duration_ms · status: ok | error</text>
+<text x="406.0" y="444.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">复合键 ${sessionId}::${toolCallId} 精确配对起止时间</text>
+<rect x="740" y="386" width="72" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<text x="776.0" y="398.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">TOOL SPAN</text>
+<rect x="690" y="388" width="38" height="8" rx="4" fill="#6EE7B7"/>
+<path d="M 332.0 240.0 L 332.0 304.0 Q 332.0 310.0 338.0 310.0 L 350.0 310.0" fill="none" stroke="#4F46E5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-indigo)"/>
+<path d="M 368.0 362.0 L 368.0 416.0 Q 368.0 422.0 374.0 422.0 L 386.0 422.0" fill="none" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<rect x="316" y="484" width="504" height="74" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5" stroke-dasharray="6,4"/>
+<text x="332" y="505" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#881337">隐私边界（Privacy by Default）：captureContent = false</text>
+<text x="332" y="525" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.2" fill="#9F1239">默认阻断落盘 agent.output.preview 与 agent.tool.call.arguments，防 PII / 密钥泄漏；</text>
+<text x="332" y="544" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.2" fill="#9F1239">排障需显式 Opt-in + 异常轨迹脱敏采样（不自动清洗 JsonlEventStore 持久化事件）。</text>
+<path d="M 256.0 478.0 L 276.0 478.0 Q 284.0 478.0 284.0 470.0 L 284.0 198.0 Q 284.0 190.0 292.0 190.0 L 314.0 190.0" fill="none" stroke="#2563EB" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<rect x="249.0" y="321.2" width="70.1" height="21.5" rx="10.8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="284.0" y="335.7" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">attach()</text>
+<rect x="864" y="94" width="224" height="480" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+<rect x="864" y="94" width="224" height="32" rx="12" fill="#D1FAE5"/>
+<rect x="864" y="114" width="224" height="12" fill="#D1FAE5"/>
+<line x1="864" y1="126" x2="1088" y2="126" stroke="#6EE7B7" stroke-width="1"/>
+<circle cx="880" cy="110" r="4.5" fill="#059669"/>
+<text x="892" y="114.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">OTLP 导出与后端</text>
+<rect x="1030" y="101" width="48" height="18" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1"/>
+<text x="1054.0" y="113.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#059669">OTLP</text>
+<rect x="896" y="146" width="178" height="92" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="897" y="152" width="4" height="80" rx="2" fill="#059669"/>
+<text x="914.0" y="169.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">OTLP Exporter</text>
+<text x="914.0" y="190.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">生产替换内存采集器</text>
+<text x="914.0" y="205.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">异步批处理导出 Trace</text>
+<text x="914.0" y="221.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">与业务主链路解耦</text>
+<rect x="896" y="274" width="178" height="78" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="897" y="280" width="4" height="66" rx="2" fill="#2563EB"/>
+<text x="914.0" y="298.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">Jaeger</text>
+<text x="914.0" y="319.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">分布式 Span 瀑布流与慢工</text>
+<text x="914.0" y="334.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">具耗时归因分析</text>
+<rect x="896" y="368" width="178" height="82" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="897" y="374" width="4" height="70" rx="2" fill="#4F46E5"/>
+<text x="914.0" y="394.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">Langfuse</text>
+<text x="914.0" y="415.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">LLM Token / KV Cache</text>
+<text x="914.0" y="430.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">命中率与评测闭环联动</text>
+<rect x="896" y="466" width="178" height="86" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
+<rect x="897" y="472" width="4" height="74" rx="2" fill="#7C3AED"/>
+<text x="914.0" y="494.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">Arize Phoenix</text>
+<text x="914.0" y="515.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">异常轨迹聚类、漂移监测与</text>
+<text x="914.0" y="530.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">离线回归集沉淀</text>
+<path d="M 820.0 190.0 L 894.0 190.0" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="833.0" y="155.2" width="44.0" height="21.5" rx="10.8" fill="#FFFFFF" stroke="#059669" stroke-width="1"/>
+<text x="855.0" y="169.7" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">OTLP</text>
+<path d="M 985.0 238.0 L 985.0 272.0" fill="none" stroke="#059669" stroke-width="1.7" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<path d="M 896 218 H 881 Q 877 218 877 222 V 505 Q 877 509 881 509" fill="none" stroke="#059669" stroke-width="1.6"/>
+<path d="M 877.0 409.0 L 894.0 409.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<path d="M 877.0 509.0 L 894.0 509.0" fill="none" stroke="#059669" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
+<rect x="32" y="594" width="1056" height="58" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+<rect x="32" y="594" width="4" height="58" rx="2" fill="#475569"/>
+<text x="46" y="619.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">架构边界：Span 仅保留低基数名称（invoke_agent / chat &lt;model&gt; / execute_tool &lt;name&gt;），所有 Harness 自定义扩展属性统一放入 agent.* 命名空间，不污染保留的 gen_ai.*；OTLP 异步</text>
+<text x="46" y="634.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">导出允许背压丢弃，绝不可替代第 8 章 JsonlEventStore / Checkpoint 作为崩溃恢复数据源。</text>
+</svg>

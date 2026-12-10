@@ -27,37 +27,10 @@
 
 ### 真实代码解剖：防越狱工作区工具与防错注册表
 
-下面来看本书配套代码库中两组完整遵循 ACI 原则的真实实现。第一组来自 `code-examples/src/tools/workspace-tools.ts`，先看它的路径牢笼与 `read_file`、`edit_file` 实现：
+本书配套的 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 完整落地了上述四条 ACI 准则。其中最容易写漏的安全暗礁藏在 `resolveSafeWorkspacePath`（L26–L61）：前半段先对根目录做 `fs.realpath`，用 `path.resolve` 拦住 `../` 词法穿越，再对已存在目标执行 `realpath` 阻止软链接逃逸；而真正决定防线是否稳固的，是目标尚不存在触发 `ENOENT` 时的**悬空软链接（dangling symlink）与父目录真实路径校验**：
 
 ```ts
-// 来源：code-examples/src/tools/workspace-tools.ts (L18-L61)
-function isWithinRoot(canonicalRoot: string, canonicalTarget: string): boolean {
-  return canonicalTarget === canonicalRoot || canonicalTarget.startsWith(canonicalRoot + path.sep);
-}
-
-/**
- * Resolves `relPath` against `workspaceRoot` using both lexical resolution AND `fs.realpath`
- * so symlinks inside the workspace cannot escape to host files (e.g., `/etc/passwd`).
- */
-export async function resolveSafeWorkspacePath(
-  workspaceRoot: string,
-  relPath: string
-): Promise<string> {
-  const canonicalRoot = await realpath(path.resolve(workspaceRoot));
-  const lexicalTarget = path.resolve(canonicalRoot, relPath);
-  if (!isWithinRoot(canonicalRoot, lexicalTarget)) {
-    throw new Error(`Path escape blocked: "${relPath}" resolves outside workspace root.`);
-  }
-
-  try {
-    const canonicalTarget = await realpath(lexicalTarget);
-    if (!isWithinRoot(canonicalRoot, canonicalTarget)) {
-      throw new Error(`Symlink escape blocked: "${relPath}" resolves outside workspace root.`);
-    }
-    return canonicalTarget;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") throw err;
+// 来源：code-examples/src/tools/workspace-tools.ts (L45-L59)
     // Reject dangling symlinks (lstat succeeds on broken symlink while realpath returns ENOENT).
     try {
       const linkStat = await lstat(lexicalTarget);
@@ -73,170 +46,15 @@ export async function resolveSafeWorkspacePath(
       throw new Error(`Symlink parent escape blocked: "${relPath}" resolves outside workspace root.`);
     }
     return path.join(parentReal, path.basename(lexicalTarget));
-  }
-}
 ```
 
-```ts
-// 来源：code-examples/src/tools/workspace-tools.ts (L80-L108, read_file 核心执行体)
-    async execute(args) {
-      const rel = String(args.path ?? "");
-      const abs = await resolveSafeWorkspacePath(workspaceRoot, rel);
-      const raw = await readFile(abs, "utf8");
-      const lines = raw.split(/\r?\n/);
-      const start = Math.max(1, typeof args.startLine === "number" ? Math.floor(args.startLine) : 1);
-      if (start > lines.length) {
-        return {
-          output: `[READ_OUT_OF_RANGE] startLine ${start} exceeds file length (${lines.length} lines) in ${rel}.`,
-          isError: true,
-        };
-      }
-      const end = Math.min(
-        lines.length,
-        typeof args.endLine === "number" ? Math.floor(args.endLine) : start + 199
-      );
-      if (end < start) {
-        return {
-          output: `[INVALID_RANGE] endLine (${end}) must be >= startLine (${start}).`,
-          isError: true,
-        };
-      }
-      const numbered = lines
-        .slice(start - 1, end)
-        .map((line, i) => `${String(start + i).padStart(4, " ")} | ${line}`)
-        .join("\n");
-      const header = `File: ${rel} (lines ${start}-${end} of ${lines.length})\n`;
-      return { output: truncateToolOutput(header + numbered, 8000) };
-    },
-```
+把 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 的三个工作区工具与 [registry.ts](../../code-examples/src/tools/registry.ts) 的统一防错注册层放在一起看，每一处工程约束都在回应真实踩坑：
 
-```ts
-// 来源：code-examples/src/tools/workspace-tools.ts (L111-L158, edit_file 完整定义与执行体)
-  const editFileTool: RegisteredTool = {
-    definition: {
-      name: "edit_file",
-      description:
-        "Replace an exact unique substring in a workspace file. Fails safely if target is empty, missing, or ambiguous.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Workspace-relative file path" },
-          oldText: { type: "string", description: "Exact existing non-empty text to replace (must be unique)" },
-          newText: { type: "string", description: "Replacement text" },
-        },
-        required: ["path", "oldText", "newText"],
-      },
-      sideEffect: "write_local",
-    },
-    async execute(args) {
-      const rel = String(args.path ?? "");
-      const oldText = String(args.oldText ?? "");
-      const newText = String(args.newText ?? "");
-      if (oldText.length === 0) {
-        return {
-          output: `[EDIT_FAILED] oldText must be non-empty. Call read_file to copy exact lines to replace.`,
-          isError: true,
-        };
-      }
-      const abs = await resolveSafeWorkspacePath(workspaceRoot, rel);
-      const content = await readFile(abs, "utf8");
-
-      const firstIdx = content.indexOf(oldText);
-      if (firstIdx === -1) {
-        return {
-          output: `[EDIT_FAILED] oldText not found in ${rel}. Call read_file to inspect exact lines first.`,
-          isError: true,
-        };
-      }
-      if (content.indexOf(oldText, firstIdx + 1) !== -1) {
-        return {
-          output: `[EDIT_FAILED] oldText matched multiple locations in ${rel}. Include more surrounding context to make it unique.`,
-          isError: true,
-        };
-      }
-
-      const updated = content.slice(0, firstIdx) + newText + content.slice(firstIdx + oldText.length);
-      await writeFile(abs, updated, "utf8");
-      return { output: `Updated ${rel}: replaced ${oldText.length} chars with ${newText.length} chars.` };
-    },
-  };
-```
-
-把这段代码连同同一文件中的 `grep_files`（`code-examples/src/tools/workspace-tools.ts`, L160–L229）一起拆开看，每一处细节都在回应真实踩坑：
-
-- **基于 `realpath` 与 `lstat` 的路径牢笼与安全边界**：`resolveSafeWorkspacePath` 改为异步实现，不仅用 `path.resolve` 拦住 `../` 词法穿越，还通过 `fs.realpath` 校验工作区根目录、目标文件以及待新建文件的父目录；更关键的是，在目标不存在触发 `ENOENT` 分支时，先调用 `lstat(lexicalTarget)` 显式拦截**悬空软链接（dangling / broken symlink）**（L46–L53——因为断链会让 `realpath` 返回 `ENOENT`，若直接检查父目录就会放行写入宿主机越界目标），随后才校验父目录的 `realpath`；同时 `grep_files` 在递归遍历时通过 `lstat(full)` 跳过所有符号链接（L199–L200），彻底堵死工作区内恶意软链接指向 `/etc/passwd` 等宿主机文件的逃逸路径。**但必须坦诚标明它的安全边界**：用户态 `realpath`/`lstat` 校验仍然无法彻底消除面对并发不可信写入者时的 **TOCTOU（Time-of-Check to Time-of-Use）目录切换竞态**——因此只要执行不可信代码或开放多租户工作区，就必须在操作系统层叠加 Mount Namespace、容器或 MicroVM 沙箱隔离（详见第 6 章）。
-- **带坐标头与严格越界校验的切片读取**：`read_file` 默认最多返回 200 行（`start + 199`），顶部标明 `lines ${start}-${end} of ${lines.length}`，并对 `startLine > lines.length` 显式返回 `[READ_OUT_OF_RANGE]`、对 `endLine < startLine` 返回 `[INVALID_RANGE]`，再由 `truncateToolOutput(..., 8000)` 兜底，避免静默返回空内容误导模型以为文件为空。
-- **宁可拒改也不盲改**：`edit_file` 先拒绝空字符串 `oldText`（防止 `indexOf("") === 0` 导致静默往文件头部错插内容），再同时校验未命中（`firstIdx === -1`）与多处歧义命中（`indexOf(oldText, firstIdx + 1) !== -1`）。失败时文件毫发无损，且模型立刻拿到可行动的纠偏线索。
-- **零 ReDoS 与防爆仓的搜索设计**：`grep_files`（L160–L229）刻意只采用**纯线性时间的字面量精确子串匹配**（`line.includes(pattern)`），完全不暴露在主线程执行同步 JavaScript `RegExp` 的入口，从根源上杜绝模型生成的灾难性回溯正则（ReDoS）把 Node.js 单线程事件循环直接冻死（生产环境若确需正则检索，应交由保证线性时间复杂度的 RE2 引擎或受控 `ripgrep` 子进程执行）；遍历时自动跳过符号链接与 `.git`/`node_modules`/`dist`、忽略超过 256KB 的大文件、响应 `ctx.signal?.aborted` 取消信号，并将总命中硬限在 30 条（单行预览限 140 字符）。
-
-再看统一承载参数校验与输出截断的注册层 `code-examples/src/tools/registry.ts`（L24–L84）：
-
-```ts
-// 来源：code-examples/src/tools/registry.ts (L24-L84)
-export function validateToolArgs(
-  def: ToolDefinition,
-  args: Record<string, unknown>
-): string | null {
-  const allowedKeys = Object.keys(def.parameters.properties);
-  const allowedSet = new Set(allowedKeys);
-  const required = def.parameters.required ?? [];
-
-  for (const reqKey of required) {
-    if (args[reqKey] === undefined || args[reqKey] === null) {
-      return `Missing required parameter "${reqKey}". Allowed parameters: ${
-        allowedKeys.join(", ") || "(none)"
-      }.`;
-    }
-  }
-
-  for (const [key, val] of Object.entries(args)) {
-    if (!allowedSet.has(key)) {
-      return `Unknown parameter "${key}". Allowed parameters: ${allowedKeys.join(", ") || "(none)"}.`;
-    }
-    const prop = def.parameters.properties[key];
-    if (!prop) continue;
-    if (prop.type === "string" && typeof val !== "string") {
-      return `Parameter "${key}" must be a string, got ${typeof val}.`;
-    }
-    if (prop.type === "number" && (typeof val !== "number" || !Number.isFinite(val))) {
-      return `Parameter "${key}" must be a finite number, got ${String(val)}.`;
-    }
-    if (prop.type === "boolean" && typeof val !== "boolean") {
-      return `Parameter "${key}" must be a boolean, got ${typeof val}.`;
-    }
-    if (prop.type === "array" && !Array.isArray(val)) {
-      return `Parameter "${key}" must be an array, got ${typeof val}.`;
-    }
-    if (prop.type === "object" && (val === null || typeof val !== "object" || Array.isArray(val))) {
-      return `Parameter "${key}" must be a plain object, got ${Array.isArray(val) ? "array" : typeof val}.`;
-    }
-    if (prop.enum && typeof val === "string" && !prop.enum.includes(val)) {
-      return `Parameter "${key}" must be one of [${prop.enum.join(", ")}], got "${val}".`;
-    }
-  }
-
-  return null;
-}
-
-export function truncateToolOutput(output: string, maxChars = 6000): string {
-  if (maxChars <= 0) return "";
-  if (output.length <= maxChars) return output;
-  const markerTemplate = (omitted: number) =>
-    `\n\n... [TRUNCATED ${omitted} chars; narrow your query or inspect by line range] ...\n\n`;
-  const maxMarkerLen = markerTemplate(output.length).length;
-  if (maxChars <= maxMarkerLen + 10) {
-    return output.slice(0, maxChars);
-  }
-  const budget = maxChars - maxMarkerLen;
-  const headSize = Math.floor(budget * 0.7);
-  const tailSize = budget - headSize;
-  const omitted = output.length - headSize - tailSize;
-  const result = output.slice(0, headSize) + markerTemplate(omitted) + output.slice(-tailSize);
-  return result.length <= maxChars ? result : result.slice(0, maxChars);
-}
-```
-
-请留意这两段防错实现里的三个细节：第一，`validateToolArgs` 不仅检查必填项与基本类型，还显式拒绝**未知键名**（防止模型拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并校验 `object` 参数必须是纯对象（非 `null`、非数组）；第二，`truncateToolOutput` 将截断提示横幅本身的长度一并扣减在预算之内，严格保证返回值永远满足 `result.length <= maxChars`（即使 `maxChars` 极小也不会超限），在预算充裕时则采用**70% 头部 + 省略提示 + 30% 尾部**切分，因为命令或单测报错的异常堆栈与汇总结果往往落在末尾几十行（工程经验）；第三，第 2 章的 `code-examples/src/core/agent-loop.ts`（L393–L404、L435）同样在所有**直接工具调用**路径上统一执行了 `validateToolArgs` 与 `truncateToolOutput`，确保直接调用与延迟调用共享同一套防错与有界不变量。
+- **路径牢笼与 TOCTOU 安全边界**（`workspace-tools.ts`, L18–L61）：断链会让 `realpath` 返回 `ENOENT`，若直接放行去查父目录，就可能让写操作顺着悬空软链接落到宿主机越界路径；先调用 `lstat` 显式拦断软链接，再配合 `grep_files` 遍历时用 `lstat` 跳过符号链接（L199–L200），彻底堵死静态软链接逃逸。**但必须坦诚标明它的安全边界**：用户态 `realpath`/`lstat` 校验仍无法消除面对并发不可信写入者时的 **TOCTOU（Time-of-Check to Time-of-Use）目录切换竞态**——因此只要执行不可信代码或开放多租户工作区，必须在操作系统层叠加 Mount Namespace、容器或 MicroVM 沙箱隔离（详见第 6 章）。
+- **带坐标头与严格越界校验的切片读取**（`read_file`, L64–L109）：默认最多返回 200 行（`start + 199`），顶部标明 `lines ${start}-${end} of ${lines.length}`，对 `startLine > lines.length` 显式返回 `[READ_OUT_OF_RANGE]`、对 `endLine < startLine` 返回 `[INVALID_RANGE]`，再由 `truncateToolOutput(..., 8000)` 兜底，避免静默返回空内容误导模型以为文件为空。
+- **宁可拒改也不盲改的唯一片段替换**（`edit_file`, L111–L158）：先拒绝空字符串 `oldText`（防止 `indexOf("") === 0` 导致静默往文件头部错插内容），再同时校验未命中（`firstIdx === -1`）与多处歧义命中（`indexOf(oldText, firstIdx + 1) !== -1`）；失败时文件毫发无损，并直接告诉模型调用 `read_file` 或补充上下文重新定位。
+- **零 ReDoS 与防爆仓的线性字面量搜索**（`grep_files`, L160–L229）：刻意采用**纯线性时间的字面量精确子串匹配**（`line.includes(pattern)`），完全不暴露主线程同步 JavaScript `RegExp` 入口，从根源上杜绝模型生成的灾难性回溯正则（ReDoS）把 Node.js 单线程事件循环直接冻死（生产环境若确需正则检索，应交由保证线性时间复杂度的 RE2 引擎或受控 `ripgrep` 子进程执行）；遍历时自动跳过符号链接与 `.git`/`node_modules`/`dist`、忽略超过 256KB 的大文件、响应 `ctx.signal?.aborted` 取消信号，并将总命中硬限在 30 条（单行预览限 140 字符）。
+- **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L393–L404、L435）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
 
 ---
 
@@ -244,84 +62,24 @@ export function truncateToolOutput(output: string, maxChars = 6000): string {
 
 单个工具设计得再精良，只要企业接入的系统超过三四个——GitHub、Jira、Slack、账单系统、内部监控、云厂商 API——工具总数很快就会膨胀到数百甚至上千个。如果把全部 JSON Schema 照单全收塞进每轮 Prompt，三重灾难立刻同时发生：静态前缀瞬间肿胀、第 3 章的 Context Rot 提前爆发、相似工具过多导致模型选型准确率下滑。
 
-2026 年的工程实践沉淀出两条互补的破局路径：**延迟工具发现（Deferred Tool Search）**与 **Code Mode（程序化工具调用）**。
+2026 年的工程实践沉淀出两条互补的破局路径——**延迟工具发现（Deferred Tool Search）**与 **Code Mode / Programmatic Tool Calling（PTC）**。图 4-1 直观呈现了三代工具调用架构在静态前缀占用、中间数据路径与宿主鉴权边界上的演进差异：
 
-### 路径一：延迟工具发现（Deferred Tool Search）
+![图 4-1：工具调用三代演进：静态加载 vs 延迟发现 vs PTC / Code Mode](../../assets/diagrams/ch04-tool-calling-evolution.svg)
+
+### 路径一：延迟工具发现（Deferred Tool Search）与代理鉴权
 
 延迟发现的思路和浏览器的“按需加载（Lazy Loading）”如出一辙：
 
-- 只把高频核心工具（例如文件读写、搜索）以及一对极简元工具 **`tool_search` + `tool_invoke`** 放进每轮固定的静态前缀；
+- 只把高频核心工具（如文件读写、搜索）以及一对极简元工具 **`tool_search` + `tool_invoke`** 放进每轮固定的静态前缀；
 - 其余几百个长尾业务工具（如 `stripe_create_invoice`、`jira_transition_issue`）在注册时全部标上 `deferred: true`，平时**完全不出现在模型的 `tools` 参数中**；
 - 当任务真的需要开具账单时，模型先调用 `tool_search({ query: "stripe invoice" })` 查回匹配工具的精确 JSON Schema，再调用 `tool_invoke` 传参执行。
 
-更妙的是它与第 3 章 KV Cache 经济性的完美契合：`tool_search` 查回的 Schema 是作为普通 `tool` 消息追加到**对话尾部**的，整个过程**丝毫没有修改顶部的静态 `tools` 前缀**！这样既把前缀体积压到最低，又保住了多轮 KV Cache 命中率。
+更妙的是它与第 3 章 KV Cache 经济性的完美契合：`tool_search` 查回的 Schema 是作为普通 `tool` 消息追加到**对话尾部**的，整个过程**丝毫没有修改顶部的静态 `tools` 前缀**！在 [registry.ts](../../code-examples/src/tools/registry.ts) 中，`getActiveTools()`（L113–L117）仅过滤非 `deferred` 工具并按与 Locale 无关的确定性码点序 `compareCodePoint` 排序，直接守护前缀缓存稳定；`searchDeferred()`（L127–L144）则将返回条数钳制在 `1–20` 之间，同样按得分与码点序稳定输出。
 
-来看 `code-examples/src/tools/registry.ts` 中 `ToolRegistry` 的核心延迟检索、代理鉴权与受检执行实现（其上游 `getActiveTools()`，L113–L117，仅过滤非 `deferred` 工具并按确定性码点序 `compareCodePoint` 排序，直接守护第 3 章的前缀缓存稳定性；配置项 `DeferredMetaToolOptions` 定义于 L86–L96，只读元工具 `tool_search` 定义于 L150–L174）：
-
-```ts
-// 来源：code-examples/src/tools/registry.ts (L126-L144)
-  /** Keyword search over deferred tool names & descriptions (Deferred Tool Discovery). */
-  searchDeferred(query: string, limit = 5): ToolDefinition[] {
-    const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 20);
-    const terms = query
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length > 0);
-    const scored = [...this.tools.values()]
-      .filter((t) => t.definition.deferred)
-      .map((t) => {
-        const hay = `${t.definition.name} ${t.definition.description}`.toLowerCase();
-        const score = terms.reduce((acc, term) => acc + (hay.includes(term) ? 1 : 0), 0);
-        return { def: t.definition, score };
-      })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || compareCodePoint(a.def.name, b.def.name));
-
-    return scored.slice(0, safeLimit).map((x) => x.def);
-  }
-```
+但延迟代理模式暗藏一个极易失守的 **P0 级安全漏洞**：外层循环看到的调用名只是 `tool_invoke`（`sideEffect: "write_local"`），如果没有内层解包鉴权，模型就能把不可逆的 `stripe_create_invoice` 或外网发送工具塞进参数里，绕过 `preToolUse` 审批与污点阻断！为此，`DeferredMetaToolOptions`（`registry.ts`, L86–L96）将 `authorizeTarget` 设为 **TypeScript 编译期必填项**，而 `tool_invoke` 在封死元工具递归（L193–L198）并校验目标确为已注册延迟工具后，于运行时再次执行 Fail-Closed 鉴权：
 
 ```ts
-// 来源：code-examples/src/tools/registry.ts (L176-L241, createDeferredMetaTools 中的 tool_invoke 代理鉴权)
-    const invokeTool: RegisteredTool = {
-      definition: {
-        name: "tool_invoke",
-        description:
-          "Invoke a discovered deferred tool by exact name and JSON arguments object.",
-        parameters: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "Exact deferred tool name from tool_search" },
-            arguments: { type: "object", description: "Arguments object matching tool schema" },
-          },
-          required: ["name", "arguments"],
-        },
-        sideEffect: "write_local",
-      },
-      execute: async (args, ctx) => {
-        const name = String(args.name ?? "");
-        if (name === "tool_invoke" || name === "tool_search") {
-          return {
-            output: `[POLICY_DENIED] Meta-tool "${name}" cannot be invoked recursively via tool_invoke.`,
-            isError: true,
-          };
-        }
-        const tool = this.tools.get(name);
-        if (!tool || !tool.definition.deferred) {
-          return {
-            output: `[TOOL_NOT_FOUND] Unknown or non-deferred tool "${name}". Call tool_search first.`,
-            isError: true,
-          };
-        }
-        const rawArgs = args.arguments;
-        if (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
-          return {
-            output: `[INVALID_ARGUMENTS] Parameter "arguments" must be a plain object.`,
-            isError: true,
-          };
-        }
-
-        let targetArgs = rawArgs as Record<string, unknown>;
+// 来源：code-examples/src/tools/registry.ts (L215-L234)
         if (typeof options.authorizeTarget !== "function") {
           return {
             output: `[POLICY_DENIED] Deferred tool "${name}" blocked: authorizeTarget hook is required.`,
@@ -342,37 +100,9 @@ export function truncateToolOutput(output: string, maxChars = 6000): string {
             metadata: { requiresApproval: true, targetTool: name },
           };
         }
-        if (decision.modifiedArgs) {
-          targetArgs = decision.modifiedArgs;
-        }
-
-        return this.executeChecked(name, targetArgs, ctx, maxOutputChars);
-      },
-    };
 ```
 
-```ts
-// 来源：code-examples/src/tools/registry.ts (L246-L262)
-  async executeChecked(
-    name: string,
-    args: Record<string, unknown>,
-    ctx: ToolExecutionContext,
-    maxOutputChars = 6000
-  ): Promise<ToolResult> {
-    const tool = this.tools.get(name);
-    if (!tool) {
-      return { output: `[TOOL_NOT_FOUND] Unknown tool "${name}".`, isError: true };
-    }
-    const validationError = validateToolArgs(tool.definition, args);
-    if (validationError) {
-      return { output: `[INVALID_ARGUMENTS] ${validationError}`, isError: true };
-    }
-    const res = await tool.execute(args, ctx);
-    return { ...res, output: truncateToolOutput(res.output, maxOutputChars) };
-  }
-```
-
-请重点留意 `createDeferredMetaTools(options: DeferredMetaToolOptions)`（L147–L244）补齐的一项 **P0 级安全边界**：外层循环看到的调用工具名只是 `tool_invoke`（`sideEffect: "write_local"`），如果没有内层解包鉴权，模型就能把不可逆的 `stripe_create_invoice` 或外网发送工具塞进 `tool_invoke` 参数里，轻松绕过 `preToolUse` 审批与污点阻断！为此，`DeferredMetaToolOptions`（L86–L96）将 `authorizeTarget` 设为 **TypeScript 编译期必填项**，同时 `invokeTool` 在运行时再次校验 `typeof options.authorizeTarget !== "function"`——一旦缺失直接 **Fail-Closed** 返回 `[POLICY_DENIED]`，彻底杜绝调用方漏配策略回调；在此基础上，`invokeTool` 先显式封死对元工具自身的递归调用（`tool_search` / `tool_invoke` 一律返回 `[POLICY_DENIED]`），校验目标确实是已注册的 `deferred` 工具且 `arguments` 为纯对象，随后将**解包后的真实目标工具名与最终参数**重新送入与主循环完全一致的 `authorizeTarget` / `preToolUse` 策略门禁（完整支持 `deny`、`ask_human` 返回 `[APPROVAL_REQUIRED]` 与 `modifiedArgs` 参数改写），最后才交由 `executeChecked` 执行 `validateToolArgs` 校验与 `truncateToolOutput` 截断。此外，`searchDeferred` 将 `limit` 钳制在 `1–20` 之间，并与 `getActiveTools()` 一样使用与 Locale 无关的 `compareCodePoint` 排序。
+如果策略层改写了参数（`decision.modifiedArgs`），`tool_invoke`（L235–L239）会使用改写后的最终参数交由 `executeChecked`（L246–L262）统一完成 `validateToolArgs` 校验与 `truncateToolOutput` 截断，让延迟工具与直接工具处于完全同等级别的安全监管之下。
 
 ### 路径二：Code Mode 与 Programmatic Tool Calling（PTC）
 
@@ -387,193 +117,18 @@ export function truncateToolOutput(output: string, maxChars = 6000): string {
 - **Anthropic Advanced Tool Use —— PTC 托管容器模式** [12][13]：Anthropic 将 **Tool Search（延迟发现）、Programmatic Tool Calling（PTC）与 Tool Use Examples（调用示例）** 组合为高阶工具三件套 [12]。在 PTC 模式下，开发者在工具定义中通过 `allowed_callers` 显式声明某工具允许被代码执行容器调用（例如 `["code_execution_20260120"]` 而非仅限 `["direct"]`）[13]；模型编写包含循环与异步并发（如 `asyncio.gather`）的脚本在隔离容器内运行，每当脚本调用外部工具时，容器暂停并向宿主发出标准工具调用请求，**宿主返回的原始大对象直接回填进暂停的脚本内存、彻底旁路模型上下文窗口**，只有脚本最终打印的浓缩结果才会进入模型上下文 [12][13]。值得特别强调的是，Anthropic 官方 PTC 文档 [13] 明确指出：**`allowed_callers` 只是调用路径路由属性，绝不是独立的安全授权边界**——宿主仍必须对容器发出的每一次内部工具调用执行完整的安全策略校验与人工审批控制。
 - **Cloudflare Code Mode & Anthropic *Code execution with MCP*** [3][4][5]：面对覆盖 **2,500+ 端点**的庞大 Cloudflare API，Cloudflare 没有把几千个接口做成庞大的 MCP 工具列表，而是把整个 API 折叠成区区两个入口——`search()`（面向类型化 OpenAPI 规范检索接口）与 `execute()`（在动态隔离沙箱中针对类型化 OpenAPI 规范执行模型编写的 **JavaScript** 代码），向模型暴露工具的固定上下文开销被压缩到约 **1,000 tokens** [3][4]。Anthropic 同样论证了在代码执行环境中按需加载和组合 MCP 工具、在本地沙箱就地过滤聚合的结构性优势 [5]。
 
-下面这段 `code-examples/src/tools/ptc-runner.ts`（L46–L201）用**进程内可信回调模拟**展示了 PTC 宿主桥接层的协议模式（注意其类注释中的硬性警示：生产多租户环境中，模型生成的代码**绝不能在宿主进程内直接执行**，必须放进独立 MicroVM、容器或 V8 Isolate 沙箱并通过 RPC 与该宿主桥接层通信，详见第 6 章）。这段实现同时覆盖了 `allowedCallers` 路由闸门、首个 `await` 前的同步配额与审计 ID 预留（`maxToolCalls`）、`AbortSignal` 取消传播、程序内污点影子历史（`workingMessages`）、完整的宿主 `hooks`（`preToolUse`/`postToolUse`）与 `EventBus` 全链路审计，以及原始中间字节旁路统计：
+本书的 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts)（`ProgrammaticToolBridge`, L46–L201）用**进程内可信回调模拟**展示了 PTC 宿主桥接层的完整协议与安全不变量（**严正边界**：生产多租户环境中，模型生成的代码绝不能在宿主进程内直接执行，必须放进独立 MicroVM、容器或 V8 Isolate 沙箱并通过 RPC 与该宿主桥接层通信，详见第 6 章）。图 4-2 完整串起了 `tool_invoke` 与 `ProgrammaticToolBridge` 在宿主桥接层的并发配额、策略门禁与程序内动态污点拦截时序：
 
-```ts
-// 来源：code-examples/src/tools/ptc-runner.ts (L46-L201)
-export class ProgrammaticToolBridge {
-  private readonly tools = new Map<string, PtcCapableTool>();
+![图 4-2：Deferred Tool 鉴权与 PTC 隔离执行及动态污点拦截时序](../../assets/diagrams/ch04-ptc-and-deferred-flow.svg)
 
-  register(tool: PtcCapableTool): void {
-    this.tools.set(tool.definition.name, tool);
-  }
+结合图 4-2 与 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 及配套单测 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L205–L372），生产级 PTC 桥接层必须死守四条硬不变量：
 
-  /**
-   * Runs a programmatic orchestration routine with `allowedCallers` gating,
-   * call-count quota, optional host `HarnessHooks` policy enforcement, and `EventBus` auditing.
-   * Note: This in-process callback runner simulates the host bridge for offline tests.
-   * In multi-tenant production, `program` MUST execute inside an isolated MicroVM / container
-   * sandbox (Ch06) communicating with this host bridge over RPC.
-   */
-  async runProgram(
-    program: PtcProgram,
-    ctx: ToolExecutionContext,
-    options: number | PtcRunOptions = {}
-  ): Promise<PtcRunReport> {
-    const opts: PtcRunOptions =
-      typeof options === "number" ? { maxFinalOutputChars: options } : options;
-    const maxFinalOutputChars = opts.maxFinalOutputChars ?? 4000;
-    const maxToolCalls = opts.maxToolCalls ?? 50;
+- **原始载荷旁路上下文与全链路审计**（`ptc-runner.ts`, L141–L199）：在单测中，脚本通过 `Promise.all` 并发查询 20 名员工报销明细并就地过滤，超过 **10,000 字节**的原始明细全部在脚本内消化，最终仅把不到 **120 字节**的 2 条超预算异常汇报经 `truncateToolOutput` 回传模型，同时 `EventBus` 完整记录下全部 20 次 `tool_call_completed` 审计事件。
+- **`allowedCallers` 路由闸门叠加宿主策略 Hook**（L94–L134）：标记为 `allowedCallers: ["direct"]` 的不可逆转账工具 `approve_wire_transfer` 一旦在 PTC 脚本内被试图调用，立刻抛出 `[PTC_CALLER_DENIED]`；即便某工具开放了 `code_execution`，每次内部 RPC 调用依然要响应 `ctx.signal?.aborted` 并过 `hooks.preToolUse` 策略门禁（若需人工确认则抛出 `[PTC_APPROVAL_REQUIRED]` 并发射 `tool_call_blocked` 事件）与 `validateToolArgs` 参数校验。
+- **首个 `await` 之前的同步配额与审计 ID 预留**（L84–L88）：`callTool` 在触发任何异步 `await`（尤其是含网络延迟的异步 `preToolUse` Hook）之前，就同步递增并校验 `callIndex = reservedCalls + 1` 是否超过 `maxToolCalls` 并写回 `reservedCalls`。因此即使脚本用 `Promise.all` 并发发出多路调用，也绝不会突破配额上限或生成重复的 `ptc:${step}:${callIndex}:${name}` 审计 ID（单测 L338–L371 实证 `maxToolCalls: 1` 下两路并发调用仅放行 1 次，第二路被 `[PTC_QUOTA_EXCEEDED]` 拦下）。
+- **零载荷程序内污点影子历史 `workingMessages`**（L75、L112、L175–L182）：PTC 刻意把工具原始返回值留在沙箱内存中，但若不向策略引擎同步“本次程序已经读过哪些私有数据源”，攻击者就能在同一段脚本里先调 `read_crm` 再调 `send_email` 绕过致命三要素（Lethal Trifecta，第 9 章）防线。`runProgram` 维护了一份仅包含 `toolName`、`provenance` 与空字符串 `content: ""` 的轻量影子历史 `workingMessages`，每次返回后立即追加并喂给后续 `preToolUse`，在**不向模型上下文泄漏半个原始数据字节**的前提下，让程序内 `read_crm` → `send_email` 瞬间触发 `[PTC_POLICY_DENIED]` 阻断（单测 L283–L336 验证）。
 
-    let reservedCalls = 0;
-    let toolCallsExecuted = 0;
-    let rawIntermediateBytes = 0;
-    // Running taint shadow history so intra-program reads (e.g. read_crm -> send_email)
-    // immediately update Lethal Trifecta exposure without leaking raw payloads to LLM context.
-    const workingMessages: Message[] = [...(opts.messages ?? [])];
-
-    const callTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
-      if (ctx.signal?.aborted) {
-        throw new Error("[PTC_ABORTED] Programmatic execution aborted by caller signal.");
-      }
-
-      // Reserve quota and unique call ID synchronously BEFORE any `await` so concurrent
-      // `Promise.all` calls cannot bypass `maxToolCalls` or reuse audit IDs.
-      const callIndex = reservedCalls + 1;
-      if (callIndex > maxToolCalls) {
-        throw new Error(`[PTC_QUOTA_EXCEEDED] Exceeded maxToolCalls (${maxToolCalls}).`);
-      }
-      reservedCalls = callIndex;
-
-      const tool = this.tools.get(name);
-      if (!tool) {
-        throw new Error(`[PTC_TOOL_NOT_FOUND] Unknown tool "${name}".`);
-      }
-      const callers = tool.allowedCallers ?? ["direct"];
-      if (!callers.includes("code_execution")) {
-        throw new Error(
-          `[PTC_CALLER_DENIED] Tool "${name}" does not allow "code_execution" caller (allowed: ${callers.join(", ")}).`
-        );
-      }
-
-      let effectiveCall: ToolCall = {
-        id: `ptc:${ctx.step}:${callIndex}:${name}`,
-        name,
-        arguments: args,
-      };
-
-      if (opts.hooks?.preToolUse) {
-        const decision = await opts.hooks.preToolUse({
-          sessionId: ctx.sessionId,
-          step: ctx.step,
-          toolCall: effectiveCall,
-          messages: workingMessages,
-          phase: "execute",
-        });
-        if (decision.action !== "allow") {
-          await opts.eventBus?.emit({
-            type: "tool_call_blocked",
-            sessionId: ctx.sessionId,
-            step: ctx.step,
-            timestamp: Date.now(),
-            toolCall: effectiveCall,
-            reason: decision.reason,
-            requiresApproval: decision.action === "ask_human",
-          });
-          throw new Error(
-            decision.action === "ask_human"
-              ? `[PTC_APPROVAL_REQUIRED] ${decision.reason}`
-              : `[PTC_POLICY_DENIED] ${decision.reason}`
-          );
-        }
-        if (decision.modifiedArgs) {
-          effectiveCall = { ...effectiveCall, arguments: decision.modifiedArgs };
-        }
-      }
-
-      const err = validateToolArgs(tool.definition, effectiveCall.arguments);
-      if (err) {
-        throw new Error(`[PTC_INVALID_ARGUMENTS] ${err}`);
-      }
-
-      toolCallsExecuted++;
-      await opts.eventBus?.emit({
-        type: "tool_call_started",
-        sessionId: ctx.sessionId,
-        step: ctx.step,
-        timestamp: Date.now(),
-        toolCall: effectiveCall,
-      });
-
-      const startedAt = Date.now();
-      let res = await tool.execute(effectiveCall.arguments, ctx);
-      const durationMs = Date.now() - startedAt;
-
-      if (opts.hooks?.postToolUse) {
-        res = await opts.hooks.postToolUse({
-          sessionId: ctx.sessionId,
-          step: ctx.step,
-          toolCall: effectiveCall,
-          result: res,
-          durationMs,
-        });
-      }
-
-      await opts.eventBus?.emit({
-        type: "tool_call_completed",
-        sessionId: ctx.sessionId,
-        step: ctx.step,
-        timestamp: Date.now(),
-        toolCall: effectiveCall,
-        result: res,
-        durationMs,
-      });
-
-      // Record tool name & provenance (empty content) for subsequent intra-program policy checks
-      workingMessages.push({
-        role: "tool",
-        toolCallId: effectiveCall.id,
-        toolName: effectiveCall.name,
-        content: "",
-        isError: res.isError,
-        provenance: res.provenance ?? "tool_output",
-      });
-
-      rawIntermediateBytes += Buffer.byteLength(res.output, "utf8");
-      if (res.isError) {
-        throw new Error(res.output);
-      }
-      return res.output;
-    };
-
-    const rawFinal = await program(callTool);
-    const output = truncateToolOutput(rawFinal, maxFinalOutputChars);
-
-    return {
-      output,
-      toolCallsExecuted,
-      rawIntermediateBytes,
-      contextBytesReturned: Buffer.byteLength(output, "utf8"),
-    };
-  }
-}
-```
-
-在配套单测 `code-examples/tests/tools-skills-memory.test.ts`（L205–L372）中，脚本通过 `Promise.all` 并发查询 20 名员工的报销明细并就地过滤，同时挂载了 `createPolicyHook` 与 `EventBus`：超过 **10,000 字节**的原始明细全部在脚本内消化（彻底旁路上下文），最终仅把不到 **120 字节**的 2 条超预算异常汇报回传模型，同时事件总线完整记录下全部 20 次 `tool_call_completed` 审计事件；而标记为 `allowedCallers: ["direct"]` 的不可逆转账工具 `approve_wire_transfer` 一旦在 PTC 脚本内被试图调用，立刻触发 `[PTC_CALLER_DENIED]` 阻断；即便某工具开放了 `code_execution`，也依然要过 `maxToolCalls` 配额、`AbortSignal` 与 `hooks.preToolUse` 策略门禁（若需人工确认则抛出 `[PTC_APPROVAL_REQUIRED]` 并上报 `tool_call_blocked` 事件）。更进一步，`ProgrammaticToolBridge.runProgram` 专门补齐了两条容易在并发与多步编排中失守的生产不变量：
-
-- **首个 `await` 之前的同步配额与审计 ID 预留（L84–L88）**：`callTool` 在触发任何异步 `await`（尤其是异步 `preToolUse` Hook）之前，就同步递增并校验 `callIndex = reservedCalls + 1` 是否超出 `maxToolCalls`，随即写回 `reservedCalls`。因此即使脚本通过 `Promise.all` 并发发出多路工具调用、且 `preToolUse` 含异步网络延迟，也绝不可能绕过 `maxToolCalls` 上限或生成重复的 `ptc:${step}:${callIndex}:${name}` 审计 ID（单测 L338–L371 实证 `maxToolCalls: 1` 下并发发起两路调用仅放行 1 次，第二路被 `[PTC_QUOTA_EXCEEDED]` 拦下）。
-- **程序内污点影子历史（`workingMessages`，L75、L112、L175–L182）**：PTC 刻意把工具原始返回值留在沙箱内存中以节省上下文，但若不向策略引擎同步“本次程序已经读过哪些敏感数据源”，攻击者就能在同一段脚本里先调 `read_crm` 再调 `send_email` 绕过致命三要素（Lethal Trifecta，第 9 章）防线。为此，`runProgram` 维护了一份仅包含 `toolName`、`provenance` 与空字符串 `content: ""` 的轻量污点影子历史 `workingMessages`：每次工具返回后立即追加一条零载荷记录并喂给下一次 `preToolUse`，从而在**不向大模型上下文泄漏半个原始数据字节**的前提下，让程序内的 `read_crm` → `send_email` 瞬间触发 `[PTC_POLICY_DENIED]` 阻断（单测 L283–L336 验证）。
-
-下面这张数据流对比图直观呈现了三种工具架构在上下文占用与数据路径上的本质差异：
-
-```mermaid
-flowchart LR
-    subgraph Classic["1. 传统静态 Tool Calling"]
-        C1["全量 N 个工具 Schema 驻留前缀"] --> C2["每步单次调用<br/>全量中间 JSON 穿过上下文"]
-    end
-
-    subgraph Deferred["2. Deferred Tool Search"]
-        D1["仅核心工具 + tool_search/invoke 驻留前缀"] --> D2["按需搜索返回匹配 Schema 到尾部"]
-        D2 --> D3["tool_invoke 解包鉴权后受检执行<br/>(仍按单次调用返回结果)"]
-    end
-
-    subgraph CodeMode["3. PTC / Code Mode"]
-        M1["极简执行容器或 search() + execute() 前缀"] --> M2["模型编写 JavaScript/Python 并发编排脚本"]
-        M2 --> M3["隔离沙箱内暂停调用、经宿主策略校验后回填过滤<br/>原始中间数据旁路上下文，仅回传浓缩结果"]
-    end
-```
-
-三者并不是“谁取代谁”的线性替代，而是各守清晰的能力边界：
+三种工具架构并不是“谁取代谁”的线性替代，而是各守清晰的能力边界：
 
 | 维度 | 普通静态 Tool Calling | Deferred Tool Search | PTC / Code Mode（编程式调用） |
 | :--- | :--- | :--- | :--- |
@@ -596,15 +151,13 @@ flowchart LR
 - **Linux Foundation 开放治理（AAIF）**：由 Anthropic、Block、OpenAI 等联合于 **2025 年 12 月**发起成立的 **Agentic AI Foundation（AAIF）** [6] 成为厂商中立的开放治理基座，托管 MCP、`AGENTS.md`、goose 等核心开放项目。
 - **Agent Skills 正式加入 AAIF**：**2026 年 10 月 22 日**，Linux Foundation AAIF 官方宣布接纳包括 Anthropic 捐赠的 **Agent Skills（`SKILL.md`）开放规范** [7] 在内的四个新项目 [14]。至此，“外部能力连接（MCP）+ 仓库级契约（`AGENTS.md`）+ 跨任务可复用技能包（`SKILL.md`）”构成了跨模型、跨 IDE、跨运行时的三足开放基座。
 
-### `SKILL.md` 的三级渐进披露机制
+### `SKILL.md` 的三级渐进披露与 `AGENTS.md` 分工
 
 Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一个标准文件夹，核心文件是一份带 YAML Frontmatter 的 `SKILL.md`，可选附带 `references/` 参考文档和 `scripts/` 确定性脚本。运行时严格按**三级渐进披露（Progressive Disclosure）**加载，绝不提前把无关文字塞进上下文：
 
 1. **Stage 1（Discovery / 元数据发现）**：Agent 启动时扫描技能目录，**只解析每个 `SKILL.md` 顶部的 `name` 与 `description`**，拼成一份极短的技能目录索引注入静态前缀。哪怕装了 50 个技能，常驻前缀也只增加几十行纯文本，且排序固定、对 KV Cache 极其友好。
 2. **Stage 2（Activation / 指令激活）**：当模型看到用户请求与某个技能的 `description` 高度匹配时，按需加载该 `SKILL.md` 完整的 Markdown 操作步骤，将其拉入当前对话尾部。
 3. **Stage 3（Execution / 随附资源执行）**：仅当指令明确要求查某个具体规范表或跑某个校验脚本时，再去读取该技能目录下的 `references/` 或在受控环境中执行 `scripts/`，把大段参考手册和确定性计算留在主上下文之外。
-
-### `AGENTS.md` 与 `SKILL.md` 的清晰分工
 
 很多团队刚接触这两个开放标准时容易混用，把所有东西都堆进 `AGENTS.md`。其实两者的边界一刀就能切清：
 
@@ -615,162 +168,25 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 | **典型内容** | 构建/单测/Lint 命令、目录结构、代码风格、提交禁忌 | SQL 锁表审计流程、安全巡检清单、PDF 报表生成脚本 |
 | **演进原则** | 短小精炼、与代码库同提交演进，落实 Agent-First 仓库可读性 [9] | 模块化独立打包，按能力复用和版本治理 |
 
-下面用一张时序图串起 `AGENTS.md` 与 `SKILL.md` 三级渐进披露的完整生命周期：
+图 4-3 展示了 `AGENTS.md` 与 `SKILL.md` 三级渐进披露从目录扫描、前缀装配到尾部按需激活的完整架构与数据流：
 
-```mermaid
-sequenceDiagram
-    participant Loader as SkillLoader 与 PrefixBuilder
-    participant LLM as 模型推理引擎
-    participant FS as 技能目录与工作区
+![图 4-3：AGENTS.md 与 Agent Skills 三层渐进式披露架构](../../assets/diagrams/ch04-skills-progressive-disclosure.svg)
 
-    Loader->>FS: 读取 AGENTS.md 与所有技能 Frontmatter (Stage 1)
-    FS-->>Loader: 返回仓库契约 + 轻量技能目录索引
-    Loader->>LLM: 发送固定静态前缀 + 用户任务「审计本次 SQL 迁移」
-    LLM->>Loader: 匹配到 sql-audit 技能，请求激活 (Stage 2)
-    Loader->>FS: 读取 skills/sql-audit/SKILL.md 正文
-    FS-->>Loader: 返回完整审计步骤指令
-    Loader->>LLM: 将技能正文追加至对话尾部 (不破坏静态前缀缓存)
-    LLM->>FS: 按步骤查阅 references/ 或执行 scripts/ 校验 (Stage 3)
-    FS-->>LLM: 返回结构化校验结果并完成审计报告
-```
+### 工程装配：将渐进披露无缝接入第 3 章稳定前缀
 
-### 真实代码解剖：`SKILL.md` 渐进加载器如何无缝衔接第 3 章前缀构建
+本书的 [skill-loader.ts](../../code-examples/src/skills/skill-loader.ts) 以不到 150 行零外部依赖的代码实现了这套三层加载器：`parseSkillFrontmatter`（L35–L80）解析以 `---` 包裹的 YAML Frontmatter 并原生支持常见块标量 `>`、`>-`、`|`、`|-`（生产若含任意嵌套 YAML 可无缝换为完整 YAML 1.2 解析器）；`discoverSkills`（L87–L123）仅读取各技能子目录下的 `SKILL.md` 元数据并按 `compareCodePoint` 确定性排序；`formatSkillDiscoveryIndex`（L126–L129）、`activateSkill`（L132–L136）与 `loadAgentsContract`（L139–L145）分别对应索引拼装、Stage 2 正文按需读取与根目录 `AGENTS.md` 加载。
 
-来看本书配套实现 `code-examples/src/skills/skill-loader.ts`（L82–L145）中负责 Stage 1 扫描、索引格式化、Stage 2 按需激活与根目录 `AGENTS.md` 加载的核心函数（其上游 `parseSkillFrontmatter`，L35–L80，负责解析以 `---` 包裹的 YAML Frontmatter 与 Markdown 正文，并原生支持常见的 YAML 折叠与字面块标量 `>`、`>-`、`|`、`|-`；若生产技能使用任意嵌套 YAML 结构，可无缝替换为完整 YAML 1.2 解析器）：
+把 [skill-loader.ts](../../code-examples/src/skills/skill-loader.ts)、本章的 [registry.ts](../../code-examples/src/tools/registry.ts) 和第 3 章的 [context-manager.ts](../../code-examples/src/context/context-manager.ts) 拼在一起，启动装配只需三步即可收口：
 
-```ts
-// 来源：code-examples/src/skills/skill-loader.ts (L82-L145)
-/**
- * Stage 1: Scan a skills root directory and collect only name/description metadata.
- * Hard block: missing `description` skips the skill (the model cannot route without it).
- * Missing `name` falls back to directory name with a non-fatal warning.
- */
-export async function discoverSkills(skillsRoot: string): Promise<SkillMetadata[]> {
-  const entries = await readdir(skillsRoot, { withFileTypes: true });
-  const discovered: SkillMetadata[] = [];
-
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dirPath = path.join(skillsRoot, entry.name);
-    const skillFilePath = path.join(dirPath, "SKILL.md");
-    try {
-      const raw = await readFile(skillFilePath, "utf8");
-      const { frontmatter } = parseSkillFrontmatter(raw);
-      if (!frontmatter.description) continue;
-
-      const warnings: string[] = [];
-      const resolvedName = frontmatter.name || entry.name;
-      if (!frontmatter.name) {
-        warnings.push(`Missing frontmatter "name"; fell back to directory "${entry.name}".`);
-      } else if (frontmatter.name !== entry.name) {
-        warnings.push(
-          `Frontmatter name "${frontmatter.name}" differs from directory "${entry.name}" (spec requires match).`
-        );
-      }
-
-      discovered.push({
-        name: resolvedName,
-        description: frontmatter.description,
-        dirPath,
-        skillFilePath,
-        warnings: warnings.length > 0 ? warnings : undefined,
-      });
-    } catch {
-      // Directory has no valid SKILL.md
-    }
-  }
-
-  return discovered.sort((a, b) => compareCodePoint(a.name, b.name));
-}
-
-/** Formats minimal Stage-1 skill catalog for injection into the cache-stable system prefix. */
-export function formatSkillDiscoveryIndex(skills: readonly SkillMetadata[]): string {
-  if (skills.length === 0) return "";
-  return skills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
-}
-
-/** Stage 2: Load full procedural instructions only when a specific skill is activated. */
-export async function activateSkill(skill: SkillMetadata): Promise<LoadedSkill> {
-  const raw = await readFile(skill.skillFilePath, "utf8");
-  const { body } = parseSkillFrontmatter(raw);
-  return { ...skill, instructions: body };
-}
-
-/** Reads optional repository-level AGENTS.md contract if present. */
-export async function loadAgentsContract(workspaceRoot: string): Promise<string | undefined> {
-  try {
-    return await readFile(path.join(workspaceRoot, "AGENTS.md"), "utf8");
-  } catch {
-    return undefined;
-  }
-}
-```
-
-把这段代码和第 3 章的 `code-examples/src/context/context-manager.ts`、本章的 `ToolRegistry` 拼在一起看，整条工程主线的装配清晰且类型严密：
-
-```ts
-// 启动装配与按需激活示意（严格匹配本仓库真实导出类型）
-const registry = new ToolRegistry();
-const projectContract = await loadAgentsContract(workspaceRoot);
-const skills = await discoverSkills(skillsRoot);
-const skillIndexBlock = formatSkillDiscoveryIndex(skills);
-const skillByName = new Map(skills.map((s) => [s.name, s]));
-
-// 1. 注册核心工作区工具、长尾延迟工具，以及 Stage-2 技能激活工具
-for (const tool of createWorkspaceTools(workspaceRoot)) registry.register(tool);
-registry.register({
-  definition: {
-    name: "activate_skill",
-    description: "Load full SKILL.md instructions for a discovered skill by exact name.",
-    parameters: {
-      type: "object",
-      properties: { name: { type: "string", description: "Skill name from index" } },
-      required: ["name"],
-    },
-    sideEffect: "read_only",
-  },
-  async execute(args) {
-    const target = skillByName.get(String(args.name ?? ""));
-    if (!target) return { output: `[SKILL_NOT_FOUND] Unknown skill.`, isError: true };
-    const loaded = await activateSkill(target);
-    return { output: loaded.instructions };
-  },
-});
-
-// 2. 注册 tool_search / tool_invoke，并将延迟目标工具接入同一套策略门禁
-let latestMessages: readonly Message[] = []; // 在 beforeModelCall 中实时同步
-let policyHook: HarnessHooks | undefined;
-for (const meta of registry.createDeferredMetaTools({
-  authorizeTarget: (call, ctx) =>
-    policyHook?.preToolUse?.({
-      sessionId: ctx.sessionId,
-      step: ctx.step,
-      toolCall: call,
-      messages: latestMessages,
-    }) ?? { action: "deny", reason: "Policy hook not initialized" },
-})) {
-  registry.register(meta);
-}
-policyHook = createPolicyHook({
-  toolDefinitions: registry.getAllTools().map((t) => t.definition),
-});
-
-// 3. 将稳定前缀与活跃工具的 ToolDefinition 传给第 3 章 buildStablePrefix
-const prefix = buildStablePrefix({
-  baseInstructions,
-  projectContract,
-  skillIndexBlock,
-  tools: registry.getActiveTools().map((t) => t.definition),
-});
-```
-
-留意这三步装配的精妙之处：`discoverSkills` 按确定性码点序 `compareCodePoint` 排序，并在 `name` 缺失时回退到目录名、同时收集非致命 `warnings`；`createDeferredMetaTools` 返回的 `tool_search`/`tool_invoke` 先注册回 `registry`，再通过 `.map((t) => t.definition)` 提取 `ToolDefinition[]` 喂给 `buildStablePrefix`；运行中无论模型通过 `tool_search` 拉取长尾工具 Schema，还是通过 `activate_skill` 触发 `activateSkill` 加载 `SKILL.md` 正文，新内容一律作为普通 `tool` 消息追加到对话尾部，绝不触碰静态前缀半个字节。这套组合拳一次性打通了**上下文经济性、KV Cache 命中率、海量工具扩展性与领域知识模块化**四个看似互相打架的目标。
+1. **静态资产扫描与排序**：通过 `loadAgentsContract(workspaceRoot)` 读取仓库契约、`discoverSkills(skillsRoot)` 扫描元数据并用 `formatSkillDiscoveryIndex(skills)` 生成码点有序的 Stage-1 目录索引；
+2. **核心工具与 Fail-Closed 代理注册**：向 `ToolRegistry` 注册 `createWorkspaceTools(workspaceRoot)`、只读的 `activate_skill` 激活工具以及 `createDeferredMetaTools({ authorizeTarget })`，将 `authorizeTarget` 绑定到 `createPolicyHook`（涵盖 `registry.getAllTools()` 全部定义，未初始化时默认返回 `deny`）；
+3. **稳定前缀构建与尾部按需追加**：仅将 `registry.getActiveTools()` 的定义与 `projectContract`、`skillIndexBlock` 一同传入 `buildStablePrefix()`；运行中无论模型通过 `tool_search` 拉取长尾工具 Schema，还是通过 `activate_skill` 触发 `activateSkill` 加载 `SKILL.md` 正文，新内容一律作为普通 `tool` 消息追加到对话尾部，绝不触碰静态前缀半个字节。这套组合拳一次性打通了**上下文经济性、KV Cache 命中率、海量工具扩展性与领域知识模块化**四个看似互相打架的目标。
 
 在跨 Harness 落地 `SKILL.md` 时，对照官方规范 [7] 与开源极简编码 Agent **Pi**（`earendil-works/pi`）[11] 的真实实现，还有四条极具参考价值的工程细节：
 
 - **`description` 缺失是唯一的硬阻断**：缺少 `description` 意味着模型在 Stage 1 完全无从判断何时触发该技能，必须直接跳过不加载 [7][11]；
 - **辅助目录是惯例而非强制**：规范核心只是一个包含 `SKILL.md` 的目录，`scripts/`、`references/`、`assets/` 只是便于协作的目录约定，内部引用一律采用相对于 `SKILL.md` 所在目录的**相对路径**（避免依赖早已在生态中淘汰的自定义模板占位符）[7][11]；
-- **规范硬性要求 vs 跨 Harness 宽松兼容**：Agent Skills 官方规范**明确要求（`must`）** Frontmatter 中的 `name` 与父目录名保持一致 [7]；但在多工具共享同一份技能库时，强制阻断容易破坏软链接或版本化目录命名，因此像 Pi 这样的运行时会采用**宽松兼容策略**——在 `name` 缺失时回退到目录名、在名称不一致时记录非致命告警而非直接丢弃（本仓库 `discoverSkills` L100–L108 的 `warnings` 字段即复现了这一折中）[11]；
+- **规范硬性要求 vs 跨 Harness 宽松兼容**：Agent Skills 官方规范**明确要求（`must`）** Frontmatter 中的 `name` 与父目录名保持一致 [7]；但在多工具共享同一份技能库时，强制阻断容易破坏软链接或版本化目录命名，因此像 Pi 这样的运行时会采用**宽松兼容策略**——在 `name` 缺失时回退到目录名、在名称不一致时记录非致命告警而非直接丢弃（`skill-loader.ts` L100–L108 的 `warnings` 字段即复现了这一折中）[11]；
 - **关于技能根目录裸 `*.md` 的扫描范围取舍**：在 `earendil-works/pi`（如提交 `cb45898` 的 `packages/coding-agent/src/core/skills.ts`）中，为了兼容轻量单文件技能，**仍保留了技能根目录直属 `*.md` 的加载路径** [11]；而在本书参考实现 `discoverSkills` 中，我们**刻意将扫描规则收敛为仅认 `<dir>/SKILL.md`**，以主动避免同目录下的 `README.md`、`AGENTS.md` 等说明文档被误注入成噪声技能。
 
 ---

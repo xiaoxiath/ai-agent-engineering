@@ -24,21 +24,9 @@
 
 ## 6.2 隔离光谱解剖：三层递进的 OS/虚拟化边界与正交的 V8 Isolates 分支
 
-给不可信代码划边界，工程界并没有“一刀切”的线性阶梯。面向通用 OS/POSIX 代码执行，安全边界确实呈现**三层递进加固**（OS 进程受限 → 用户态应用内核 gVisor → 硬件虚拟化 MicroVM）；但面向纯短生命周期 JS/TS/Wasm 编排，还存在一条**正交的轻量分支——V8 Isolates 边缘沙箱**（它并不是“比 MicroVM 更强的第 4 层”，而是用裁剪完整 OS 能力换取极速启动与不同攻击面的另一条路线）。选型时，必须同时看清每一类方案的**执行环境、宿主信任边界与开放能力**。
+给不可信代码划边界，工程界并没有“一刀切”的线性阶梯。面向通用 OS/POSIX 代码执行，安全边界确实呈现**三层递进加固**（OS 进程受限 → 用户态应用内核 gVisor → 硬件虚拟化 MicroVM）；但面向纯短生命周期 JS/TS/Wasm 编排，还存在一条**正交的轻量分支——V8 Isolates 边缘沙箱**（它并不是“比 MicroVM 更强的第 4 层”，而是用裁剪完整 OS 能力换取极速启动与不同攻击面的另一条路线）。选型时，必须同时看清每一类方案的**执行环境、宿主信任边界与开放能力**（见图 6-1）：
 
-```mermaid
-flowchart TD
-    REQ["Agent 代码执行需求"]
-    L1["层级 1：OS 进程受限包装/沙箱<br/>命令白名单 + 可选 Landlock/Seccomp/Seatbelt<br/>（共享宿主机内核与 OS 环境）"]
-    L2["层级 2：用户态应用内核 (gVisor)<br/>Go 编写的 Sentry 在用户态拦截并模拟绝大多数 syscall<br/>（大幅缩减宿主机内核直通面）"]
-    L3["层级 3：硬件虚拟化 MicroVM (Firecracker 等)<br/>每个会话独享独立 Guest Linux 内核 + KVM 硬件边界<br/>（信任边界收口至 KVM 与极简 VMM）"]
-    V8["正交轻量分支：V8 Isolates 引擎沙箱<br/>无完整 POSIX / Shell，纯引擎内存堆隔离<br/>（专攻短生命周期 JS/TS/Wasm 计算）"]
-
-    REQ -->|"需要完整 OS / Shell / 多语言工具链"| L1
-    L1 -->|"多租户容器强化 / 需挂 GPU / 无 KVM"| L2
-    L2 -->|"强多租户隔离 / 独立 Guest 内核"| L3
-    REQ -.->|"仅跑短生命周期 JS/TS/Wasm 编排计算"| V8
-```
+![图 6-1：执行沙箱隔离光谱：三级 OS/虚拟化递进与正交 V8 Isolates 分支](../../assets/diagrams/ch06-isolation-spectrum.svg)
 
 ### 层级 1：OS 进程受限包装与本地 OS 沙箱（本地受控开发辅助）
 
@@ -104,20 +92,9 @@ Cloudflare 的 *Code Mode* 实践正是这一思路的典型代表：Agent 把�
 2. **快照挂起与恢复（Pause / Resume）**：任务进入人工审批（HITL）或漫长异步等待时，将内存与磁盘状态冻结为快照并释放计算配额，恢复时续跑（如 E2B 的持久化暂停能力 [9][11] 或 Daytona 的 VM Sandboxes [12]）。工程实现上必须显式配置保留期与过期上限，并处理挂起失败及“内存态不可恢复时降级仅恢复文件系统”的异常分支。
 3. **会话级持久化工作区（Persistent Workspace）**：面向连续多轮迭代的软件工程任务，保留代码仓库、构建产物与依赖缓存（如 Daytona 的持久化研发工作空间 [10][12]），避免每次改两行代码都要重新拉取依赖并编译数分钟。
 
-```mermaid
-stateDiagram-v2
-    [*] --> Creating: 分配隔离实例（MicroVM / gVisor / 容器）
-    Creating --> Active: 就绪并挂载受限工作区
-    Active --> Pausing: 触发挂起（等待人工审批或长时回调）
-    Pausing --> Paused: 快照落盘成功（绑定显式保留与过期配置）
-    Pausing --> Active: 挂起失败（保持运行或转入重建/销毁）
-    Paused --> Active: 恢复内存与文件系统快照
-    Paused --> FsFallback: 内存态无法恢复时降级仅恢复文件系统
-    FsFallback --> Active: 重建运行时进程后继续执行
-    Active --> Destroyed: 任务完成 / 超时强杀 / 策略违规销毁
-    Paused --> Destroyed: 达到显式保留期上限自动回收
-    Destroyed --> [*]
-```
+图 6-2 完整串起了从冷启动/快照创建、安全执行护栏、暂停与恢复降级分支，到超时/取消触发进程组强杀的完整状态机：
+
+![图 6-2：沙箱暂停、恢复与进程组终止状态机](../../assets/diagrams/ch06-sandbox-lifecycle.svg)
 
 > **失效边界**：沙箱活得越久，被污染的滞留窗口就越长。如果前一次间接 Prompt 注入悄悄改写了工作区里的 `.bashrc`、Git Hook 或本地构建脚本，持久化工作区就会把攻击带入下一轮执行。因此，**严禁跨租户或跨权限等级复用同一个持久化沙箱**；遇到高风险外部输入后，应强制回滚到干净基础快照或直接重建实例（工程经验）。
 
@@ -135,22 +112,9 @@ stateDiagram-v2
 2. **HTTPS 需要 TLS 终结型代理（而非普通 TCP 透传）**：由于现代 API 全走 HTTPS，简单的 `CONNECT` 透明隧道无法查看或改写加密请求头。要在出站 HTTPS 流量中动态注入真实凭证，必须部署 **TLS 终结型出站代理（TLS-Terminating Egress Proxy）**，在沙箱根证书库中注入控制面代理签发的受信任 CA（代理侧同时严格校验上游服务真实证书，避免中间人降级）；
 3. **多维最小授权 + 重定向阻断 + 脱敏审计**：出站代理按**任务身份（Task Identity）、HTTP 方法、目标域名/路径及资源与参数作用域（Resource/Parameter Scope）**逐项鉴权，**默认拒绝未经校验的 HTTP 3xx 重定向**防止凭证借跳转外泄，校验通过后才在请求头动态替换注入真实密钥并转发上游，同时仅落盘**脱敏后的审计元数据**（严禁明文记录真实凭证或敏感请求体）。
 
-```mermaid
-sequenceDiagram
-    participant S as Agent 沙箱（无真实密钥 / 预置代理 CA）
-    participant P as TLS 终结型出站代理（控制面侧）
-    participant A as 授权上游 HTTPS API（如 GitHub）
-    participant X as 攻击者服务器（非白名单 / 重定向目标）
+图 6-3 清晰展示了合法受控出站与间接 Prompt 注入越权拦截两条路径的完整时序：
 
-    S->>P: 1. 携带占位令牌发起 HTTPS 请求（代理终结 TLS）
-    P->>P: 2. 按任务身份、HTTP 方法、资源/参数作用域鉴权，默认阻断未校验 3xx 重定向，记脱敏审计元数据
-    P->>A: 3. 代理层动态替换为真实凭证并建立上游 TLS 转发
-    A-->>P: 4. 返回业务响应（禁止自动跟随未授权重定向）
-    P-->>S: 5. 仅回传响应体（沙箱始终不可见真实密钥）
-
-    S->>P: 6. Prompt 注入诱导外发数据或越权调用 DELETE/陌生域名
-    P--xX: 7. 默认拒绝（Default-Deny）直接拦截并告警
-```
+![图 6-3：零密钥沙箱与 TLS 终结 Egress Proxy 鉴权注入时序](../../assets/diagrams/ch06-credential-egress-proxy.svg)
 
 这样一来，即便沙箱彻底被攻陷，攻击者翻遍内存和磁盘也找不到一把真实密钥；即使他拿着占位令牌去调用授权上游，也被锁死在该任务身份允许的 HTTP 方法、资源/参数作用域、无未校验重定向与限流配额之内。
 
@@ -172,28 +136,10 @@ sequenceDiagram
 
 正确的工程抽象非常薄：在 Harness 执行层定义一个统一的 **`SandboxProvider` 接口**，把隔离等级显式写进类型契约里。本地开发与 CI 单测注入作为**受信命令包装器（Trusted-Command Subprocess Wrapper）**的 `LocalRestrictedSandbox`，生产多租户或不可信代码执行环境通过依赖注入无缝切换为 E2B / Firecracker / gVisor Provider，上层 Agent 循环和工具路由一行代码不用动。
 
-来看本书真实可运行并经过测试验证的代码 `code-examples/src/sandbox/sandbox-runner.ts`。先看第 17–46 行的接口契约与本地策略定义——注意它原生接入了 `signal?: AbortSignal`（第 23 行）与 `aborted: boolean`（第 31 行），直接兑现第 2 章的协作取消契约：
+来看本书真实可运行并经过测试验证的 [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts)。其上游 `SandboxExecRequest`（L17–L24）与 `SandboxExecResult`（L26–L33）原生接入了 `signal?: AbortSignal`（L23）以及 `timedOut`/`aborted`/`truncated` 状态字段，直接兑现第 2 章的协作取消契约；而真正把安全红线焊进编译期与启动期的，是下面这组隔离等级接口与本地策略契约：
 
 ```ts
-// 来源：code-examples/src/sandbox/sandbox-runner.ts (L17-L46)
-export interface SandboxExecRequest {
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly cwd?: string;
-  readonly timeoutMs?: number;
-  readonly maxOutputBytes?: number;
-  readonly signal?: AbortSignal;
-}
-
-export interface SandboxExecResult {
-  readonly exitCode: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly timedOut: boolean;
-  readonly aborted: boolean;
-  readonly truncated: boolean;
-}
-
+// 来源：code-examples/src/sandbox/sandbox-runner.ts (L35-L46)
 export interface SandboxProvider {
   readonly isolationLevel: "process_restricted" | "gvisor" | "microvm";
   exec(request: SandboxExecRequest): Promise<SandboxExecResult>;
@@ -208,88 +154,12 @@ export interface LocalSandboxPolicy {
 }
 ```
 
-留意第 36 行的 `readonly isolationLevel: "process_restricted" | "gvisor" | "microvm"`：它不是装饰字段，而是供安全策略引擎做**硬性准入校验**的抓手——例如高危工具（运行用户上传脚本、执行任意依赖安装）在注册时可以硬性要求 `provider.isolationLevel === "microvm"`，从代码启动期就杜绝“不小心把本地命令包装器配到生产环境”的低级配置事故。
+留意 L36 的 `readonly isolationLevel: "process_restricted" | "gvisor" | "microvm"`：它不是装饰字段，而是供安全策略引擎做**硬性准入校验**的抓手——例如高危工具（运行用户上传脚本、执行任意依赖安装）在注册时可以硬性要求 `provider.isolationLevel === "microvm"`，从代码启动期就杜绝“不小心把本地命令包装器配到生产环境”的低级配置事故。
 
-再看第 48–96 行的 `LocalRestrictedSandbox` 前半段实现。必须坦诚点出它的定位：**它是一个本地开发态的受信命令包装器（Trusted-Command Subprocess Wrapper），绝不是操作系统级文件系统监狱**。它在启动子进程前先执行命令白名单、基于 `fs.realpath` 的工作目录规范化校验、环境变量白名单清洗（默认剔除 `HOME`）、超时/输出上限钳制以及取消信号前置检查：
-
-```ts
-// 来源：code-examples/src/sandbox/sandbox-runner.ts (L48-L96)
-export class LocalRestrictedSandbox implements SandboxProvider {
-  readonly isolationLevel = "process_restricted" as const;
-  private readonly root: string;
-  private readonly allowedCommands: Set<string>;
-  private readonly allowedEnvKeys: Set<string>;
-
-  constructor(policy: LocalSandboxPolicy) {
-    this.root = path.resolve(policy.workspaceRoot);
-    this.allowedCommands = new Set(policy.allowedCommands);
-    // Omit HOME by default to reduce accidental credential-file discovery (~/.aws, ~/.ssh)
-    this.allowedEnvKeys = new Set(policy.allowedEnvKeys ?? ["PATH", "LANG", "NODE_ENV"]);
-  }
-
-  async exec(request: SandboxExecRequest): Promise<SandboxExecResult> {
-    if (!this.allowedCommands.has(request.command)) {
-      throw new Error(
-        `Sandbox blocked disallowed command "${request.command}". Allowed: ${[
-          ...this.allowedCommands,
-        ].join(", ")}`
-      );
-    }
-
-    const canonicalRoot = await realpath(this.root);
-    const candidateCwd = path.resolve(canonicalRoot, request.cwd ?? ".");
-    const canonicalCwd = await realpath(candidateCwd);
-    if (canonicalCwd !== canonicalRoot && !canonicalCwd.startsWith(canonicalRoot + path.sep)) {
-      throw new Error(`Sandbox blocked cwd outside workspace root: "${request.cwd}"`);
-    }
-
-    // Strip host secrets (AWS_*, OPENAI_API_KEY, etc.) from child environment
-    const sanitizedEnv: Record<string, string> = {};
-    for (const key of this.allowedEnvKeys) {
-      const val = process.env[key];
-      if (val !== undefined) sanitizedEnv[key] = val;
-    }
-
-    const timeoutMs = Math.max(100, Math.min(request.timeoutMs ?? 10_000, 120_000));
-    const maxBytes = Math.max(256, Math.min(request.maxOutputBytes ?? 32_768, 1_048_576));
-
-    if (request.signal?.aborted) {
-      return {
-        exitCode: null,
-        stdout: "",
-        stderr: "",
-        timedOut: false,
-        aborted: true,
-        truncated: false,
-      };
-    }
-```
-
-这里藏着三处极易写漏的工程细节：其一，工作目录校验（第 70–75 行）先对 `this.root` 与目标 `cwd` 都做 **`fs.realpath`** 解析，再以 **`canonicalRoot + path.sep`** 判定前缀，既防 `/srv/workspace-secrets` 这类同前缀绕过，也防工作区内的符号链接把 `cwd` 偷渡到宿主机外部目录；其二，环境变量采用**最小白名单拷贝**（第 58、78–82 行），不仅确保 `AWS_SECRET_ACCESS_KEY`、`ANTHROPIC_API_KEY` 等**宿主敏感环境变量不会透传给子进程**，还特意默认移除了 `HOME`，减少子进程顺手探测 `~/.aws`、`~/.ssh` 等凭证文件的风险；其三，第 84–85 行对 `timeoutMs`（100 ms–120 s）与 `maxBytes`（256 B–1 MiB）做硬上下界钳制，防止模型或调用方传入离谱参数。但切记边界：`fs.realpath` 只约束了工作目录、环境变量清洗只切断了 env 透传——子进程仍运行在宿主机 OS UID 权限之下，像 `cat /etc/hosts` 这样的绝对路径参数，或者白名单里带脚本执行能力的 `git -c`、`npm run`，依然可能触达宿主文件，不可信代码必须交由真正的 OS 沙箱或 MicroVM 执行。
-
-接着看第 98–186 行的后半段执行、进程组强杀、取消信号联动与 UTF-8 安全截断逻辑：
+在具体的 `LocalRestrictedSandbox` 实现（[sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts), L48–L186）中，最容易在真实线上踩爆的暗礁莫过于**超时/取消时孙子进程残留挂死管道**——如果只调用 `child.kill("SIGKILL")`，一旦子进程又派生出持有同一 `stdout`/`stderr` 句柄的孙子进程，父进程退出后 `close` 事件会一直挂起、超时形同虚设。为此，`spawn` 在 POSIX 平台开启 `detached: true` 让子进程成为独立进程组组长（L104），超时或 `AbortSignal` 触发时调用下面这段 `killTree()` 一次性端掉整个进程组并立即销毁管道：
 
 ```ts
-// 来源：code-examples/src/sandbox/sandbox-runner.ts (L98-L186)
-    return new Promise<SandboxExecResult>((resolve, reject) => {
-      const isPosix = process.platform !== "win32";
-      const child = spawn(request.command, [...request.args], {
-        cwd: canonicalCwd,
-        env: sanitizedEnv,
-        shell: false, // Prevents shell metacharacter injection
-        detached: isPosix, // Enables killing the entire process group on timeout/abort
-      });
-
-      const outDecoder = new StringDecoder("utf8");
-      const errDecoder = new StringDecoder("utf8");
-      let stdout = "";
-      let stderr = "";
-      let totalBytes = 0;
-      let truncated = false;
-      let timedOut = false;
-      let aborted = false;
-      let settled = false;
-
+// 来源：code-examples/src/sandbox/sandbox-runner.ts (L117-L132)
       const killTree = () => {
         if (child.pid !== undefined) {
           try {
@@ -306,68 +176,15 @@ export class LocalRestrictedSandbox implements SandboxProvider {
         child.stdout.destroy();
         child.stderr.destroy();
       };
-
-      const finish = (exitCode: number | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        request.signal?.removeEventListener("abort", onAbort);
-        stdout += outDecoder.end();
-        stderr += errDecoder.end();
-        resolve({ exitCode, stdout, stderr, timedOut, aborted, truncated });
-      };
-
-      const onAbort = () => {
-        aborted = true;
-        killTree();
-        finish(null);
-      };
-      request.signal?.addEventListener("abort", onAbort, { once: true });
-
-      const timer = setTimeout(() => {
-        timedOut = true;
-        killTree();
-        finish(null);
-      }, timeoutMs);
-
-      const appendChunk = (chunk: Buffer, target: "out" | "err") => {
-        if (totalBytes >= maxBytes) {
-          truncated = true;
-          return;
-        }
-        const remaining = maxBytes - totalBytes;
-        const slice = chunk.subarray(0, remaining);
-        totalBytes += slice.length;
-        if (slice.length < chunk.length) truncated = true;
-        if (target === "out") stdout += outDecoder.write(slice);
-        else stderr += errDecoder.write(slice);
-      };
-
-      child.stdout.on("data", (d: Buffer) => appendChunk(d, "out"));
-      child.stderr.on("data", (d: Buffer) => appendChunk(d, "err"));
-      child.on("error", (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        request.signal?.removeEventListener("abort", onAbort);
-        reject(err);
-      });
-      // Resolve on `exit` (after flush) so surviving grandchild pipes cannot hang settlement.
-      child.on("close", (code) => finish(code));
-      child.on("exit", (code) => {
-        if (timedOut || aborted) finish(code);
-      });
-    });
-  }
-}
 ```
 
-把这后半段拆开看，每一处都是用线上事故换来的硬细节：
+对照图 6-2 的安全执行护栏与 [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts) 完整源码，`LocalRestrictedSandbox` 还把另外五项用线上事故换来的硬细节收口在同一个实现中：
 
-1. **强制 `shell: false` + 参数数组传参**（第 100–105 行）：直接调用操作系统 `execve` 族接口启动目标程序，彻底绕过 `/bin/sh -c` 解析。即便参数里混入 `; rm -rf /` 或 `$(curl evil.com)`，它们也只会被当成普通字面参数字符串，不会触发命令串联或子 Shell 展开。
-2. **POSIX 进程组强杀 + 管道销毁，杜绝孙子进程卡死超时**（第 104、117–132、151–155、180–183 行）：如果只调用 `child.kill("SIGKILL")`，当子进程又派生出持有同一 `stdout`/`stderr` 管道句柄的孙子进程时，父进程退出后 `close` 事件会一直挂起、超时形同虚设。代码在 POSIX 平台设置 `detached: true` 让子进程成为独立进程组组长，触发超时或取消时通过 `process.kill(-child.pid, "SIGKILL")` 一次性端掉整个进程组，并立刻调用 `child.stdout.destroy()` / `child.stderr.destroy()` 切断残留管道与结算 Promise，确保绝不越过墙上时钟超时线。
-3. **`AbortSignal` 走同一条强杀路径，无缝兑现第 2 章取消契约**（第 87–96、144–149 行）：当外层 Harness 触发用户取消、总预算耗尽或上层任务中止时，`signal` 与超时共用同一套 `killTree()` + `finish(null)` 清理逻辑，并在退出时移除事件监听器防止内存泄漏，返回 `aborted: true`。
-4. **`StringDecoder("utf8")` 防中文跨块乱码 + `truncated` 显式反馈**（第 107–108、139–140、157–168 行）：直接对每个 `Buffer` 分片调用 `slice.toString("utf8")` 时，一旦多字节 UTF-8 中文字符恰好横跨两个 `stdout` 数据块边界，就会被腰斩成替换乱码（`U+FFFD`）；改用 `StringDecoder("utf8")` 持续缓冲未完整字节并在 `finish` 中 `.end()` 收尾即可规避这一经典陷阱。输出触及字节硬顶（默认 `32_768 bytes`）后置位 `truncated: true` 停止追加；上层调用方或工具适配层应把这一截断标记清晰透传给模型，引导模型改用 `head`、过滤关键词或落盘读取（呼应第 5 章的文件系统范式），而不是拿着半截输出盲目瞎猜。
+- **强制 `shell: false` + 参数数组传参**（L99–L105）：直接调用操作系统 `execve` 族接口，彻底绕过 `/bin/sh -c` 解析；即便参数混入 `; rm -rf /` 或 `$(curl evil.com)`，也只会被当成字面字符串。
+- **`fs.realpath` 工作目录规范化**（L70–L75）：对 `this.root` 与目标 `cwd` 都做 `realpath` 解析并以 `canonicalRoot + path.sep` 判定前缀，同时拦截 `/srv/workspace-secrets` 类同前缀绕过与符号链接偷渡。
+- **最小白名单环境变量清洗并默认剔除 `HOME`**（L58、L78–L82）：仅拷贝显式白名单键（默认 `PATH`、`LANG`、`NODE_ENV`），既阻断 `AWS_*`/`OPENAI_API_KEY` 等宿主密钥透传，又减少子进程顺手探测 `~/.aws`、`~/.ssh` 等本地凭证文件的风险。
+- **硬上下界钳制与 `AbortSignal` 联动清理**（L84–L96、L134–L155、L179–L183）：将 `timeoutMs` 钳制在 `100 ms–120 s`、`maxBytes` 钳制在 `256 B–1 MiB`；外层取消信号与墙上时钟超时共用同一套 `killTree()` + `finish(null)` 清理路径，退出时及时移除 `abort` 监听防止内存泄漏，并通过 `close`/`exit` 双事件避免残余句柄挂死结算 Promise。
+- **`StringDecoder("utf8")` 防跨块中文乱码 + `truncated` 显式反馈**（L107–L108、L139–L140、L157–L168）：直接对每个 `Buffer` 分片做 `toString("utf8")` 会把跨块边界的多字节中文腰斩成 `U+FFFD` 乱码，改用 `StringDecoder("utf8")` 缓冲未完整字节并在 `finish` 中 `.end()` 收尾即可彻底规避；输出触及字节上限（默认 `32_768 bytes`）后置位 `truncated: true`，引导上层模型改用 `head`、关键词过滤或落盘读取（呼应第 5 章的文件系统范式）。
 
 > **失效边界**：再次重申，`LocalRestrictedSandbox` 的 `isolationLevel` 是 `"process_restricted"`——它的定位是**本地受控环境的受信命令包装器与自动化测试替身，而非 OS 文件系统监狱**。因为它依然运行在宿主机 OS UID 权限之下，无法阻挡白名单命令通过参数（如 `cat /etc/hosts`）或子命令钩子（如 `git -c`、`npm run`）访问宿主资源。只要你的产品面向多租户用户，或允许 Agent 执行不可信输入驱动的任意脚本，上线时就必须将 `SandboxProvider` 背后的实现替换为基于 Firecracker MicroVM、gVisor 或强 OS 沙箱的隔离运行时，并叠加 6.4 节的 TLS 终结型出站代理凭证注入与 Default-Deny 网络策略。
 

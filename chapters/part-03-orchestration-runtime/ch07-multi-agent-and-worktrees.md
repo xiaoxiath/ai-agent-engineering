@@ -26,18 +26,9 @@
 
 Chroma Research 在 2025 年 7 月对 18 个前沿模型进行的 *Context Rot* 实证评测，恰好为左边这一栏提供了底层注脚：即便输入长度远未触及标称上下文上限，随着无关文本和中间噪音不断堆积，模型的检索与推理准确率也会呈非均匀退化 [5]。Anthropic 在上下文工程总结中也把 Subagent 架构明确定位为**“用干净上下文窗口隔离海量检索噪音”的注意力保护手段** [4]。
 
-把这两条线索拧到一起，多 Agent 的架构分水岭就一目了然了：
+把这两条线索拧到一起，从单体 Agent 到多 Agent 五种编排模式的升级边界就一目了然了（如图 7-1 所示）：
 
-```mermaid
-flowchart LR
-    Task["收到复杂任务"] --> Q1{"能否拆成独立<br/>无重叠子任务?"}
-    Q1 -- "否 (强上下文依赖)" --> Single["单 Agent 主干循环<br/>+ 上下文压缩"]
-    Q1 -- "是" --> Q2{"子任务需要<br/>修改共享状态吗?"}
-    Q2 -- "否 (纯检索/分析)" --> ReadOnly["只读 Subagent 扇出<br/>隔离上下文, 只回传简报"]
-    Q2 -- "是 (并发改代码)" --> Q3{"改动是否落在<br/>低耦合独立模块?"}
-    Q3 -- "是" --> Worktree["Git Worktree 写隔离<br/>独立分支 → Diff 与测试 → 合入"]
-    Q3 -- "否 (改同一核心契约)" --> Single
-```
+![图 7-1：多 Agent 五种协同模式架构矩阵与升级边界](../../assets/diagrams/ch07-multi-agent-patterns.svg)
 
 记住一条简单的**工程经验**：只要你还没想清楚“如果两个子 Agent 同时失败或意见相左，靠哪段确定性代码裁决”，就先别急着拆多 Agent。
 
@@ -53,32 +44,14 @@ flowchart LR
 
 这就是只读 Subagent 的本质：**把“高噪音、低风险的脏活”关进一次性上下文窗口，只让提炼后的结论跨过边界回流主干。**
 
-更重要的是，**只读约束绝对不能靠提示词祈祷，必须在 Harness 代码层硬裁剪工具集，并补齐并发上限、故障隔离、治理透传与污点传播**。下面直接看本书配套工程 `code-examples/src/multi-agent/subagent-runner.ts`（第 11–139 行）的完整核心实现：
+更重要的是，**只读约束绝对不能靠提示词祈祷，必须在 Harness 代码层硬裁剪工具集，并补齐并发上限、故障隔离、治理透传与污点传播**。图 7-2 展示了本书配套工程 [subagent-runner.ts](../../code-examples/src/multi-agent/subagent-runner.ts) 的隔离派发与治理透传全链路：
+
+![图 7-2：只读 Subagent 隔离派发与有界并发池架构](../../assets/diagrams/ch07-subagent-isolation.svg)
+
+下面节选 [subagent-runner.ts](../../code-examples/src/multi-agent/subagent-runner.ts) 的核心调度配置契约（L33–L48，完整 139 行有界并发池与错误隔离实现见源码文件）：
 
 ```ts
-// 来源: code-examples/src/multi-agent/subagent-runner.ts (L11–L139)
-import { runAgentLoop } from "../core/agent-loop.js";
-import type { EventBus } from "../core/events.js";
-import type { HarnessHooks } from "../core/hooks.js";
-import type { ModelProvider, RegisteredTool } from "../core/types.js";
-import { truncateToolOutput } from "../tools/registry.js";
-
-export interface SubagentBrief {
-  readonly role: string;
-  readonly task: string;
-  readonly maxSteps?: number;
-}
-
-export interface SubagentReport {
-  readonly role: string;
-  readonly stopReason: string;
-  readonly summary: string;
-  readonly steps: number;
-  readonly totalTokens: number;
-  readonly provenance: "tool_output" | "untrusted_external";
-  readonly errorMessage?: string;
-}
-
+// 来源: code-examples/src/multi-agent/subagent-runner.ts (L33–L48)
 export interface SubagentDispatcherConfig {
   readonly model: string;
   readonly provider: ModelProvider;
@@ -95,107 +68,16 @@ export interface SubagentDispatcherConfig {
   readonly eventBus?: EventBus;
   readonly signal?: AbortSignal;
 }
-
-export async function runReadOnlySubagents(
-  briefs: readonly SubagentBrief[],
-  config: SubagentDispatcherConfig
-): Promise<SubagentReport[]> {
-  const safeTools = config.tools.filter((t) => t.definition.sideEffect === "read_only");
-  const maxConcurrency = Math.max(1, config.maxConcurrency ?? 4);
-  const maxSummaryChars = config.maxSummaryChars ?? 4000;
-  const results = new Array<SubagentReport>(briefs.length);
-  let nextIndex = 0;
-
-  async function worker(): Promise<void> {
-    while (true) {
-      const idx = nextIndex++;
-      if (idx >= briefs.length) return;
-      const brief = briefs[idx]!;
-
-      if (config.signal?.aborted) {
-        results[idx] = {
-          role: brief.role,
-          stopReason: "aborted",
-          summary: "",
-          steps: 0,
-          totalTokens: 0,
-          provenance: config.parentTainted ? "untrusted_external" : "tool_output",
-          errorMessage: "Cancelled before subagent start",
-        };
-        continue;
-      }
-
-      const systemPrompt = [
-        `You are a focused read-only subagent acting as: ${brief.role}.`,
-        "Investigate strictly within your assigned task and return a concise, factual summary with file paths.",
-        "Explicitly list any unverified assumptions under `not_verified`.",
-        "Never attempt to modify files or execute external side effects.",
-      ].join("\n");
-
-      try {
-        const result = await runAgentLoop(
-          [
-            {
-              role: "user",
-              content: brief.task,
-              provenance: config.parentTainted ? "untrusted_external" : "trusted_user",
-            },
-          ],
-          {
-            model: config.model,
-            systemPrompt,
-            provider: config.provider,
-            tools: safeTools,
-            maxSteps: brief.maxSteps ?? 6,
-            isRoot: false,
-            workspaceRoot: config.workspaceRoot,
-            hooks: config.hooks,
-            eventBus: config.eventBus,
-            signal: config.signal,
-          }
-        );
-
-        const sawUntrusted =
-          config.parentTainted ||
-          result.messages.some((m) => m.provenance === "untrusted_external");
-
-        results[idx] = {
-          role: brief.role,
-          stopReason: result.stopReason,
-          summary: truncateToolOutput(result.finalOutput, maxSummaryChars),
-          steps: result.steps,
-          totalTokens: result.totalUsage.inputTokens + result.totalUsage.outputTokens,
-          provenance: sawUntrusted ? "untrusted_external" : "tool_output",
-          errorMessage: result.errorMessage,
-        };
-      } catch (err) {
-        results[idx] = {
-          role: brief.role,
-          stopReason: "error",
-          summary: "",
-          steps: 0,
-          totalTokens: 0,
-          provenance: config.parentTainted ? "untrusted_external" : "tool_output",
-          errorMessage: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }
-  }
-
-  const poolSize = Math.min(maxConcurrency, briefs.length);
-  await Promise.all(Array.from({ length: poolSize }, () => worker()));
-  return results;
-}
 ```
 
-这段实现里藏着六个决定线上成败的工程细节：
+对照图 7-2 与 [subagent-runner.ts](../../code-examples/src/multi-agent/subagent-runner.ts) 完整实现，六个决定线上成败的工程细节缺一不可：
 
-1. **物理级工具剥离与只读边界提醒**：第 54 行 `config.tools.filter((t) => t.definition.sideEffect === "read_only")` 在请求发给模型前就把一切本地写、外网写和不可逆工具彻底剔除。配套测试 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 专门校验了一个标记为 `irreversible` 的 `delete_all` 工具——子 Agent 的模型请求里 `tools.length` 为 `0`，模型连这个工具的存在都无从得知。同时需要清醒认识：`read_only` 只是工具注册时声明的元数据，本身并不约束“能读哪些数据”，线上仍必须为只读工具显式限定允许访问的数据根（例如 `workspaceRoot` 路径白名单或租户只读视图），避免“只读”侦察兵顺手读出宿主私钥或跨租户敏感表。
-2. **有界并发池（`maxConcurrency`，默认 4）**：第 55、60–137 行不再对任意长度的 `briefs` 直接无节制 `Promise.all`，而是通过固定并发工作池把同时在跑的子 Agent 数量限制在默认 4 个（严格兑现后文单轮 3–6 个的并发预算），防止突发扇出打爆模型 API 限流或本机文件句柄。
-3. **父级治理信号全量透传**：第 101–105 行把父会话的 `signal`（`AbortSignal`）、`hooks`、`eventBus` 原样传入每个子循环，并显式标记 `isRoot: false`。这意味着用户点下“停止”时未启动或运行中的子 Agent 会同步中止，子 Agent 触发的每一次模型调用与工具执行依然受第 9 章策略门禁和第 11 章成本追踪管辖，不会沦为绕开监控的“法外飞地”。
-4. **单任务错误隔离（Per-Brief Error Isolation）**：第 86–132 行的独立 `try/catch` 确保某个子任务因上游超时或模型错误抛出异常时，仅在对应槽位产出 `stopReason: "error"` 与 `errorMessage`，绝不会让整个 `Promise.all` 整体 reject 而白白丢弃其余健康兄弟的调查报告（`sandbox-multiagent-runtime.test.ts` 已对一成功一失败的兄弟组合做过显式断言）。
-5. **全新窗口、步数封顶与回传截断**：每个 Subagent 用单条初始消息启动独立 `runAgentLoop`，默认 `maxSteps ?? 6` 封顶，并在第 116 行用 `truncateToolOutput(result.finalOutput, maxSummaryChars)`（默认 4000 字符）强制截断回传摘要，防止话痨型子 Agent 把原始日志倾倒回父窗口；同时第 82 行系统提示词直接要求显式列出 `not_verified` 未验证项。
-6. **污点溯源传播（`parentTainted`）与高低模型混搭**：如果父会话已经接触过不可信外部输入（`parentTainted: true`），第 92 行绝不把主 Agent 生成的任务书盲目标记为 `trusted_user`，而是继承 `untrusted_external`；并且只要父级已受污染或子 Agent 自身读取了 `untrusted_external` 数据，第 109–119 行也会让返回的 `SubagentReport.provenance` 继续携带 `untrusted_external`，堵住“借子 Agent 洗白提示注入污点”的旁路（详见第 9 章）。此外 `SubagentDispatcherConfig` 独立接收 `model` 参数，参考 Anthropic 研究系统的实践（强推理模型做主编排、性价比更高的模型做平行子检索 [2]），可以把大批量只读侦察下放给更轻快便宜的模型（架构推断）。
+1. **物理级工具剥离与只读边界提醒**：L54 `config.tools.filter((t) => t.definition.sideEffect === "read_only")` 在请求发给模型前就把一切本地写、外网写和不可逆工具彻底剔除。配套测试 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 专门校验了一个标记为 `irreversible` 的 `delete_all` 工具——子 Agent 的模型请求里 `tools.length` 为 `0`，模型连这个工具的存在都无从得知。同时需要清醒认识：`read_only` 只是工具注册时声明的元数据，本身并不约束“能读哪些数据”，线上仍必须为只读工具显式限定允许访问的数据根（例如 `workspaceRoot` 路径白名单或租户只读视图），避免“只读”侦察兵顺手读出宿主私钥或跨租户敏感表。
+2. **有界并发池（`maxConcurrency`，默认 4）**：L55 及 L60–L137 不再对任意长度的 `briefs` 直接无节制 `Promise.all`，而是通过固定并发工作池把同时在跑的子 Agent 数量限制在默认 4 个（严格兑现后文单轮 3–6 个的并发预算），防止突发扇出打爆模型 API 限流或本机文件句柄。
+3. **父级治理信号全量透传**：L101–L105 把父会话的 `signal`（`AbortSignal`）、`hooks`、`eventBus` 原样传入每个子循环，并显式标记 `isRoot: false`。这意味着用户点下“停止”时未启动或运行中的子 Agent 会同步中止，子 Agent 触发的每一次模型调用与工具执行依然受第 9 章策略门禁和第 11 章成本追踪管辖，不会沦为绕开监控的“法外飞地”。
+4. **单任务错误隔离（Per-Brief Error Isolation）**：L86–L132 的独立 `try/catch` 确保某个子任务因上游超时或模型错误抛出异常时，仅在对应槽位产出 `stopReason: "error"` 与 `errorMessage`，绝不会让整个 `Promise.all` 整体 reject 而白白丢弃其余健康兄弟的调查报告（[sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 已对一成功一失败的兄弟组合做过显式断言）。
+5. **全新窗口、步数封顶与回传截断**：每个 Subagent 用单条初始消息启动独立 `runAgentLoop`，默认 `maxSteps ?? 6` 封顶（L100），并在 L116 用 `truncateToolOutput(result.finalOutput, maxSummaryChars)`（默认 4000 字符）强制截断回传摘要，防止话痨型子 Agent 把原始日志倾倒回父窗口；同时 L82 系统提示词直接要求显式列出 `not_verified` 未验证项。
+6. **污点溯源传播（`parentTainted`）与高低模型混搭**：如果父会话已经接触过不可信外部输入（`parentTainted: true`），L92 绝不把主 Agent 生成的任务书盲目标记为 `trusted_user`，而是继承 `untrusted_external`；并且只要父级已受污染或子 Agent 自身读取了 `untrusted_external` 数据，L109–L119 也会让返回的 `SubagentReport.provenance` 继续携带 `untrusted_external`，堵住“借子 Agent 洗白提示注入污点”的旁路（详见第 9 章）。此外 `SubagentDispatcherConfig` 独立接收 `model` 参数，参考 Anthropic 研究系统的实践（强推理模型做主编排、性价比更高的模型做平行子检索 [2]），可以把大批量只读侦察下放给更轻快便宜的模型（架构推断）。
 
 **什么时候不该用只读 Subagent**：目标路径已经明确、只需读 1 到 2 个文件就能回答的问题，硬拉起子 Agent 只会白白多付一遍完整 System Prompt 与网络往返延迟（工程经验）；或者子问题彼此强依赖前一步结论时，并行扇出反而会重复做无用功。
 
@@ -218,71 +100,14 @@ export async function runReadOnlySubagents(
 
 > **安全边界警告**：**Git Worktree 只用于隔离并行编辑的工作目录，绝不是安全边界（Security Boundary）！** 同一仓库派生的所有 worktree 都共享父仓库的 `.git` 目录（包含 `hooks/`、`config`、`refs/` 与对象库）。如果某个写 Worker 遭到提示注入或执行了恶意构建脚本，它完全可以通过共享 `.git` 植入恶意 Git Hook（污染后续宿主执行的所有 `git` 命令）或直接改写主仓库 `refs/`。只要写 Worker 会执行不可信代码、安装第三方依赖或运行外部测试，就**必须在第 6 章的沙箱（容器 / MicroVM）内运行并隔离或保护共享 `.git` 目录，或者直接使用完全独立的仓库克隆（isolated clone）**。
 
-下面看 `code-examples/src/multi-agent/worktree-coordinator.ts`（第 10–107 行）的真实可执行实现（已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中对真实 `git` 仓库完成创建、提交、新建未追踪文件、Diff 与清理全链路测试）：
+把 [worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 接入多写手流水线后，从锁定 `baseSha`、沙箱内并行写入、全量变更审计到验证合入与失败回滚的完整时序如图 7-3 所示（已在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中对真实 `git` 仓库完成创建、提交、新建未追踪文件、Diff 与清理全链路测试）：
+
+![图 7-3：Git Worktree 并行写隔离、baseSha 验收与失败回滚时序](../../assets/diagrams/ch07-worktree-isolation-flow.svg)
+
+下面节选 [worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 中最容易出现验收盲区的 `diff()` 方法（L71–L87，完整 `create()` / `makeUniqueSlug()` / `cleanup()` 见源码文件）：
 
 ```ts
-// 来源: code-examples/src/multi-agent/worktree-coordinator.ts (L10–L107)
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import path from "node:path";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
-const GIT_MAX_BUFFER = 16 * 1024 * 1024;
-
-export interface WorktreeHandle {
-  readonly workerId: string;
-  readonly branchName: string;
-  readonly worktreePath: string;
-  /** Exact base commit SHA captured when the worktree was created. */
-  readonly baseSha: string;
-}
-
-async function runGit(cwd: string, args: readonly string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", [...args], {
-    cwd,
-    maxBuffer: GIT_MAX_BUFFER,
-  });
-  return stdout;
-}
-
-function makeUniqueSlug(workerId: string): string {
-  const trimmed = workerId.trim();
-  if (!trimmed) throw new Error("workerId must be non-empty");
-  const slug = trimmed.replace(/[^a-zA-Z0-9_-]/g, "-");
-  if (slug === trimmed) return slug;
-  const hash = createHash("sha256").update(trimmed).digest("hex").slice(0, 8);
-  return `${slug}-${hash}`;
-}
-
-export class GitWorktreeCoordinator {
-  private readonly repoRoot: string;
-  private readonly worktreesBaseDir: string;
-
-  constructor(repoRoot: string, worktreesBaseDir: string) {
-    this.repoRoot = path.resolve(repoRoot);
-    this.worktreesBaseDir = path.resolve(worktreesBaseDir);
-  }
-
-  /** Creates an isolated working directory + dedicated branch from exact `baseRef` SHA. */
-  async create(workerId: string, baseRef = "HEAD"): Promise<WorktreeHandle> {
-    const safeId = makeUniqueSlug(workerId);
-    const branchName = `agent-worker/${safeId}`;
-    const worktreePath = path.join(this.worktreesBaseDir, safeId);
-    const baseSha = (await runGit(this.repoRoot, ["rev-parse", "--verify", baseRef])).trim();
-
-    await runGit(this.repoRoot, [
-      "worktree",
-      "add",
-      "-b",
-      branchName,
-      worktreePath,
-      baseSha,
-    ]);
-
-    return { workerId: safeId, branchName, worktreePath, baseSha };
-  }
-
+// 来源: code-examples/src/multi-agent/worktree-coordinator.ts (L71–L87)
   /**
    * Returns the complete candidate diff relative to `handle.baseSha`, capturing
    * committed, staged, AND unstaged changes (plus listing any untracked files so
@@ -300,75 +125,14 @@ export class GitWorktreeCoordinator {
       .join("\n");
     return `${trackedDiff}${trackedDiff && !trackedDiff.endsWith("\n") ? "\n" : ""}${untrackedHeader}\n`;
   }
-
-  /**
-   * Removes the worktree directory and deletes the temporary worker branch cleanly.
-   * Each step runs independently so partial prior cleanup does not orphan the branch.
-   */
-  async cleanup(handle: WorktreeHandle): Promise<void> {
-    let removeErr: unknown;
-    try {
-      await runGit(this.repoRoot, ["worktree", "remove", "--force", handle.worktreePath]);
-    } catch (err) {
-      removeErr = err;
-    }
-    try {
-      await runGit(this.repoRoot, ["branch", "-D", handle.branchName]);
-    } catch (branchErr) {
-      if (removeErr) throw removeErr;
-      throw branchErr;
-    }
-  }
-}
-```
-
-把这段协调器接入多写手流水线，完整的隔离—验证—合入（含失败与冲突回退分支）时序如下：
-
-```mermaid
-sequenceDiagram
-    participant Orch as Orchestrator 主控
-    participant Coord as GitWorktreeCoordinator
-    participant WA as Write Worker A
-    participant WB as Write Worker B
-    participant Sbx as Sandbox Verifier
-
-    Orch->>Coord: create worker-a and worker-b from baseSha
-    par 并行隔离开发
-        Orch->>WA: 在 worktrees/worker-a 修改模块 A
-        WA-->>Orch: 提交完成报告
-    and
-        Orch->>WB: 在 worktrees/worker-b 修改模块 B
-        WB-->>Orch: 提交完成报告
-    end
-    Orch->>Coord: diff handleA and diff handleB against baseSha
-    Orch->>Sbx: 分别在独立沙箱运行类型检查与单测
-    alt 任一候选验证失败
-        Sbx-->>Orch: 返回非零退出码与错误日志
-        Orch->>Orch: 归档失败候选 Diff 供重试或人工排查
-    else 全部候选验证通过
-        Sbx-->>Orch: 全部通过 退出码 0
-        Orch->>Orch: 顺序合入主干分支
-        alt 合入出现冲突
-            Orch->>Orch: 中止合并并保持主干洁净<br/>回退为单线程主干重做或人工裁决
-        else 合入无冲突
-            Orch->>Sbx: 在主干复跑全量集成测试
-            alt 集成测试失败
-                Sbx-->>Orch: 检测到跨模块语义回归
-                Orch->>Orch: 回滚合并提交并归档失败报告
-            else 集成测试通过
-                Sbx-->>Orch: 集成验证通过 发布候选变更
-            end
-        end
-    end
-    Orch->>Coord: cleanup handleA and handleB
 ```
 
 落地 Worktree 隔离时还有五条容易踩坑的**工程经验**：
 
-- **精确锁定 `baseSha` 并审查全量变更面**：`create()` 在创建瞬间就用 `git rev-parse --verify` 记下确切的 `baseSha`（第 57 行）；`diff(handle)` 随后执行 `git diff <baseSha>` 同时覆盖 Worker 已提交、已暂存与未暂存改动，再通过 `git ls-files --others --exclude-standard` 揪出未追踪新建文件（例如新补的单元测试，第 76–87 行），绝不因 Worker 自行 `git commit` 或漏 `git add` 而产生审查盲区。底层 `runGit` 还把 `maxBuffer` 调大到 **16MB** 且不调用 `.trim()`，防止大补丁触发缓冲区溢出或破坏补丁尾部换行符。
-- **用 `execFile` 与无碰撞 Slug 杜绝注入与覆写**：上述代码用 `execFile("git", [...args])` 传参数组避免 shell 注入；第 34–41 行的 `makeUniqueSlug` 在发生字符替换时自动拼接 8 位 SHA-256 短哈希后缀，防止 `"a b"` 与 `"a-b"` 两个 Worker 撞成同一个目录和分支。
+- **精确锁定 `baseSha` 并审查全量变更面**：`create()` 在创建瞬间就用 `git rev-parse --verify` 记下确切的 `baseSha`（L57）；`diff(handle)`（L71–L87）随后执行 `git diff <baseSha>` 同时覆盖 Worker 已提交、已暂存与未暂存改动，再通过 `git ls-files --others --exclude-standard` 揪出未追踪新建文件（例如新补的单元测试），绝不因 Worker 自行 `git commit` 或漏 `git add` 而产生审查盲区。底层 `runGit`（L16、L26–L32）还把 `maxBuffer` 调大到 **16MB** 且不调用 `.trim()`，防止大补丁触发缓冲区溢出或破坏补丁尾部换行符。
+- **用 `execFile` 与无碰撞 Slug 杜绝注入与覆写**：[worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 用 `execFile("git", [...args])` 传参数组避免 shell 注入；L34–L41 的 `makeUniqueSlug` 在发生字符替换时自动拼接 8 位 SHA-256 短哈希后缀，防止 `"a b"` 与 `"a-b"` 两个 Worker 撞成同一个目录和分支。
 - **依赖目录不要盲目重装**：Node/Python 项目的 `node_modules` 或虚拟环境如果每个 worktree 全量重装，磁盘与冷启动时间会瞬间爆炸；生产环境通常结合包管理器全局硬链接缓存（如 pnpm store / uv cache）或把第 6 章的轻量容器/MicroVM 镜像直接挂载到对应 `worktreePath`。
-- **独立容错清理、先归档后 `--force`、再配孤儿对账**：第 93–106 行的 `cleanup(handle)` 把 `worktree remove --force` 与 `branch -D` 拆成两个独立 `try/catch`，避免前一步失败就把临时分支遗留成孤儿。不过要认清两个线上故障边界：第一，调用 `--force` 销毁失败候选前，生产编排器应先归档该候选的 `diff` 与测试日志，否则排障现场一去不复返；第二，`finally` 块无法扛住进程被 `SIGKILL` / OOMKill 强杀，而 `git worktree prune` 只会清理“工作目录已被删除”的孤立元数据，因此线上必须配合定期孤儿 worktree 对账任务（按租约/TTL 扫描并回收残留目录与过期 `agent-worker/*` 分支）。
+- **独立容错清理、先归档后 `--force`、再配孤儿对账**：L93–L106 的 `cleanup(handle)` 把 `worktree remove --force` 与 `branch -D` 拆成两个独立 `try/catch`，避免前一步失败就把临时分支遗留成孤儿。不过要认清两个线上故障边界：第一，调用 `--force` 销毁失败候选前，生产编排器应先归档该候选的 `diff` 与测试日志，否则排障现场一去不复返；第二，`finally` 块无法扛住进程被 `SIGKILL` / OOMKill 强杀，而 `git worktree prune` 只会清理“工作目录已被删除”的孤立元数据，因此线上必须配合定期孤儿 worktree 对账任务（按租约/TTL 扫描并回收残留目录与过期 `agent-worker/*` 分支）。
 - **切勿把 Worktree 当成权限沙箱**：再次呼应上文警告——任何涉及执行模型生成代码或不可信测试脚本的 Worker，必须叠加第 6 章沙箱隔离并防止其篡改共享 `.git` 元数据。
 
 **什么时候不该用 Git Worktree 并行写**：当两个子任务注定要修改同一个共享核心接口、同一张数据库迁移表或全局状态定义时，Worktree 只是把“写入时的文件互相覆盖”推迟到了“合入时的语义冲突”。Git 能帮你做行级三方合并，但管不了两段逻辑在业务语义上互相打架——这类强耦合改动，老老实实回归 Cognition 强调的单线程主干 [1]。

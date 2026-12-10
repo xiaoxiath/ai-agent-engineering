@@ -81,10 +81,10 @@ flowchart TD
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–162 行）的真实代码：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–163 行）的真实代码：
 
 ```ts
-// 来源: code-examples/src/runtime/event-store.ts (L13–L162)
+// 来源: code-examples/src/runtime/event-store.ts (L13–L163)
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -106,7 +106,9 @@ export class JsonlEventStore {
 
   private fileFor(sessionId: string): string {
     const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    return path.join(this.baseDir, `${encoded}.events.jsonl`);
+    // `v2.` prefix contains `.`, which is outside the base64url alphabet, making
+    // canonical hex filenames mathematically disjoint from any legacy base64url file.
+    return path.join(this.baseDir, `v2.${encoded}.events.jsonl`);
   }
 
   private legacyFileFor(sessionId: string): string {
@@ -212,11 +214,10 @@ export class JsonlEventStore {
     const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
     const task = prev.then(async () => {
       await mkdir(this.baseDir, { recursive: true });
-      if (!this.seqMap.has(event.sessionId)) {
-        const lastSeq = await this.recoverSession(event.sessionId);
-        this.seqMap.set(event.sessionId, lastSeq);
-      }
-      const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
+      // Always verify disk integrity and recover latest seq inside the serialized chain
+      // so even an existing store instance refuses to append onto a corrupted log.
+      const lastSeq = await this.recoverSession(event.sessionId);
+      const nextSeq = lastSeq + 1;
       this.seqMap.set(event.sessionId, nextSeq);
       const envelope: StoredEnvelope = { seq: nextSeq, event };
       await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
@@ -239,8 +240,8 @@ export class JsonlEventStore {
 
 这段 150 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
 
-- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–35 行）采用无损小写 **`hex` 编码**（`Buffer.from(sessionId, "utf8").toString("hex")`）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 同文件 `readVerifiedRaw()`（第 78–104 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会逐条校验全部记录的 `event.sessionId === sessionId`（若混入其他会话记录则 Fail-Closed 报错拒绝迁移），绝不在大小写不敏感卷上跨会话误读。进程重启后首次调用 `append()`（第 136–155 行）时，会先执行 `recoverSession()`（第 122–134 行）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
-- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 157–161 行）与 `parseRawLog()`（第 42–76 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**按原始换行位置严格判定，仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行——一旦遇到**已以换行符结尾但 JSON 无效**的记录（即使其后还跟有尾随空格）或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
+- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–37 行）采用带 `v2.` 命名空间前缀的无损小写 **`hex` 编码**（`v2.${hex}.events.jsonl`，因 `.` 不在 `base64url` 字符集中，在数学上与任何旧 `base64url` 文件名完全不相交）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 同文件 `readVerifiedRaw()`（第 80–106 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会逐条校验全部记录的 `event.sessionId === sessionId`（若混入其他会话记录则 Fail-Closed 报错拒绝迁移），绝不在大小写不敏感卷上跨会话误读。每次在串行写队列内调用 `append()`（第 138–156 行）时，都会先执行 `recoverSession()`（第 124–136 行）核验磁盘完整性并回读最新 `seq`（即便是同一存活实例遇到外部磁盘损坏也会立即拒绝追加）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
+- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 158–162 行）与 `parseRawLog()`（第 44–78 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**按原始换行位置严格判定，仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行——一旦遇到**已以换行符结尾但 JSON 无效**的记录（即使其后还跟有尾随空格）或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
 - **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `createAgUiTranslator` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
 - **集群演进边界（架构推断）**：`JsonlEventStore` 适用于单节点演示与本地代理；部署到多副本集群时，必须将其替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），并在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入。
 
@@ -248,10 +249,10 @@ export class JsonlEventStore {
 
 ### 机制二：检查点挂起与幂等键防重放（`durable-runner.ts`）
 
-解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–128 行）的完整核心实现：
+解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–129 行）的完整核心实现：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L11–L128)
+// 来源: code-examples/src/runtime/durable-runner.ts (L11–L129)
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -276,7 +277,8 @@ export class FileCheckpointStore {
 
   private pathFor(sessionId: string): string {
     const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    return path.join(this.dir, `${encoded}.checkpoint.json`);
+    // `v2.` prefix contains `.` (outside base64url), guaranteeing disjointness from legacy files.
+    return path.join(this.dir, `v2.${encoded}.checkpoint.json`);
   }
 
   private legacyPathFor(sessionId: string): string {
@@ -593,7 +595,7 @@ stateDiagram-v2
     Rejected --> [*]
 ```
 
-不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 110–119 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 119 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
+不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 111–120 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 120 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
 
 问得好——这正是经典的 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭外部动作完成至本地检查点原子落盘之间的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面采用「本地至少一次执行 + 幂等去重（At-Least-Once + Deduplication）」，同时把同一个不可变业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头（或在下游不支持幂等头、请求超时结果未知时，通过交易状态查询接口先对账再决定是否补发）。** 这样即便在双写窗口内宕机，重启重投到达下游时也能由下游同键去重并返回原交易回执，从而实现真正的端到端**「等效一次（Effectively-Once）」**语义。
 

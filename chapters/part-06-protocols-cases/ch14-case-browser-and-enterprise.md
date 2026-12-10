@@ -307,10 +307,10 @@ Phase 1 订阅 `EventBus`，一边把所有原始事件追加写入 JSONL 审计
     const allStoredEvents = await eventStoreB.readAll(sessionId);
 ```
 
-支撑上述可靠性的底层实现同样简洁透明。其一是 `code-examples/src/runtime/durable-runner.ts`：其中 `FileCheckpointStore.pathFor`（lines 33-36）使用小写 `hex` 编码生成检查点文件名（杜绝大小写不敏感文件系统上的碰撞风险，并在 `load` 中提供经 `sessionId` 严格校验的旧 `base64url` 升级回读兼容），`save`（lines 44-59）采用临时文件写入 + `handle.sync()` 刷盘 + `rename()` 原子替换，`load`（lines 62-80）仅在 `ENOENT` 时返回 `null`、遇到损坏 JSON 直接抛错 Fail-Closed；而 `executeIdempotentEffect`（lines 90-128）按**会话粒度（`sessionId`）**串行化并发检查点更新，先从磁盘重读最新检查点再决定执行或重放：
+支撑上述可靠性的底层实现同样简洁透明。其一是 `code-examples/src/runtime/durable-runner.ts`：其中 `FileCheckpointStore.pathFor`（lines 33-37）使用带 `v2.` 前缀的小写 `hex` 编码生成检查点文件名（杜绝大小写不敏感文件系统上的碰撞风险，并在 `load` 中提供经 `sessionId` 严格校验的旧 `base64url` 升级回读兼容），`save`（lines 45-60）采用临时文件写入 + `handle.sync()` 刷盘 + `rename()` 原子替换，`load`（lines 63-81）仅在 `ENOENT` 时返回 `null`、遇到损坏 JSON 直接抛错 Fail-Closed；而 `executeIdempotentEffect`（lines 91-129）按**会话粒度（`sessionId`）**串行化并发检查点更新，先从磁盘重读最新检查点再决定执行或重放：
 
 ```ts
-// 摘自 code-examples/src/runtime/durable-runner.ts (lines 90-128)
+// 摘自 code-examples/src/runtime/durable-runner.ts (lines 91-129)
 export async function executeIdempotentEffect(
   store: FileCheckpointStore,
   fallbackCheckpoint: SessionCheckpoint,

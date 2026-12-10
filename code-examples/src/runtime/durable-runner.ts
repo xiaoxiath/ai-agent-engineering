@@ -32,7 +32,8 @@ export class FileCheckpointStore {
 
   private pathFor(sessionId: string): string {
     const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    return path.join(this.dir, `${encoded}.checkpoint.json`);
+    // `v2.` prefix contains `.` (outside base64url), guaranteeing disjointness from legacy files.
+    return path.join(this.dir, `v2.${encoded}.checkpoint.json`);
   }
 
   private legacyPathFor(sessionId: string): string {

@@ -31,7 +31,9 @@ export class JsonlEventStore {
 
   private fileFor(sessionId: string): string {
     const encoded = Buffer.from(sessionId, "utf8").toString("hex");
-    return path.join(this.baseDir, `${encoded}.events.jsonl`);
+    // `v2.` prefix contains `.`, which is outside the base64url alphabet, making
+    // canonical hex filenames mathematically disjoint from any legacy base64url file.
+    return path.join(this.baseDir, `v2.${encoded}.events.jsonl`);
   }
 
   private legacyFileFor(sessionId: string): string {
@@ -137,11 +139,10 @@ export class JsonlEventStore {
     const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
     const task = prev.then(async () => {
       await mkdir(this.baseDir, { recursive: true });
-      if (!this.seqMap.has(event.sessionId)) {
-        const lastSeq = await this.recoverSession(event.sessionId);
-        this.seqMap.set(event.sessionId, lastSeq);
-      }
-      const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
+      // Always verify disk integrity and recover latest seq inside the serialized chain
+      // so even an existing store instance refuses to append onto a corrupted log.
+      const lastSeq = await this.recoverSession(event.sessionId);
+      const nextSeq = lastSeq + 1;
       this.seqMap.set(event.sessionId, nextSeq);
       const envelope: StoredEnvelope = { seq: nextSeq, event };
       await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");

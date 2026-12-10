@@ -143,7 +143,7 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     assert.deepEqual(replayed.map((e) => e.seq), [1, 2]);
 
     // Torn trailing line from abrupt crash MUST be trimmed cleanly before subsequent append
-    const hexFile = path.join(dir, `${Buffer.from("sess.1", "utf8").toString("hex")}.events.jsonl`);
+    const hexFile = path.join(dir, `v2.${Buffer.from("sess.1", "utf8").toString("hex")}.events.jsonl`);
     await appendFile(hexFile, '{"seq":3,"event":{"truncated', "utf8");
     const store3 = new JsonlEventStore(dir);
     const afterCrash = await store3.append({
@@ -156,13 +156,14 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     const recoveredAll = await store3.readAll("sess.1");
     assert.deepEqual(recoveredAll.map((e) => e.seq), [1, 2, 3]);
 
-    // Case-insensitive filesystem collision check (hex filenames keep distinct session IDs isolated)
+    // Case-insensitive filesystem collision check (v2.<hex> filenames keep distinct session IDs isolated)
     await store3.append({ type: "run_started", sessionId: "AbC", timestamp: 1, model: "m" });
     await store3.append({ type: "run_started", sessionId: "abc", timestamp: 2, model: "m" });
     assert.equal((await store3.readAll("AbC")).length, 1);
     assert.equal((await store3.readAll("abc")).length, 1);
 
     // Complete newline-terminated corrupt record (even if followed by trailing spaces!) MUST throw
+    // for BOTH a fresh store instance AND the same existing store instance!
     await appendFile(hexFile, '{"corrupt":\n   ', "utf8");
     const storeCorrupt = new JsonlEventStore(dir);
     await assert.rejects(() => storeCorrupt.readAll("sess.1"), /Corrupt event log/);
@@ -170,6 +171,21 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
       () => storeCorrupt.append({ type: "run_started", sessionId: "sess.1", timestamp: 4000, model: "sim" }),
       /Corrupt event log/
     );
+    await assert.rejects(
+      () => store3.append({ type: "run_started", sessionId: "sess.1", timestamp: 4001, model: "sim" }),
+      /Corrupt event log/
+    );
+
+    // Cross-encoding collision guard: base64url("wO4") === hex("Ѐ") === "d080"; v2. prefix keeps them disjoint!
+    const overlapLegacy = Buffer.from("wO4", "utf8").toString("base64url");
+    await writeFile(
+      path.join(dir, `${overlapLegacy}.events.jsonl`),
+      JSON.stringify({ seq: 1, event: { type: "run_started", sessionId: "wO4", timestamp: 1, model: "m" } }) + "\n",
+      "utf8"
+    );
+    const overlapStore = new JsonlEventStore(dir);
+    assert.deepEqual(await overlapStore.readAll("Ѐ"), []);
+    assert.equal((await overlapStore.readAll("wO4")).length, 1);
 
     // Legacy base64url log with MIXED session ownership MUST fail closed (refuse migration)
     const mixedSid = "legacy-mixed-1";

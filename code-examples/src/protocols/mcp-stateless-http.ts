@@ -460,7 +460,7 @@ export function matchesMcpParamHeader(actual: string, expected: string): boolean
     const buf = Buffer.from(b64, "base64");
     if (buf.toString("base64") !== b64) return false;
     try {
-      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf);
       return decoded === expected;
     } catch {
       return false;

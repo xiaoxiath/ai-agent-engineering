@@ -32,7 +32,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  open,
   readdir,
   readFile,
   realpath,
@@ -180,15 +179,48 @@ function parseLockPayload(raw: string): LockFilePayload | undefined {
       return { pid: parsed.pid, token: parsed.token };
     }
   } catch {
-    // Partially written or legacy lock file
+    // Fall through to check legacy plain-PID lock format (`"<pid>\n"`)
+  }
+  const legacyMatch = /^\s*(\d+)\s*$/.exec(raw);
+  if (legacyMatch) {
+    const pid = Number(legacyMatch[1]);
+    if (Number.isSafeInteger(pid) && pid > 0) {
+      return { pid, token: "" };
+    }
   }
   return undefined;
 }
 
 /**
+ * Atomically creates `targetPath` with complete `content` via temp-file + POSIX `link()`,
+ * guaranteeing readers NEVER observe an empty or half-written lock file.
+ * Returns `true` if acquired, `false` if `targetPath` already exists (`EEXIST`).
+ */
+async function tryAtomicLinkCreate(
+  dir: string,
+  targetPath: string,
+  content: string
+): Promise<boolean> {
+  const tmpPath = path.join(dir, `.tmp-lock-${process.pid}-${randomUUID()}`);
+  await writeFile(tmpPath, content, { encoding: "utf8", flag: "wx" });
+  try {
+    await link(tmpPath, targetPath);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      return false;
+    }
+    throw err;
+  } finally {
+    await unlink(tmpPath).catch(() => {});
+  }
+}
+
+/**
  * Serializes mutations across BOTH multiple in-process tool instances AND separate OS processes
- * sharing the same `(stateDir, lockName)` via an in-process queue plus a PID-checked,
- * heartbeat-refreshed exclusive `.lock` file. A live owner's lock is NEVER stolen regardless of age.
+ * sharing the same `(stateDir, lockName)` via an in-process queue plus an atomically published,
+ * PID-checked, heartbeat-refreshed exclusive `.lock` file. A live owner's lock (and a live
+ * reclaimer's `.reclaim` guard) is NEVER stolen regardless of age.
  */
 export async function withDurableFileLock<T>(
   stateDir: string,
@@ -209,76 +241,77 @@ export async function withDurableFileLock<T>(
 
   await prev;
   const lockPath = path.join(canonicalStateDir, `.lock-${sha256Hex(lockName).slice(0, 20)}`);
-  const reclaimPath = `${lockPath}.reclaim`;
   const ownerToken = randomUUID();
   const payload = JSON.stringify({ pid: process.pid, token: ownerToken });
-  let lockHandle: Awaited<ReturnType<typeof open>> | undefined;
+  let acquired = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
-  const tryReclaimDeadLock = async (expectedRaw: string): Promise<void> => {
-    let guard: Awaited<ReturnType<typeof open>> | undefined;
-    try {
-      guard = await open(reclaimPath, "wx");
-      await guard.writeFile(`${process.pid}\n`, "utf8");
-    } catch {
-      // Another process is reclaiming; check if reclaim guard itself is orphaned (>5s)
+  const tryReclaimDeadLock = async (expectedRaw: string): Promise<boolean> => {
+    const reclaimPath = `${lockPath}.reclaim-${sha256Hex(expectedRaw).slice(0, 16)}`;
+    const reclaimPayload = JSON.stringify({ pid: process.pid, token: randomUUID() });
+    const gotGuard = await tryAtomicLinkCreate(canonicalStateDir, reclaimPath, reclaimPayload);
+    if (!gotGuard) {
+      // Another process holds `.reclaim`: NEVER remove it while its owner PID is alive!
       try {
-        const gStat = await lstat(reclaimPath);
-        if (Date.now() - gStat.mtimeMs > 5_000) {
+        const [gStat, gRaw] = await Promise.all([lstat(reclaimPath), readFile(reclaimPath, "utf8")]);
+        const gMeta = parseLockPayload(gRaw);
+        if (gMeta) {
+          if (!isPidAlive(gMeta.pid)) {
+            await unlink(reclaimPath).catch(() => {});
+          }
+        } else if (Date.now() - gStat.mtimeMs > 30_000) {
           await unlink(reclaimPath).catch(() => {});
         }
       } catch {
         // already gone
       }
-      return;
+      return false;
     }
+    let unlinked = false;
     try {
       const currentRaw = await readFile(lockPath, "utf8").catch(() => undefined);
       if (currentRaw === expectedRaw) {
         const currentMeta = parseLockPayload(currentRaw);
         if (!currentMeta || !isPidAlive(currentMeta.pid)) {
           await unlink(lockPath).catch(() => {});
+          unlinked = true;
         }
       }
     } finally {
-      await guard.close().catch(() => {});
-      await unlink(reclaimPath).catch(() => {});
+      const onDiskGuard = await readFile(reclaimPath, "utf8").catch(() => undefined);
+      if (onDiskGuard === reclaimPayload) {
+        await unlink(reclaimPath).catch(() => {});
+      }
     }
+    return unlinked;
   };
 
   try {
     const deadline = Date.now() + timeoutMs;
     while (true) {
-      try {
-        lockHandle = await open(lockPath, "wx");
-        await lockHandle.writeFile(payload, "utf8");
+      if (await tryAtomicLinkCreate(canonicalStateDir, lockPath, payload)) {
+        acquired = true;
         break;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST") {
-          // e.g., read-only stateDir (EACCES/EROFS) or non-directory (ENOTDIR) -> propagate cleanly
-          throw err;
-        }
-        // Check lock owner liveness: NEVER steal a lock held by a living process.
-        try {
-          const [st, raw] = await Promise.all([lstat(lockPath), readFile(lockPath, "utf8")]);
-          const meta = parseLockPayload(raw);
-          if (meta) {
-            if (!isPidAlive(meta.pid)) {
-              await tryReclaimDeadLock(raw);
-              continue;
-            }
-          } else if (Date.now() - st.mtimeMs > 30_000) {
-            // Uninitialized/corrupt lock file left behind by a crash between open("wx") and writeFile
-            await tryReclaimDeadLock(raw);
-            continue;
+      }
+      // Check lock owner liveness: NEVER steal a lock held by a living process (JSON or legacy PID).
+      let reclaimed = false;
+      try {
+        const [st, raw] = await Promise.all([lstat(lockPath), readFile(lockPath, "utf8")]);
+        const meta = parseLockPayload(raw);
+        if (meta) {
+          if (!isPidAlive(meta.pid)) {
+            reclaimed = await tryReclaimDeadLock(raw);
           }
-        } catch {
-          continue;
+        } else if (Date.now() - st.mtimeMs > 30_000) {
+          reclaimed = await tryReclaimDeadLock(raw);
         }
-        if (Date.now() >= deadline) {
-          throw new Error(`Timed out waiting for durable state lock: ${lockPath}`);
-        }
+      } catch {
+        // Lock disappeared concurrently; re-check deadline and retry
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for durable state lock: ${lockPath}`);
+      }
+      if (!reclaimed) {
         await new Promise((r) => setTimeout(r, 15));
       }
     }
@@ -292,8 +325,7 @@ export async function withDurableFileLock<T>(
     return await fn();
   } finally {
     if (heartbeat) clearInterval(heartbeat);
-    if (lockHandle) {
-      await lockHandle.close().catch(() => {});
+    if (acquired) {
       const onDisk = await readFile(lockPath, "utf8").catch(() => undefined);
       if (onDisk === payload) {
         await unlink(lockPath).catch(() => {});

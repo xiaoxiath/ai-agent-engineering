@@ -128,11 +128,11 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, resultType, x-
     assert.equal(regionalOk.output, "region=us-west1");
 
     const regionalUtf8NestedOk = await client.callTool("regional_ping", {
-      region: "北京",
+      region: "\uFEFF中文",
       filter: { tenant: "华东租户" },
     });
     assert.equal(regionalUtf8NestedOk.isError, false);
-    assert.equal(regionalUtf8NestedOk.output, "region=北京,tenant=华东租户");
+    assert.equal(regionalUtf8NestedOk.output, "region=\uFEFF中文,tenant=华东租户");
 
     const missingParamHdr = await client.rawPost(
       {
@@ -895,6 +895,43 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
     });
     await childPromise;
     assert.equal(await readFile(lockOrderFile, "utf8"), "child-first\nparent-second\n");
+
+    // Legacy plain-PID live lock (`"<pid>\n"`) backdated 120s MUST NOT be stolen while PID is alive
+    const { createHash } = await import("node:crypto");
+    const { utimes: utimesFn } = await import("node:fs/promises");
+    const legacyName = "legacy-pid-live-lock";
+    const legacyHash = createHash("sha256").update(legacyName).digest("hex").slice(0, 20);
+    const legacyLockPath = path.join(stateDir, `.lock-${legacyHash}`);
+    await writeFile(legacyLockPath, `${process.pid}\n`, "utf8");
+    const oldTs = new Date(Date.now() - 120_000);
+    await utimesFn(legacyLockPath, oldTs, oldTs);
+    await assert.rejects(
+      () => withDurableFileLock(stateDir, legacyName, async () => "stolen", 120),
+      /Timed out waiting for durable state lock/
+    );
+    await rm(legacyLockPath, { force: true });
+
+    // Live `.reclaim-*` guard backdated 120s MUST NOT be deleted while reclaimer PID is alive
+    const reclaimTestName = "live-reclaim-guard-lock";
+    const reclaimLockHash = createHash("sha256").update(reclaimTestName).digest("hex").slice(0, 20);
+    const deadLockPath = path.join(stateDir, `.lock-${reclaimLockHash}`);
+    const deadLockRaw = JSON.stringify({ pid: 999_999_999, token: "dead-owner-token" });
+    await writeFile(deadLockPath, deadLockRaw, "utf8");
+    const deadContentHash = createHash("sha256").update(deadLockRaw).digest("hex").slice(0, 16);
+    const liveReclaimPath = `${deadLockPath}.reclaim-${deadContentHash}`;
+    await writeFile(
+      liveReclaimPath,
+      JSON.stringify({ pid: process.pid, token: "live-reclaimer-token" }),
+      "utf8"
+    );
+    await utimesFn(liveReclaimPath, oldTs, oldTs);
+    await assert.rejects(
+      () => withDurableFileLock(stateDir, reclaimTestName, async () => "raced", 120),
+      /Timed out waiting for durable state lock/
+    );
+    assert.equal(await readFile(deadLockPath, "utf8"), deadLockRaw);
+    await rm(liveReclaimPath, { force: true });
+    await rm(deadLockPath, { force: true });
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

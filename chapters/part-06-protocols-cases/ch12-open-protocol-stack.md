@@ -74,7 +74,7 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 | **闸门 2：双通道版本一致** | L108–L133 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
 | **闸门 3：支持版本检查** | L135–L153 | 对全部请求（含 `server/discover`）统一校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
 | **闸门 4：`tools/call` 校验** | L205–L320 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性、`validateToolArgs()` Schema 与递归 `properties` 上声明了 `x-mcp-header` 的 `Mcp-Param-*` 头（含 `=?base64?...?=` UTF-8 哨兵） | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
-| **无状态分发与异常捕获** | L155–L203、L322–L370 | `server/discover` 与 `tools/list` 按 UTF-16 码元排序并附 `resultType: "complete"`、`ttlMs` / `cacheScope`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
+| **无状态分发与异常捕获** | L155–L203、L322–L370 | `server/discover` 与 `tools/list`（工具按 UTF-16 码元排序）均附 `resultType: "complete"`、`ttlMs` / `cacheScope`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
 
 以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“对所有方法的过旧或未知版本统一回报 `-32022` 与支持列表”的契约：
 

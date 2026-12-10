@@ -1,23 +1,33 @@
 /**
- * Programmatic Tool Calling (PTC) Bridge (Ch04).
+ * Programmatic Tool Calling (PTC) Host Bridge (Ch04).
  *
- * Models Anthropic's Programmatic Tool Calling architecture:
- * 1. Tools explicitly opt in via `allowedCallers` ("direct" vs "code_execution").
- * 2. Inside a sandboxed execution container (e.g., Firecracker/gVisor in production),
- *    model-authored code invokes registered tools concurrently (`Promise.all`) and
- *    filters/aggregates raw intermediate payloads locally.
- * 3. Intermediate tool responses NEVER enter the LLM context window—only the final
- *    distilled output returns to the model, slashing both latency and token overhead.
+ * Models Anthropic's Programmatic Tool Calling pattern:
+ * 1. Tools opt in via `allowedCallers` ("direct" vs "code_execution").
+ *    Note: per Claude Platform docs, `allowed_callers` is an execution-path selector,
+ *    NOT a standalone authorization boundary—host hooks must still enforce security policy.
+ * 2. Model-authored code executes inside an isolated container (MicroVM/gVisor in production),
+ *    calling host tools over RPC while raw intermediate results bypass the LLM context window.
+ * 3. Only the final distilled output returns to the LLM context, with call quotas and EventBus audit.
  */
 
-import type { RegisteredTool, ToolExecutionContext } from "../core/types.js";
+import type { EventBus } from "../core/events.js";
+import type { HarnessHooks } from "../core/hooks.js";
+import type { Message, RegisteredTool, ToolCall, ToolExecutionContext } from "../core/types.js";
 import { truncateToolOutput, validateToolArgs } from "./registry.js";
 
 export type ToolCallerKind = "direct" | "code_execution";
 
 export interface PtcCapableTool extends RegisteredTool {
-  /** Mirrors Anthropic's `allowed_callers` capability gate (default: ["direct"]). */
+  /** Mirrors Anthropic's `allowed_callers` execution-mode selector (default: ["direct"]). */
   readonly allowedCallers?: readonly ToolCallerKind[];
+}
+
+export interface PtcRunOptions {
+  readonly maxFinalOutputChars?: number;
+  readonly maxToolCalls?: number;
+  readonly hooks?: HarnessHooks;
+  readonly eventBus?: EventBus;
+  readonly messages?: readonly Message[];
 }
 
 export interface PtcRunReport {
@@ -41,19 +51,33 @@ export class ProgrammaticToolBridge {
   }
 
   /**
-   * Runs a programmatic orchestration routine with strict `allowedCallers` gating.
-   * Note: In multi-tenant production, `program` MUST execute inside an isolated
-   * MicroVM / container sandbox (Ch06), communicating with this host bridge over RPC.
+   * Runs a programmatic orchestration routine with `allowedCallers` gating,
+   * call-count quota, optional host `HarnessHooks` policy enforcement, and `EventBus` auditing.
+   * Note: This in-process callback runner simulates the host bridge for offline tests.
+   * In multi-tenant production, `program` MUST execute inside an isolated MicroVM / container
+   * sandbox (Ch06) communicating with this host bridge over RPC.
    */
   async runProgram(
     program: PtcProgram,
     ctx: ToolExecutionContext,
-    maxFinalOutputChars = 4000
+    options: number | PtcRunOptions = {}
   ): Promise<PtcRunReport> {
+    const opts: PtcRunOptions =
+      typeof options === "number" ? { maxFinalOutputChars: options } : options;
+    const maxFinalOutputChars = opts.maxFinalOutputChars ?? 4000;
+    const maxToolCalls = opts.maxToolCalls ?? 50;
+
     let toolCallsExecuted = 0;
     let rawIntermediateBytes = 0;
 
     const callTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      if (ctx.signal?.aborted) {
+        throw new Error("[PTC_ABORTED] Programmatic execution aborted by caller signal.");
+      }
+      if (toolCallsExecuted >= maxToolCalls) {
+        throw new Error(`[PTC_QUOTA_EXCEEDED] Exceeded maxToolCalls (${maxToolCalls}).`);
+      }
+
       const tool = this.tools.get(name);
       if (!tool) {
         throw new Error(`[PTC_TOOL_NOT_FOUND] Unknown tool "${name}".`);
@@ -64,13 +88,79 @@ export class ProgrammaticToolBridge {
           `[PTC_CALLER_DENIED] Tool "${name}" does not allow "code_execution" caller (allowed: ${callers.join(", ")}).`
         );
       }
-      const err = validateToolArgs(tool.definition, args);
+
+      let effectiveCall: ToolCall = {
+        id: `ptc:${ctx.step}:${toolCallsExecuted + 1}:${name}`,
+        name,
+        arguments: args,
+      };
+
+      if (opts.hooks?.preToolUse) {
+        const decision = await opts.hooks.preToolUse({
+          sessionId: ctx.sessionId,
+          step: ctx.step,
+          toolCall: effectiveCall,
+          messages: opts.messages ?? [],
+        });
+        if (decision.action !== "allow") {
+          await opts.eventBus?.emit({
+            type: "tool_call_blocked",
+            sessionId: ctx.sessionId,
+            step: ctx.step,
+            timestamp: Date.now(),
+            toolCall: effectiveCall,
+            reason: decision.reason,
+            requiresApproval: decision.action === "ask_human",
+          });
+          throw new Error(
+            decision.action === "ask_human"
+              ? `[PTC_APPROVAL_REQUIRED] ${decision.reason}`
+              : `[PTC_POLICY_DENIED] ${decision.reason}`
+          );
+        }
+        if (decision.modifiedArgs) {
+          effectiveCall = { ...effectiveCall, arguments: decision.modifiedArgs };
+        }
+      }
+
+      const err = validateToolArgs(tool.definition, effectiveCall.arguments);
       if (err) {
         throw new Error(`[PTC_INVALID_ARGUMENTS] ${err}`);
       }
 
       toolCallsExecuted++;
-      const res = await tool.execute(args, ctx);
+      await opts.eventBus?.emit({
+        type: "tool_call_started",
+        sessionId: ctx.sessionId,
+        step: ctx.step,
+        timestamp: Date.now(),
+        toolCall: effectiveCall,
+      });
+
+      const startedAt = Date.now();
+      let res = await tool.execute(effectiveCall.arguments, ctx);
+      const durationMs = Date.now() - startedAt;
+
+      if (opts.hooks?.postToolUse) {
+        res = await opts.hooks.postToolUse({
+          sessionId: ctx.sessionId,
+          step: ctx.step,
+          toolCall: effectiveCall,
+          result: res,
+          durationMs,
+        });
+      }
+
+      await opts.eventBus?.emit({
+        type: "tool_call_completed",
+        sessionId: ctx.sessionId,
+        step: ctx.step,
+        timestamp: Date.now(),
+        toolCall: effectiveCall,
+        result: res,
+        durationMs,
+      });
+
       rawIntermediateBytes += Buffer.byteLength(res.output, "utf8");
       if (res.isError) {
         throw new Error(res.output);

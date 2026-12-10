@@ -11,17 +11,27 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export interface SkillMetadata {
   readonly name: string;
   readonly description: string;
   readonly dirPath: string;
   readonly skillFilePath: string;
+  readonly warnings?: readonly string[];
 }
 
 export interface LoadedSkill extends SkillMetadata {
   readonly instructions: string;
 }
 
+/**
+ * Lightweight YAML frontmatter parser supporting `key: value` pairs and basic
+ * folded/literal block scalars (`>`, `>-`, `|`, `|-`).
+ * For arbitrary nested YAML in production, swap in a full YAML 1.2 parser.
+ */
 export function parseSkillFrontmatter(raw: string): {
   readonly frontmatter: Record<string, string>;
   readonly body: string;
@@ -30,27 +40,50 @@ export function parseSkillFrontmatter(raw: string): {
   if (!match) {
     throw new Error("SKILL.md is missing valid YAML frontmatter delimited by ---");
   }
-  const fmBlock = match[1] ?? "";
+  const fmLines = (match[1] ?? "").split(/\r?\n/);
   const body = (match[2] ?? "").trim();
   const frontmatter: Record<string, string> = {};
 
-  for (const line of fmBlock.split(/\r?\n/)) {
-    const trimmed = line.trim();
+  for (let i = 0; i < fmLines.length; i++) {
+    const rawLine = fmLines[i] ?? "";
+    const trimmed = rawLine.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
-    const colon = trimmed.indexOf(":");
+    const colon = rawLine.indexOf(":");
     if (colon <= 0) continue;
-    const key = trimmed.slice(0, colon).trim();
-    const val = trimmed
-      .slice(colon + 1)
-      .trim()
-      .replace(/^["']|["']$/g, "");
-    frontmatter[key] = val;
+
+    const key = rawLine.slice(0, colon).trim();
+    const rest = rawLine.slice(colon + 1).trim();
+
+    if (rest === ">" || rest === ">-" || rest === "|" || rest === "|-") {
+      const blockLines: string[] = [];
+      while (i + 1 < fmLines.length) {
+        const nextLine = fmLines[i + 1] ?? "";
+        if (nextLine.startsWith(" ") || nextLine.startsWith("\t")) {
+          blockLines.push(nextLine.trim());
+          i++;
+        } else if (nextLine.trim() === "") {
+          blockLines.push("");
+          i++;
+        } else {
+          break;
+        }
+      }
+      frontmatter[key] = rest.startsWith(">")
+        ? blockLines.filter((l) => l.length > 0).join(" ").trim()
+        : blockLines.join("\n").trim();
+    } else {
+      frontmatter[key] = rest.replace(/^["']|["']$/g, "");
+    }
   }
 
   return { frontmatter, body };
 }
 
-/** Stage 1: Scan a skills root directory and collect only name/description metadata. */
+/**
+ * Stage 1: Scan a skills root directory and collect only name/description metadata.
+ * Hard block: missing `description` skips the skill (the model cannot route without it).
+ * Missing `name` falls back to directory name with a non-fatal warning.
+ */
 export async function discoverSkills(skillsRoot: string): Promise<SkillMetadata[]> {
   const entries = await readdir(skillsRoot, { withFileTypes: true });
   const discovered: SkillMetadata[] = [];
@@ -62,20 +95,31 @@ export async function discoverSkills(skillsRoot: string): Promise<SkillMetadata[
     try {
       const raw = await readFile(skillFilePath, "utf8");
       const { frontmatter } = parseSkillFrontmatter(raw);
-      if (frontmatter.name && frontmatter.description) {
-        discovered.push({
-          name: frontmatter.name,
-          description: frontmatter.description,
-          dirPath,
-          skillFilePath,
-        });
+      if (!frontmatter.description) continue;
+
+      const warnings: string[] = [];
+      const resolvedName = frontmatter.name || entry.name;
+      if (!frontmatter.name) {
+        warnings.push(`Missing frontmatter "name"; fell back to directory "${entry.name}".`);
+      } else if (frontmatter.name !== entry.name) {
+        warnings.push(
+          `Frontmatter name "${frontmatter.name}" differs from directory "${entry.name}" (spec requires match).`
+        );
       }
+
+      discovered.push({
+        name: resolvedName,
+        description: frontmatter.description,
+        dirPath,
+        skillFilePath,
+        warnings: warnings.length > 0 ? warnings : undefined,
+      });
     } catch {
-      // Ignore directories without valid SKILL.md
+      // Directory has no valid SKILL.md
     }
   }
 
-  return discovered.sort((a, b) => a.name.localeCompare(b.name));
+  return discovered.sort((a, b) => compareCodePoint(a.name, b.name));
 }
 
 /** Formats minimal Stage-1 skill catalog for injection into the cache-stable system prefix. */

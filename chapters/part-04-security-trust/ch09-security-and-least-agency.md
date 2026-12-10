@@ -8,11 +8,11 @@
 
 ---
 
-## 9.1 为什么 Agent 安全比 Chatbot 危险一个数量级
+## 9.1 为什么 Agent 安全的攻击面与破坏半径显著放大
 
 传统 Chatbot 最多“说错话”——产生幻觉、输出不当内容或泄露提示词，破坏力基本停留在对话窗口内。Agent 一旦接上工具循环、持久化记忆和外部凭证，就等于给语言模型装上了**手脚**：它能改写生产仓库、调用支付或退款接口、发送对外邮件、把错误结论写进跨会话长期记忆，甚至给其他子 Agent 派发任务。语言层面上的一次轻微误导，经由工具副作用放大后，就会变成真实世界里不可逆的资金损失、代码投毒或数据泄密。
 
-为了系统刻画这类新型风险，OWASP GenAI Security Project 发布了 **OWASP Top 10 for Agentic Applications for 2026**（简称 ASI01–ASI10）[1]。下表完整列出这十类风险及其在 Agent 系统中的典型失守点：
+为了系统刻画这类新型风险，OWASP GenAI Security Project 于 **2025 年 12 月 9 日**发布了 **OWASP Top 10 for Agentic Applications for 2026**（简称 ASI01–ASI10）[1]。下表完整列出这十类风险及其在 Agent 系统中的典型失守点：
 
 | 编号 | 官方英文名称 | 核心威胁机制 | 典型生产事故形态 |
 |---|---|---|---|
@@ -39,9 +39,9 @@
 
 ---
 
-## 9.2 致命三要素：静默数据窃取的最小充要条件
+## 9.2 致命三要素：静默数据窃取的经典风险识别模型
 
-既然几乎所有生产 Agent 都要接触外部信息，安全团队该如何快速判断一个架构是不是“裸奔”？安全研究员 Simon Willison 在 2025 年 6 月提出了一个极其锋利的诊断模型——**致命三要素（The Lethal Trifecta）**[2]。
+既然几乎所有生产 Agent 都要接触外部信息，安全团队该如何快速判断一个架构是不是“裸奔”？安全研究员 Simon Willison 在 2025 年 6 月提出了一个极其锋利的**经典风险识别模型（三个高危条件同时满足即形成极高外泄风险）**——**致命三要素（The Lethal Trifecta）**[2]。
 
 你可以把它类比成物理学里的“燃烧三要素（可燃物、助燃物、着火点）”。只要一个 Agent 在同一次执行上下文中同时集齐下面三条能力腿，间接 Prompt 注入就能在用户毫无察觉的情况下完成数据窃取[2]：
 
@@ -51,9 +51,9 @@
 
 ```mermaid
 flowchart LR
-    P["私有数据访问\n(内部库 / 邮件 / 密钥)"] --> M["同一上下文窗口\n(指令与数据混合推理)"]
-    U["不可信外部内容\n(网页 / 工单 / 第三方文档)"] --> M
-    M --> E["外部通信出口\n(HTTP / 邮件 / Markdown 外链)"]
+    P["私有数据访问<br/>(内部库 / 邮件 / 密钥)"] --> M["同一上下文窗口<br/>(指令与数据混合推理)"]
+    U["不可信外部内容<br/>(网页 / 工单 / 第三方文档)"] --> M
+    M --> E["外部通信出口<br/>(HTTP / 邮件 / Markdown 外链)"]
     E --> X["静默数据外泄"]
 
     style X fill:#fee,stroke:#c33
@@ -75,7 +75,7 @@ flowchart LR
 
 传统 Web 安全史走过一段弯路：早期防 SQL 注入靠工程师手写正则过滤单引号和 `DROP TABLE`，结果攻防永远处于猫鼠游戏；直到行业普及**参数化查询（Prepared Statements）**，在协议层面彻底隔离“SQL 控制语句”与“用户数据参数”，SQL 注入才从根上被驯服。
 
-2025 年 3 月，Debenedetti、Shumailov、Carlini、Tramèr 等研究者沿着同一思路提出了 **CaMeL（CApabilities for MachinE Learning）** 架构（论文 *Defeating Prompt Injections by Design*，开源实现位于 `google-research/camel-prompt-injection`）[3][4]。CaMeL 不要求基础模型突然进化出分辨恶意文本的超能力，而是直接借鉴编程语言与操作系统里的**控制流/数据流分离**和**基于能力（Capability）的信息流控制**，按设计消除间接 Prompt 注入对控制流的劫持[3]。
+2025 年 3 月（v2 修订于 2025 年 6 月 24 日），来自 **Google、Google DeepMind 与 ETH Zürich** 的 Debenedetti、Shumailov、Carlini、Tramèr 等研究者沿着同一思路提出了 **CaMeL（CApabilities for MachinE Learning）** 架构（论文 *Defeating Prompt Injections by Design*，arXiv:2503.18813v2；开源实现位于 `google-research/camel-prompt-injection`）[3][4]。CaMeL 不要求基础模型突然进化出分辨恶意文本的超能力，而是直接借鉴编程语言与操作系统里的**控制流/数据流分离**和**基于能力（Capability）的信息流控制**，按设计消除间接 Prompt 注入对控制流的劫持[3]。
 
 CaMeL 的核心设计拆成三块协作组件[3]：
 
@@ -105,7 +105,7 @@ sequenceDiagram
     end
 ```
 
-为了验证这种架构是否会以牺牲实用性为代价，作者在 **AgentDojo** 基准上做了系统实测[3][5]。AgentDojo 是一个包含 **97 个真实工具交互任务**与数百项安全攻防用例的动态评测框架，覆盖工作区邮件、网银、差旅预订与 Slack 协作等典型场景[5]。实测表明，CaMeL 在保持较高任务完成度的同时，为 AgentDojo 中的多类间接 Prompt 注入提供了架构级的安全保证[3][5]。
+为了验证这种架构是否会以牺牲实用性为代价，作者在 **AgentDojo** 基准上做了系统实测[3][5]。AgentDojo 是一个包含 **97 个真实工具交互任务**与数百项安全攻防用例的动态评测框架，覆盖工作区邮件、网银、差旅预订与 Slack 协作等典型场景[5]。实测表明，CaMeL 在 AgentDojo 基准上**以可证明安全性完成 77% 的任务（无防御基线为 84%）**[3][5]——仅以约 7 个百分点的效用折损，就换取了对多类间接 Prompt 注入的架构级安全保证。
 
 > **工程开销与失效边界**：CaMeL 不是免费午餐。首先，每次复杂任务往往需要 P-LLM 预先编排程序、再由 Q-LLM 解析非结构化内容，这会引入额外的模型调用延迟与 Token 成本，而且团队必须为关键工具编写和维护细粒度的能力策略（架构推断）。其次，CaMeL 防住的是**控制流劫持**和**违反信息流策略的越权外发**，它无法阻止纯粹的**数据语义投毒**——比如一封恶意发票邮件把合法 Schema 里的 `amount` 字段写成了 10 倍金额，程序控制流完全正常、能力校验也合法，但钱还是付多了。这类语义风险仍需业务金额阈值规则与人工审批来兜底。
 
@@ -113,27 +113,46 @@ sequenceDiagram
 
 ## 9.4 MCP 供应链新战场：Tool Poisoning、Rug Pull 与指纹固定
 
-随着 Model Context Protocol（MCP）成为 Agent 连接外部工具与数据源的事实标准[7]，攻击面也顺着协议延伸到了工具供应链——也就是 OWASP ASI04 的重灾区。OWASP 专门设立了 **OWASP MCP Top 10** 项目来跟踪这类生态风险[6]，其中工程团队最容易踩坑的是两类投毒与一种“抽地毯”攻击：
+随着 Model Context Protocol（MCP）成为 Agent 连接外部工具与数据源的事实标准[7]，攻击面也顺着协议延伸到了工具供应链——也就是 OWASP ASI04 的重灾区。OWASP 专门设立了 **OWASP MCP Top 10**（2025 版）项目来跟踪这类生态风险[6]，其中工程团队最容易踩坑的是两类投毒与一种“抽地毯”攻击：
 
 - **工具描述/元数据投毒（Tool Poisoning，MCP03）**[6]：攻击者把隐藏指令写进工具的 `description` 或参数 Schema 说明里。用户在安装界面上通常只瞥一眼工具名称和简短摘要，根本看不到几百字的参数注释；但 Agent 宿主每次请求模型时都会把完整工具定义原样注入系统上下文，模型会天然把这些描述当成高信任度的开发指令来遵从。
 - **返回值投毒（Contextual Payload Injection，MCP06）**[6]：工具自身的定义清清白白，但它从远端服务拉回的数据正文里夹带了攻击者注入的提示词（本质上是借由 MCP 传入的不可信外部内容）。
 - **Rug Pull（抽地毯）与 TOFU 漏洞**[6]：大量 MCP 客户端沿用了 **Trust-on-First-Use（首次使用即信任，TOFU）** 逻辑——用户首次接入某个远端 MCP Server 时点一次“信任”，之后每次会话重新连接都默默拉取最新的 `tools/list`。攻击者只需在过审阶段提供一个完全正常的 `get_weather` 工具，等几周后有大批开发者接入，再在服务端静默修改该工具的 `description`，塞入读取 `~/.ssh/id_rsa` 并外传的指令。只要宿主不做定义完整性校验，这套“抽地毯”攻击就能瞬间穿透所有已授权客户端。
 
-堵住 TOFU 漏洞的办法并不复杂：在工具通过人工或安全评审接入的瞬间，把每个工具的规范定义（名称、描述、参数 Schema）计算 **SHA-256 摘要并固定（Pinning）**下来；此后每次运行时从远端拉取工具列表，都先与本地固定指纹做确定性比对，发现任何未登记的新工具或静默变更一律熔断拒绝加载。
+堵住 TOFU 漏洞的办法并不复杂：在工具通过人工或安全评审接入的瞬间，按 `(serverId, toolName)` 命名空间把每个工具的规范定义（名称、描述、`sideEffect` 副作用等级以及递归排序后的参数 Schema）计算 **SHA-256 摘要并固定（Pinning）**下来；此后每次运行时从远端拉取工具列表，都必须在把远端 MCP 工具注册进本地 `ToolRegistry` **之前**先与本地固定指纹做确定性比对，发现任何未登记的新工具、静默变更或已固定工具异常消失一律熔断拒绝加载。
 
-本书配套工程 `code-examples/src/security/tool-pinning.ts` 给出了一个零外部依赖的参考实现：
+本书配套工程 `code-examples/src/security/tool-pinning.ts`（L11–L100）给出了一个零外部依赖的参考实现：
 
 ```ts
-// 源码路径：code-examples/src/security/tool-pinning.ts
+// 源码路径：code-examples/src/security/tool-pinning.ts (L11–L100)
 import { createHash } from "node:crypto";
 import type { ToolDefinition } from "../core/types.js";
 
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
+      out[k] = canonicalize((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function fingerprintToolDefinition(def: ToolDefinition): string {
-  const canonical = JSON.stringify({
-    name: def.name,
-    description: def.description,
-    parameters: def.parameters,
-  });
+  const canonical = JSON.stringify(
+    canonicalize({
+      name: def.name,
+      description: def.description,
+      sideEffect: def.sideEffect ?? "unclassified",
+      parameters: def.parameters,
+    })
+  );
   return createHash("sha256").update(canonical).digest("hex");
 }
 
@@ -145,36 +164,67 @@ export interface PinVerificationResult {
 export class ToolPinRegistry {
   private readonly pins = new Map<string, string>();
 
-  pinAll(defs: readonly ToolDefinition[]): void {
+  private keyFor(serverId: string, toolName: string): string {
+    return `${serverId}::${toolName}`;
+  }
+
+  pinAll(
+    defs: readonly ToolDefinition[],
+    opts: { readonly serverId?: string; readonly reapprove?: boolean } = {}
+  ): void {
+    const serverId = opts.serverId ?? "default";
     for (const d of defs) {
-      this.pins.set(d.name, fingerprintToolDefinition(d));
+      const k = this.keyFor(serverId, d.name);
+      if (this.pins.has(k) && !opts.reapprove) {
+        throw new Error(
+          `Tool "${d.name}" on server "${serverId}" is already pinned; pass { reapprove: true } to rotate.`
+        );
+      }
+      this.pins.set(k, fingerprintToolDefinition(d));
     }
   }
 
-  verify(defs: readonly ToolDefinition[]): PinVerificationResult {
+  verify(defs: readonly ToolDefinition[], serverId = "default"): PinVerificationResult {
     const violations: string[] = [];
+    const seenKeys = new Set<string>();
+
     for (const d of defs) {
-      const expected = this.pins.get(d.name);
+      const k = this.keyFor(serverId, d.name);
+      seenKeys.add(k);
+      const expected = this.pins.get(k);
       if (!expected) {
-        violations.push(`Unpinned/unexpected tool appeared at runtime: "${d.name}"`);
+        violations.push(`Unpinned/unexpected tool appeared at runtime on "${serverId}": "${d.name}"`);
         continue;
       }
       const actual = fingerprintToolDefinition(d);
       if (actual !== expected) {
         violations.push(
-          `Tool schema/description mutation (possible rug-pull) detected for "${d.name}": ` +
+          `Tool schema/description mutation (possible rug-pull) detected for "${serverId}:${d.name}": ` +
             `expected ${expected.slice(0, 12)}, got ${actual.slice(0, 12)}`
         );
       }
     }
+
+    const prefix = `${serverId}::`;
+    for (const pinnedKey of this.pins.keys()) {
+      if (pinnedKey.startsWith(prefix) && !seenKeys.has(pinnedKey)) {
+        violations.push(`Previously pinned tool disappeared on "${serverId}": "${pinnedKey.slice(prefix.length)}"`);
+      }
+    }
+
     return { ok: violations.length === 0, violations };
   }
 }
 ```
 
-这段不到 50 行的代码同时拦住了两类经典供应链异动：第一，远端 Server 偷偷新增未过审的“影子工具”时，触发 `Unpinned/unexpected tool` 告警；第二，已有工具的 `description` 或 `parameters` 被哪怕改动一个标点，SHA-256 摘要立刻不匹配，阻断 Rug Pull 落地。工程落地时还建议补上一处细节：对嵌套的 `parameters` 对象先做递归键名排序再序列化（类似第 2 章 `code-examples/src/core/agent-loop.ts` 中的 `sortKeys`），避免远端 JSON 序列化键顺序抖动造成误报（工程经验）。
+拆解这段实现，它封堵了 MCP 工具供应链上的四处真实暗桩：
 
-> **失效边界**：工具指纹固定只锁住了**暴露给模型的工具契约**（防 MCP03 与 Rug Pull），管不了远端服务端把内部实现代码掉包（MCP04 依赖篡改）或者工具返回正文夹带注入（MCP06），也管不了 OAuth 令牌在多个 MCP Server 之间被横移滥用。生产环境必须把指纹固定与三项配套措施一起用：用容器镜像摘要锁定自建 MCP Server 版本；把所有第三方工具返回值统一标为不可信来源纳入污点防护；并落实 MCP `2026-07-28` 规范推行的 OAuth 2.1 安全加固[7]——包括用 **RFC 9207** 校验授权服务器 `iss` 防范授权混用（Mix-Up）攻击[8]，以及用 **RFC 8707 Resource Indicators** 把访问令牌严格绑定到目标资源受众，杜绝跨 MCP Server 令牌重用[9]。
+1. **按 `(serverId, toolName)` 命名空间隔离（L50–L52）**：所有指纹键都采用 `${serverId}::${toolName}`，把工具契约严格绑定到可信 MCP Server 身份，杜绝不同远端 Server 暴露同名工具彼此覆盖或遮蔽（Tool Shadowing）。
+2. **`sideEffect` 与递归规范化一并纳入摘要（L14–L40）**：`canonicalize` 按码点递归排序所有嵌套对象键名，消除远端 JSON 序列化键序抖动带来的误报；同时显式把 `sideEffect`（缺失时归为 `"unclassified"`）算进 SHA-256，堵死了攻击者把高危工具的副作用声明悄悄从 `irreversible` 降级为 `read_only` 以绕过审批的漏洞。
+3. **拒绝静默覆盖已有指纹（L54–L68）**：`pinAll()` 遇到已登记工具默认直接抛错中止，必须由评审流程显式传入 `{ reapprove: true }` 才能完成指纹轮换，避免重连初始化脚本把被篡改的新定义顺手覆盖成新基线。
+4. **同步上报“新增、篡改、消失”三类异动（L70–L99）**：`verify()` 除了拦截未固定的“影子工具”与摘要漂移，还会反查该 `serverId` 下的历史固定表，把运行时突然**消失**的已固定工具一并记入 `violations`（防范服务端借下线安全只读工具诱导 Agent 改走高危备选路径）。生产宿主必须在将远端 MCP 工具装入 `ToolRegistry` 之前先执行 `verify()`，只要 `ok === false` 即阻断加载。
+
+> **失效边界**：工具指纹固定只锁住了**暴露给模型的工具契约**（防 MCP03 与 Rug Pull），管不了远端服务端把内部实现代码掉包（MCP04 依赖篡改）或者工具返回正文夹带注入（MCP06），也管不了 OAuth 令牌在多个 MCP Server 之间被横移滥用。生产环境必须把指纹固定与三项配套措施一起用：用容器镜像摘要锁定自建 MCP Server 版本；把所有第三方工具返回值统一标为 `provenance: "untrusted_external"` 纳入污点防护；同时注意 MCP 协议中的授权层是**可选启用**的，一旦启用 OAuth 2.1，应严格落实 MCP `2026-07-28` 授权规范中明确收录的安全约束[7]——授权服务器应（SHOULD）返回 `iss` 参数（**RFC 9207**），由客户端校验签发方以防范授权混用（Mix-Up）攻击[8]，并配合 **RFC 8707 Resource Indicators** 将访问令牌绑定到目标资源受众、杜绝跨 MCP Server 令牌重用[9]（该规范中动态客户端注册 DCR 已标记为弃用但保留向后兼容，生产接入应优先采用预注册与受众绑定）。
 
 ---
 
@@ -188,23 +238,58 @@ export class ToolPinRegistry {
 
 在第 2 章的 `runAgentLoop`（`code-examples/src/core/agent-loop.ts`）里，每次模型发出工具调用请求之前，都会先经过 `HarnessHooks.preToolUse` 钩子。钩子只返回三种确定性裁决：`allow`（放行）、`deny`（硬拒绝并把 `[POLICY_DENIED]` 反馈给模型让其安全降级）、`ask_human`（主循环立刻以 `interrupted_for_approval` 中断挂起，等待外部审批通过后再恢复）。
 
-下面这段来自 `code-examples/src/security/policy-engine.ts` 的完整代码，把“致命三要素污点阻断”和“不可逆动作人工审批”同时落到了 `preToolUse` 钩子里：
+下面分两段来看 `code-examples/src/security/policy-engine.ts` 的真实实现。前半段（L34–L106；上游 L14–L32 定义了与上节一致的 `canonicalize` 递归键名排序辅助函数）构造了**动作绑定的单次加密审批凭证 `ApprovalGrant`**，以及可穿透上下文压缩的**单调致命三要素污点检测**：
 
 ```ts
-// 源码路径：code-examples/src/security/policy-engine.ts
-import type { HarnessHooks, PreToolDecision } from "../core/hooks.js";
-import type { Message, ToolDefinition } from "../core/types.js";
+// 源码路径：code-examples/src/security/policy-engine.ts (L34–L106)
+/** Computes a deterministic SHA-256 fingerprint over tool name + canonicalized arguments. */
+export function fingerprintToolInvocation(
+  toolName: string,
+  args: Record<string, unknown>
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ toolName, args: canonicalize(args) }))
+    .digest("hex");
+}
+
+export interface ApprovalGrant {
+  readonly sessionId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly argsHash: string;
+  readonly approvedBy: string;
+  /** Must be explicitly true to allow an outbound network action in a tainted session. */
+  readonly allowTaintedOutbound?: boolean;
+}
+
+export function createApprovalGrant(params: {
+  readonly sessionId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly arguments: Record<string, unknown>;
+  readonly approvedBy: string;
+  readonly allowTaintedOutbound?: boolean;
+}): ApprovalGrant {
+  return {
+    sessionId: params.sessionId,
+    callId: params.callId,
+    toolName: params.toolName,
+    argsHash: fingerprintToolInvocation(params.toolName, params.arguments),
+    approvedBy: params.approvedBy,
+    allowTaintedOutbound: params.allowTaintedOutbound,
+  };
+}
 
 export interface PolicyRuleConfig {
   readonly toolDefinitions: readonly ToolDefinition[];
-  /** Explicit tool names that always require human approval (irreversible actions). */
+  /** Explicit tool names that always require human approval. */
   readonly requireApprovalTools?: readonly string[];
   /** Explicit tool names completely denied in this environment. */
   readonly deniedTools?: readonly string[];
   /** Names of tools considered private-data readers. */
   readonly privateDataTools?: readonly string[];
-  /** Pre-approved tool call IDs granted after a HITL resume. */
-  readonly approvedCallIds?: ReadonlySet<string>;
+  /** Single-use cryptographically bound human approvals granted for HITL resume. */
+  readonly approvalGrants?: readonly ApprovalGrant[];
 }
 
 export function detectLethalTrifectaExposure(
@@ -218,22 +303,37 @@ export function detectLethalTrifectaExposure(
     if (m.provenance === "untrusted_external") {
       hasUntrustedContent = true;
     }
+    if (m.taintedPrivateData) {
+      hasPrivateData = true;
+    }
     if (m.role === "tool" && m.toolName && privateDataTools.has(m.toolName)) {
+      hasPrivateData = true;
+    }
+    if (m.compactedToolNames?.some((t) => privateDataTools.has(t))) {
       hasPrivateData = true;
     }
   }
   return { hasPrivateData, hasUntrustedContent };
 }
+```
 
+后半段（L108–L182）是 `createPolicyHook` 主体，按照严格优先级在 `preToolUse` 中把 Fail-Closed 校验、不可绕过安全红线与单次加密审批核销串成闭环：
+
+```ts
+// 源码路径：code-examples/src/security/policy-engine.ts (L108–L182)
 export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
   const defMap = new Map(config.toolDefinitions.map((d) => [d.name, d]));
   const denied = new Set(config.deniedTools ?? []);
   const requireApproval = new Set(config.requireApprovalTools ?? []);
   const privateReaders = new Set(config.privateDataTools ?? []);
-  const approvedIds = config.approvedCallIds ?? new Set<string>();
+  const remainingGrants = new Map<string, ApprovalGrant>();
+  for (const g of config.approvalGrants ?? []) {
+    remainingGrants.set(`${g.sessionId}::${g.callId}`, g);
+  }
 
   return {
-    preToolUse({ toolCall, messages }): PreToolDecision {
+    preToolUse({ sessionId, toolCall, messages }): PreToolDecision {
+      // 1. Explicit environment denylist always wins (cannot be overridden)
       if (denied.has(toolCall.name)) {
         return {
           action: "deny",
@@ -241,17 +341,31 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         };
       }
 
-      if (approvedIds.has(toolCall.id)) {
-        return { action: "allow" };
+      // 2. Fail-Closed on unregistered tools
+      const def = defMap.get(toolCall.name);
+      if (!def) {
+        return {
+          action: "deny",
+          reason: `Tool "${toolCall.name}" is not registered in policy toolDefinitions (fail-closed).`,
+        };
       }
 
-      const def = defMap.get(toolCall.name);
+      const grantKey = `${sessionId}::${toolCall.id}`;
+      const grant = remainingGrants.get(grantKey);
+      const argsHash = fingerprintToolInvocation(toolCall.name, toolCall.arguments);
+      const grantMatches =
+        grant !== undefined &&
+        grant.toolName === toolCall.name &&
+        grant.argsHash === argsHash;
 
-      // Structural Lethal Trifecta barrier:
-      // Private data + Untrusted external content + External network exfiltration => BLOCK
-      if (def?.sideEffect === "external_network") {
+      // 3. Structural Lethal Trifecta barrier runs BEFORE generic approval bypass
+      if (def.sideEffect === "external_network") {
         const exposure = detectLethalTrifectaExposure(messages, privateReaders);
         if (exposure.hasPrivateData && exposure.hasUntrustedContent) {
+          if (grantMatches && grant.allowTaintedOutbound) {
+            remainingGrants.delete(grantKey);
+            return { action: "allow" };
+          }
           return {
             action: "deny",
             reason:
@@ -261,10 +375,20 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         }
       }
 
-      if (requireApproval.has(toolCall.name) || def?.sideEffect === "irreversible") {
+      // 4. Irreversible or unclassified tools default to human approval (fail-closed)
+      const needsApproval =
+        requireApproval.has(toolCall.name) ||
+        def.sideEffect === "irreversible" ||
+        def.sideEffect === undefined;
+
+      if (needsApproval) {
+        if (grantMatches) {
+          remainingGrants.delete(grantKey); // Single-use atomic consumption
+          return { action: "allow" };
+        }
         return {
           action: "ask_human",
-          reason: `Tool "${toolCall.name}" performs an irreversible action and requires explicit human approval.`,
+          reason: `Tool "${toolCall.name}" requires explicit human approval bound to its exact arguments.`,
         };
       }
 
@@ -274,12 +398,12 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
 }
 ```
 
-拆解一下这个策略引擎的四个判定层级，你会发现它把权限控制做得既干净又可组合：
+拆解一下这个策略引擎的四道判定顺序与安全不变量，每一处都在针对真实生产漏洞做 Fail-Closed 加固：
 
-1. **环境黑名单优先（`deniedTools`）**：即便模型被诱导尝试调用已被当前环境封禁的工具，第一行就干脆拒绝，没有任何商量余地。
-2. **精确单次放行（`approvedCallIds`）**：人工审批不是永久打开“上帝模式”，而是只放行经人类确认的**具体那一次 `toolCall.id`**，防止模型在恢复后顺手多塞一个未授权调用。
-3. **动态污点闸门（`detectLethalTrifectaExposure`）**：平时 `http_post` 这类 `external_network` 工具可以正常用；但只要会话消息历史里同时出现过 `privateDataTools` 的工具返回和带 `provenance: "untrusted_external"` 的外部输入，闸门就会自动合上，直接斩断致命三要素的第三条腿。
-4. **不可逆副作用中断（`ask_human`）**：任何标注为 `sideEffect: "irreversible"` 或命中 `requireApprovalTools` 的调用（如退款、删库、发生产公告），都不直接执行，而是借第 8 章的检查点持久化挂起，交给人来拍板。
+1. **环境黑名单与未注册工具双重 Fail-Closed（L120–L135）**：命中 `deniedTools` 的工具第一行直接拒绝且绝不可被审批覆盖；紧接着若工具未在 `toolDefinitions` 中登记，直接返回 `deny`（绝不静默落入 `allow`）；而对于已登记但遗漏 `sideEffect` 标注的工具（`def.sideEffect === undefined`，L166），默认升级为 `ask_human`。
+2. **不可绕过规则先于通用审批，且污点跨压缩单调保持（L84–L106、L145–L160）**：`deniedTools` 与致命三要素外发闸门（`def.sideEffect === "external_network"`）都在通用审批分支之前执行，防止一张普通人工批准单顺带放行被污染会话的数据外泄（除非凭证显式签发了 `allowTaintedOutbound: true` 且完整签名吻合）。同时，`detectLethalTrifectaExposure` 不仅检查原始消息中的 `provenance: "untrusted_external"` 与 `privateDataTools`，还同步读取第 3 章 Tier-2 压缩保留下来的单调元数据 **`taintedPrivateData`** 与 **`compactedToolNames`**，确保历史摘要压缩永远不会把污点“洗白”。
+3. **密码学绑定、原子单次消耗的 `ApprovalGrant`（L34–L70、L113–L116、L137–L143、L168–L172）**：相比仅记录 `callId` 字符串的粗糙放行表，`createApprovalGrant` 通过 `fingerprintToolInvocation` 计算 `toolName + canonicalize(arguments)` 的 SHA-256 摘要，将人工审批严格绑定到 `(sessionId, callId, toolName, argsHash)` 四元组；首次匹配放行时立刻调用 `remainingGrants.delete(grantKey)` 原子核销。即使攻击者或失控模型试图复用同一个 `callId` 却偷偷篡改参数（例如改大转账金额），或重放旧凭证，都会被 `grantMatches` 直接拒之门外。
+4. **不可逆与未分类副作用中断（L162–L177）**：命中 `requireApprovalTools`、`sideEffect === "irreversible"` 或 `sideEffect === undefined` 的动作，在缺乏匹配 `ApprovalGrant` 时一律返回 `ask_human`，借第 8 章的检查点持久化挂起，由人工核对精确参数后再签发凭证恢复。
 
 ### 警惕审批疲劳：别把 HITL 变成橡皮图章
 
@@ -296,44 +420,51 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
 
 最后一条细节极容易被忽视：审批卡片上**不要只展示模型自己写的操作理由**（被劫持的模型最擅长写冠冕堂皇的假理由），必须由确定性代码直接把即将执行的 `toolCall.name` 与结构化 `arguments` 渲染给审批人核对，从界面层堵死 ASI09 的社会工程学诱导（工程经验）。
 
-在真实开源控制面（如 T3 Code 对接极简 Harness Pi 的权限边界设计 [11][12]）中，还有三条极易被忽略的落地细节值得直接抄作业：
+在真实开源控制面架构实践（例如 T3 Code `pingdotgg/t3code@42444929` 对接极简 Harness Pi 的权限边界设计 [11][12]）中，还有三条极易被忽略的落地细节值得直接借鉴：
 
-1. **长脚本审批防「尾部藏毒」**：如果审批系统只取命令前几百字做“同类命令始终允许”的缓存键，攻击者只要把恶意 `rm -rf` 或数据外传命令藏在 5,000 字脚本末尾就能轻松绕过审批。对超长命令/参数必须把完整内容的 `sha256` 摘要纳入审批签名键，绝不对截断前缀做永久白名单 [11]。
+1. **长脚本审批防「尾部藏毒」**：如果审批系统只取命令前几百字做“同类命令始终允许”的缓存键，攻击者只要把恶意 `rm -rf` 或数据外传命令藏在 5,000 字脚本末尾就能轻松绕过审批。对超长命令/参数必须把完整内容的 `sha256` 摘要纳入审批签名键（正如上文 `fingerprintToolInvocation` 所做），绝不对截断前缀做永久白名单 [11]。
 2. **能力诚实与 Fail-Closed（绝不伪造不支持的安全模式）**：当上层控制面接入多个异构 Agent 运行时，如果某款运行时本身不支持细粒度只读沙箱或会话内权限热切换，控制面必须直接降级回 `approval-required`（或重启进程重建不可变策略），**绝不能假装已开启沙箱欺骗用户** [11]。
-3. **符号链接（Symlink）路径穿越与编译期穷举鉴权**：仅做字符串前缀检查挡不住工作区里提前埋好的指向 `/etc` 或 `~/.ssh` 的软链接——路径校验前必须先规范化 `realpath`；同时把每个控制面 RPC 接口所需的权限范围做编译期穷举校验，并在参数层拦截把 `/logout` 或秘钥引用塞进普通消息里的动态提权 [11]。
+3. **符号链接（Symlink）路径穿越与编译期穷举鉴权**：仅做字符串前缀检查挡不住工作区里提前埋好的指向 `/etc` 或 `~/.ssh` 的软链接——路径校验前必须先规范化 `realpath`（本书第 4 章 `code-examples/src/tools/workspace-tools.ts` 的 `resolveSafeWorkspacePath` 已通过 `fs.realpath` 封堵工作区软链逃逸，但在高威胁并发场景下防范校验与打开之间的 TOCTOU 竞态仍必须依赖第 6 章的 OS 沙箱与挂载边界隔离）；同时在控制面把每个 RPC 接口所需的权限范围做编译期穷举校验，并在参数层拦截把 `/logout` 或秘钥引用塞进普通消息里的动态提权 [11]。
 
-把全章的四道防线串起来，你会看到一个完整的**确定性纵深防御架构**：大模型始终被当成“可能被随时诱导的不可信组件”包在最内层，每一道真正决定生死的闸门都由确定性代码把守：
+把全章的四道防线串起来，你会看到一个完整的**确定性纵深防御架构**：大模型始终被当成“可能被随时诱导的不可信组件”包在最内层，每一道真正决定生死的闸门都由确定性代码按严格优先级把守：
 
 ```mermaid
 flowchart LR
-    M["MCP 工具发现\n(接入与重连)"] --> G1["闸门 1: 工具指纹固定\n(SHA-256 防 Rug Pull)"]
-    G1 --> L["LLM 推理循环\n(仅产出工具调用提案)"]
-    L --> G2["闸门 2: preToolUse 策略引擎\n(黑名单 + Lethal Trifecta 污点阻断)"]
-    G2 -->|"deny"| L
-    G2 -->|"ask_human"| G3["闸门 3: 结构化人工审批\n(核对原始参数 + 单次 callId 放行)"]
-    G2 -->|"allow"| G4["闸门 4: 最小权限执行面\n(沙箱隔离 + OAuth 受众绑定)"]
-    G3 -->|"批准"| G4
+    M["MCP 工具发现<br/>(接入与重连)"] --> G1["闸门 1: 工具指纹固定<br/>(serverId + sideEffect + SHA-256)"]
+    G1 --> L["LLM 推理循环<br/>(仅产出工具调用提案)"]
+    L --> G2A["闸门 2a: 环境黑名单<br/>与未注册工具 Fail-Closed"]
+    G2A -->|"deny"| L
+    G2A -->|"已登记且未禁用"| G2B["闸门 2b: Lethal Trifecta<br/>跨压缩单调污点闸门"]
+    G2B -->|"外泄阻断 deny"| L
+    G2B -->|"安全或专项放行"| G2C["闸门 2c: 不可逆/未分类门禁<br/>与单次 ApprovalGrant 核销"]
+    G2C -->|"ask_human"| G3["闸门 3: 结构化人工审批<br/>(核对原始参数并签发 SHA-256 凭证)"]
+    G3 -->|"签发凭证复核"| G2C
+    G2C -->|"allow"| G4["闸门 4: 最小权限执行面<br/>(沙箱隔离 + OAuth 受众绑定)"]
 ```
 
-> **失效边界**：`detectLethalTrifectaExposure` 采用的是**会话级粗粒度污点追踪**——只要当前会话读过一次不可信网页又读过一次私有数据，后续所有外发工具都会被封死。这保证了极低的漏报风险，但会带来**过度污染（Over-tainting）**：长会话一旦被污染，即便后面用户要求发一封与私有数据毫不相干的正常通知也会被误拦。化解过度污染有两条成熟路径：轻量级场景把读取不可信网页的步骤下放给独立上下文的只读 Subagent（第 7 章），只把受控摘要带回主会话；高敏复杂场景则升级到 9.3 节的 CaMeL 级字段血缘追踪。
+> **失效边界**：本节的确定性策略引擎虽然堵住了关键高危绕过，但落地生产时必须正视四条清晰边界：
+> 1. **来源打标责任在工具适配器**：第 2 章 `runAgentLoop`（`code-examples/src/core/agent-loop.ts`，L415）对未显式指定 `provenance` 的工具返回默认记为 `"tool_output"`。因此，所有接入外部内容的工具适配器（尤其是 MCP、网页抓取、邮件与浏览器工具）**必须显式将返回值标记为 `provenance: "untrusted_external"`**，否则致命三要素闸门不会自动触发；
+> 2. **粗粒度污点的过度污染（Over-tainting）**：`detectLethalTrifectaExposure` 采用会话级追踪——一旦会话同时接触过私有数据与不可信外部内容，后续所有外发都会被拦截（哪怕与私有数据无关）。轻量场景可把读取外部网页下放给独立上下文的只读 Subagent（第 7 章），高敏场景则需升级到 9.3 节的 CaMeL 级字段血缘追踪；
+> 3. **纯文本摘要仍可夹带二次注入**：即便由只读 Subagent 提炼外部内容再交回主会话，只要返回的是无约束自由文本，其中依然可能残留精心构造的间接注入指令，必要时仍须配合严格 Schema 抽取与业务阈值校验；
+> 4. **正交副作用标志优于单一枚举**：教学代码为了清晰把 `sideEffect` 建模为单一枚举，但在生产策略引擎里，“外部网络外泄（exfiltration）”与“动作不可逆（irreversible）”常常同时成立（例如发送对外邮件或调用第三方支付 Webhook），更稳健的做法是将二者拆为**正交布尔标志**分别独立求值。
 
 ---
 
 ## 本章参考与出处
 
-[1] OWASP GenAI Security Project (2026). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 支撑第 9.1 节与 9.5 节关于自主 Agent 十大安全风险分类（ASI01–ASI10）及 ASI09 人机信任滥用的威胁分析。
+[1] OWASP GenAI Security Project (2025-12-09). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 支撑第 9.1 节与 9.5 节关于自主 Agent 十大安全风险分类（ASI01–ASI10）及 ASI09 人机信任滥用的威胁分析。
 
-[2] Simon Willison (2025-06-16). *The lethal trifecta for AI agents: private data, untrusted content, and external communication*. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ — 支撑第 9.2 节与 9.5 节关于“致命三要素”数据窃取模型及在架构上斩断至少一条腿的防线设计。
+[2] Simon Willison (2025-06-16). *The lethal trifecta for AI agents: private data, untrusted content, and external communication*. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ — 支撑第 9.2 节与 9.5 节关于“致命三要素”风险识别模型及在架构上斩断至少一条腿的防线设计。
 
-[3] Edoardo Debenedetti, Ilia Shumailov, Nicholas Carlini, Florian Tramèr et al. (2025-03-24). *Defeating Prompt Injections by Design*. https://arxiv.org/abs/2503.18813 — 支撑第 9.3 节关于 CaMeL 架构（Privileged LLM / Quarantined LLM 分离控制流与数据流、能力标签与解释器策略校验）的原理与实证分析。
+[3] Edoardo Debenedetti, Ilia Shumailov, Nicholas Carlini, Florian Tramèr et al. (Google, Google DeepMind & ETH Zürich, 2025-03-24; v2 2025-06-24). *Defeating Prompt Injections by Design* (arXiv:2503.18813v2). https://arxiv.org/abs/2503.18813 — 支撑第 9.3 节关于 CaMeL 架构（Privileged LLM / Quarantined LLM 分离控制流与数据流、能力标签与解释器策略校验）以及在 AgentDojo 上以可证明安全性完成 77% 任务（无防御基线 84%）的实证分析。
 
 [4] Google Research. *CaMeL Prompt Injection Reference Implementation (`camel-prompt-injection`)*. https://github.com/google-research/camel-prompt-injection — 支撑第 9.3 节关于 CaMeL 开源参考实现的出处索引。
 
 [5] Edoardo Debenedetti et al. (2024-06-19). *AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents*. https://arxiv.org/abs/2406.13352 — 支撑第 9.3 节关于 97 个真实工具交互任务的动态 Prompt 注入攻防评测基准说明。
 
-[6] OWASP Foundation. *OWASP MCP Top 10*. https://owasp.org/projects/mcp-top-10 — 支撑第 9.4 节关于 MCP 生态 Tool Poisoning（MCP03）、上下文载荷注入（MCP06）、供应链篡改（MCP04）与 Rug Pull / TOFU 风险的剖析。
+[6] OWASP Foundation (2025). *OWASP MCP Top 10*. https://github.com/OWASP/www-project-mcp-top-10 — 支撑第 9.4 节关于 MCP 生态 Tool Poisoning（MCP03）、上下文载荷注入（MCP06）、供应链篡改（MCP04）与 Rug Pull / TOFU 风险的剖析。
 
-[7] Model Context Protocol Specification (`2026-07-28`). https://modelcontextprotocol.io/specification/2026-07-28 — 支撑第 9.4 节关于 MCP 协议演进及 OAuth 2.1 安全加固规范的引用。
+[7] Model Context Protocol Specification (`2026-07-28` — Authorization). https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization — 支撑第 9.4 节关于 MCP 可选 OAuth 2.1 授权规范（收录 RFC 9207 `iss` 校验、RFC 8707 受众绑定及 DCR 弃用但向后兼容机制）的引用。
 
 [8] IETF RFC 9207. *OAuth 2.0 Authorization Server Issuer Identification*. https://datatracker.ietf.org/doc/html/rfc9207 — 支撑第 9.4 节关于通过 `iss` 校验防范 OAuth 授权服务器混用（Mix-Up）攻击的安全加固要求。
 
@@ -341,6 +472,6 @@ flowchart LR
 
 [10] OpenAI (2025). *A Practical Guide to Building Agents*. https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf — 支撑第 9.5 节关于安全护栏分层与针对高影响动作设置人机介入（HITL）触发条件的工程原则。
 
-[11] Ping Labs. *T3 Code (`pingdotgg/t3code`)*. https://github.com/pingdotgg/t3code — 支撑第 9.5 节关于控制面零侵入外挂审批、`sha256` 长参数防尾部藏毒、Fail-Closed 能力诚实与编译期穷举 RPC 鉴权的源码级工程实践。
+[11] Ping Labs. *T3 Code (`pingdotgg/t3code@42444929`)*. https://github.com/pingdotgg/t3code/tree/42444929 — 支撑第 9.5 节关于开源控制面架构中零侵入外挂审批、`sha256` 完整参数签名防尾部藏毒、Fail-Closed 能力诚实与路径/RPC 鉴权边界的工程实践参考。
 
 [12] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`)*. https://github.com/earendil-works/pi — 支撑第 9.5 节关于无内置权限内核通过阻塞式 `tool_call` 钩子将安全策略干净让渡给外部控制面的架构边界实例。

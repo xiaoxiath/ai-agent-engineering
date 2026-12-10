@@ -1,32 +1,71 @@
 # 配套 TypeScript 参考实现（Agent Harness）
 
-本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），确保书内所有核心架构概念都能直接编译、运行并通过自动化测试。
+本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 5 个测试文件、共 **21 项离线自动化测试**与 2 个端到端离线案例演示，确保书内核心架构机制均可直接编译、运行并验证。
 
 ## 快速开始
 
 ```bash
 cd code-examples
 npm install
-npm run typecheck   # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
-npm test            # 编译并运行全部 21 项单元与端到端测试
-npm run demo:coding # 运行第 13 章 Coding Agent 端到端闭环示例
-npm run demo:enterprise # 运行第 14 章企业级 HITL + 幂等持久执行示例
+npm run typecheck       # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
+npm test                # 编译并运行全部 21 项单元与端到端离线测试
+npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复与独立复验演示
+npm run demo:enterprise # 运行第 14 章企业级退款 HITL 磁盘重载 + 跨实例幂等演示
+```
+
+### 实测演示输出（Node.js v24.12.0，21/21 测试通过）
+
+- `npm run demo:coding`：
+
+```json
+{
+  "passed": true,
+  "steps": 4,
+  "spanCount": 9,
+  "totalCostUsd": 0.011625,
+  "finalOutput": "Fixed discountPrice in math.mjs (changed + to -) and verified ALL_TESTS_PASSED."
+}
+```
+
+- `npm run demo:enterprise`：
+
+```json
+{
+  "firstStopReason": "interrupted_for_approval",
+  "secondStopReason": "completed",
+  "refundExecutions": 1,
+  "storedEvents": 17,
+  "agUiFrames": 17,
+  "finalCheckpointStatus": "completed"
+}
 ```
 
 ## 章节与源码映射
 
 | 章节 | 对应源码模块 | 验证内容 |
 |---|---|---|
-| 第 1–2 章 | `src/core/types.ts`, `src/core/events.ts`, `src/core/hooks.ts`, `src/core/agent-loop.ts`, `src/core/mock-provider.ts` | 最小 Agent 主循环、事件流、Hook 组合、死循环熔断、OpenAI 兼容 HTTP Provider |
-| 第 3 章 | `src/context/context-manager.ts`, `src/context/compactor.ts` | KV Cache 稳定前缀校验、两级上下文压缩（工具输出裁剪 + 结构化交接） |
-| 第 4 章 | `src/tools/registry.ts`, `src/tools/ptc-runner.ts`, `src/tools/workspace-tools.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（Tool Search）、PTC（`allowedCallers` + 旁路上下文）、工作区工具、`SKILL.md` / `AGENTS.md` |
-| 第 5 章 | `src/memory/memory-store.ts`, `src/memory/hybrid-search.ts` | 文件系统优先记忆、防投毒写门禁、时效窗口、BM25 + 向量余弦 + RRF 混合检索 |
-| 第 6 章 | `src/sandbox/sandbox-runner.ts` | `SandboxProvider` 隔离抽象、白名单命令执行、环境变量脱敏、超时与输出截断 |
-| 第 7 章 | `src/multi-agent/subagent-runner.ts`, `src/multi-agent/worktree-coordinator.ts` | 上下文隔离只读 Subagent 派发、真实 `git worktree` 隔离创建/Diff/清理 |
-| 第 8 章 | `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts` | 追加写 JSONL 事件溯源、幂等键防重放副作用、检查点保存与恢复 |
-| 第 9 章 | `src/security/policy-engine.ts`, `src/security/tool-pinning.ts` | 最小代理权策略引擎、Lethal Trifecta 数据污点外泄阻断、MCP 工具 SHA-256 指纹固定 |
-| 第 10 章 | `src/eval/graders.ts`, `src/eval/eval-runner.ts` | 终态断言 Grader、轨迹约束 Grader、无偏 `pass@k` 与 `pass^k` 评测计算 |
-| 第 11 章 | `src/observability/telemetry.ts`, `src/observability/cost-tracker.ts` | OpenTelemetry GenAI (`gen_ai.*`) 追踪采集、Prompt Caching 0.1×/1.25× 成本账本与预算熔断 |
-| 第 12 章 | `src/protocols/mcp-stateless-http.ts`, `src/protocols/ag-ui-stream.ts` | MCP `2026-07-28` 无状态 Streamable HTTP Handler、AG-UI SSE 事件适配器 |
-| 第 13 章 | `src/examples/coding-agent-demo.ts` | Coding Agent 读代码 → 修复 → 沙箱单测验证闭环 |
-| 第 14 章 | `src/examples/enterprise-agent-demo.ts` | 企业级退款 Agent 的策略拦截 → HITL 审批中断 → 幂等恢复执行全链路 |
+| 第 1–2 章 | `src/core/types.ts`, `src/core/events.ts`, `src/core/hooks.ts`, `src/core/agent-loop.ts`, `src/core/mock-provider.ts` | 最小 Agent 主循环、事件流、Hook 组合、批前预鉴权、`AbortSignal` 与 `finishReason=length` 截断处理、死循环熔断、OpenAI 兼容 HTTP Provider |
+| 第 3 章 | `src/context/context-manager.ts`, `src/context/compactor.ts` | KV Cache 稳定前缀校验、保守 CJK Token 估算、两级上下文压缩（保留工具配对与污点元数据） |
+| 第 4 章 | `src/tools/registry.ts`, `src/tools/ptc-runner.ts`, `src/tools/workspace-tools.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（`tool_search` + `tool_invoke` 目标策略鉴权）、`ProgrammaticToolBridge`（`allowedCallers` + 宿主机 Hook/审计 + 旁路上下文）、`realpath` 防逃逸工作区工具、`SKILL.md` / `AGENTS.md` |
+| 第 5 章 | `src/memory/memory-store.ts`, `src/memory/hybrid-search.ts` | 文件系统优先记忆、并发写入序列化、防投毒写门禁、时效窗口、BM25（剔除零分项）+ 向量余弦 + RRF 混合检索 |
+| 第 6 章 | `src/sandbox/sandbox-runner.ts` | `SandboxProvider` 隔离抽象、白名单命令、`realpath` cwd 校验、脱敏环境变量（默认省略 `HOME`）、进程组超时/取消 `SIGKILL` 与输出截断 |
+| 第 7 章 | `src/multi-agent/subagent-runner.ts`, `src/multi-agent/worktree-coordinator.ts` | 上下文隔离只读 Subagent 并发派发与错误隔离、真实 `git worktree` 创建、锚定 `baseSha`（含已提交改动与未跟踪新文件）Diff 与两步清理 |
+| 第 8 章 | `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts` | 追加写 JSONL 事件溯源（跨重启延续单调序号）、原子检查点（`temp + fsync + rename`，损坏文件 Fail-Closed）与跨实例幂等去重 |
+| 第 9 章 | `src/security/policy-engine.ts`, `src/security/tool-pinning.ts` | Fail-Closed 最小代理权策略引擎、单调 Lethal Trifecta 外发阻断、参数绑定单次消费 `ApprovalGrant`、MCP 工具 SHA-256 指纹固定防 Rug Pull |
+| 第 10 章 | `src/eval/graders.ts`, `src/eval/eval-runner.ts` | 确定性外部状态断言 `stateAssertionGrader`、读取未压缩事件流的 `trajectoryPolicyGrader`、文本检查 `finalOutputContains`、防浮点溢出 `pass@k` 与 `pass^k` 计算 |
+| 第 11 章 | `src/observability/telemetry.ts`, `src/observability/cost-tracker.ts` | OpenTelemetry GenAI (`gen_ai.*`) 追踪采集、Anthropic 用量归一化 `normalizeAnthropicUsage`、Prompt Caching 0.1×/1.25× 成本账本与轮后预算熔断 |
+| 第 12 章 | `src/protocols/mcp-stateless-http.ts`, `src/protocols/ag-ui-stream.ts` | MCP `2026-07-28` 无状态 Streamable HTTP Handler（含 `-32020` 路由头校验与 `_meta.protocolVersion` 校验）、AG-UI SSE 事件适配器（`STATE_SNAPSHOT` + 审批/硬拒绝分流） |
+| 第 13 章 | `src/examples/coding-agent-demo.ts` | Coding Agent 离线闭环演示：确定性脚本模型驱动真实工作区工具、`write_local` 沙箱测试与循环外独立终态验证 |
+| 第 14 章 | `src/examples/enterprise-agent-demo.ts` | 企业级退款 Agent 离线闭环演示：真实事件捕获 → 原子落盘 → 模拟新进程重载 → 强绑定单次审批穿过策略钩子与事件总线 → 跨实例幂等重放 |
+
+## 边界声明（Scope Boundaries）
+
+本目录定位为**零依赖本地教学与参考 Harness**：
+
+- 全部 21 项测试与两个 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志与原子检查点均为真实本机系统调用。
+- `LocalRestrictedSandbox` 仅为受信任仓库下的本机受限子进程封装，**并非操作系统/多租户安全隔离边界**；`ProgrammaticToolBridge` 为进程内桥接抽象。
+- 面向多租户生产上线时，须沿相同接口替换为：**真实 LLM API**（可从内置 `OpenAICompatibleProvider` 或官方 SDK 起步）、**硬件/用户态内核沙箱**（Firecracker / E2B / gVisor）、**分布式持久执行后端**（PostgreSQL + DBOS / Temporal / Restate），以及**官方 MCP 与 OpenTelemetry SDK**。
+
+## 许可协议
+
+本目录（`code-examples/`）全部代码采用 **MIT 许可协议**发布，详见 [LICENSE](LICENSE)。书籍正文与图表许可协议见仓库根目录 `../LICENSE`（CC BY-NC-SA 4.0）。

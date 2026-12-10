@@ -1,44 +1,56 @@
 /**
- * Multi-Trial Eval Runner Computing Exact pass@k and pass^k (Ch10).
+ * Multi-Trial Eval Runner Computing Overflow-Safe pass@k and pass^k (Ch10).
  *
- * Formulas grounded in Codex / τ-bench (Yao et al., 2024) & Anthropic Evals (2026):
- * - pass@k (unbiased estimator): probability of >= 1 success in k samples out of n trials:
- *     1 - C(n - c, k) / C(n, k)
- * - pass^k (reliability / consistency): probability that ALL k independent trials succeed:
- *     C(c, k) / C(n, k)  (unbiased finite-sample estimator from Yao et al., τ-bench)
+ * Formulas grounded in:
+ * - Chen et al. (2021), "Evaluating Large Language Models Trained on Code" (Codex, arXiv:2107.03374):
+ *     pass@k = 1 - C(n - c, k) / C(n, k) = 1 - prod_{i=0..k-1} (n - c - i) / (n - i)
+ * - Yao et al. (2024), "τ-bench" (arXiv:2406.12045) & Anthropic Evals (2026):
+ *     pass^k = C(c, k) / C(n, k) = prod_{i=0..k-1} (c - i) / (n - i)
+ *
+ * Computing the ratio iteratively avoids IEEE-754 factorial/binomial Infinity overflow
+ * for large n (e.g., n = 1100, k = 550 returns exact 0.5 instead of NaN).
  */
 
+import type { AgentEvent } from "../core/events.js";
 import type { AgentRunResult } from "../core/types.js";
 import type { EvalGrader, GradeResult } from "./graders.js";
 
-function binomial(n: number, k: number): number {
-  if (k < 0 || k > n) return 0;
-  if (k === 0 || k === n) return 1;
-  const m = Math.min(k, n - k);
-  let res = 1;
-  for (let i = 1; i <= m; i++) {
-    res = (res * (n - m + i)) / i;
+function validateCombinatorialArgs(n: number, c: number, k: number): void {
+  if (!Number.isInteger(n) || !Number.isInteger(c) || !Number.isInteger(k)) {
+    throw new Error(`n (${n}), c (${c}), and k (${k}) must be integers.`);
   }
-  return res;
+  if (n <= 0 || c < 0 || c > n || k <= 0 || k > n) {
+    throw new Error(`Invalid combinatorial bounds: n=${n}, c=${c}, k=${k}.`);
+  }
 }
 
-/** Unbiased estimator of pass@k given `c` passing trials out of `n` total trials. */
+/** Overflow-safe unbiased estimator of pass@k given `c` passing trials out of `n` total trials. */
 export function computePassAtK(n: number, c: number, k: number): number {
-  if (k > n) throw new Error(`k (${k}) cannot exceed n (${n})`);
+  validateCombinatorialArgs(n, c, k);
   if (n - c < k) return 1;
-  return 1 - binomial(n - c, k) / binomial(n, k);
+  let failProb = 1;
+  for (let i = 0; i < k; i++) {
+    failProb *= (n - c - i) / (n - i);
+  }
+  return 1 - failProb;
 }
 
-/** Unbiased estimator of pass^k (all k runs succeed) per Yao et al. (τ-bench, 2024). */
+/** Overflow-safe unbiased estimator of pass^k (all k runs succeed) per Yao et al. (τ-bench, 2024). */
 export function computePassPowerK(n: number, c: number, k: number): number {
-  if (k > n) throw new Error(`k (${k}) cannot exceed n (${n})`);
+  validateCombinatorialArgs(n, c, k);
   if (c < k) return 0;
-  return binomial(c, k) / binomial(n, k);
+  let allPassProb = 1;
+  for (let i = 0; i < k; i++) {
+    allPassProb *= (c - i) / (n - i);
+  }
+  return allPassProb;
 }
 
 export interface EvalTask {
   readonly id: string;
-  readonly runTrial: (trialIndex: number) => Promise<AgentRunResult>;
+  readonly runTrial: (
+    trialIndex: number
+  ) => Promise<AgentRunResult | { readonly result: AgentRunResult; readonly events?: readonly AgentEvent[] }>;
   readonly graders: readonly EvalGrader[];
 }
 
@@ -58,17 +70,50 @@ export async function runEvalSuite(
   trialsPerTask: number,
   k: number
 ): Promise<TaskEvalReport[]> {
+  if (!Number.isInteger(trialsPerTask) || trialsPerTask <= 0) {
+    throw new Error(`trialsPerTask must be a positive integer, got ${trialsPerTask}`);
+  }
+  if (!Number.isInteger(k) || k <= 0 || k > trialsPerTask) {
+    throw new Error(`k (${k}) must be an integer between 1 and trialsPerTask (${trialsPerTask})`);
+  }
+
   const reports: TaskEvalReport[] = [];
 
   for (const task of tasks) {
+    if (task.graders.length === 0) {
+      throw new Error(`EvalTask "${task.id}" must define at least one grader (fail-closed).`);
+    }
+
     let passedTrials = 0;
     const trialGrades: GradeResult[][] = [];
 
     for (let t = 0; t < trialsPerTask; t++) {
-      const result = await task.runTrial(t);
+      let trialResult: AgentRunResult;
+      let trialEvents: readonly AgentEvent[] | undefined;
+
+      try {
+        const raw = await task.runTrial(t);
+        if ("result" in raw) {
+          trialResult = raw.result;
+          trialEvents = raw.events;
+        } else {
+          trialResult = raw;
+        }
+      } catch (err) {
+        trialGrades.push([
+          {
+            graderName: "trial_execution",
+            passed: false,
+            score: 0,
+            reason: `Trial threw unhandled error: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ]);
+        continue;
+      }
+
       const grades: GradeResult[] = [];
       for (const grader of task.graders) {
-        grades.push(await grader({ caseId: task.id, result }));
+        grades.push(await grader({ caseId: task.id, result: trialResult, events: trialEvents }));
       }
       trialGrades.push(grades);
       if (grades.every((g) => g.passed)) {

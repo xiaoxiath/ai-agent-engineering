@@ -1,15 +1,16 @@
 /**
- * End-to-End Case Study 1: Minimal Coding Agent with Verification Feedback Loop (Ch13).
+ * End-to-End Case Study 1: Minimal Coding Agent with Independent Final-State Verification (Ch13).
  *
  * Demonstrates how `Agent = Model + Harness` works in software engineering:
  * 1. Builds a KV-cache-stable prefix incorporating repository `AGENTS.md`.
- * 2. Grants jailed workspace tools (`read_file`, `edit_file`, `grep_files`) plus
- *    a sandboxed test runner (`run_tests`) via `LocalRestrictedSandbox`.
- * 3. Runs a real edit-and-verify loop: failing test -> read bug -> patch file -> re-run test -> pass.
- * 4. Captures OpenTelemetry GenAI spans and Prompt-Cache cost accounting.
+ * 2. Grants realpath-confined workspace tools (`read_file`, `edit_file`, `grep_files`)
+ *    plus a sandboxed test runner (`run_tests`) via `LocalRestrictedSandbox`.
+ * 3. Runs a scripted-model edit-and-verify loop executing real workspace tools.
+ * 4. Independently verifies final state AFTER the loop finishes (`exitCode === 0` +
+ *    actual patched source on disk) so a model merely reading the test file can never fake a pass.
  */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildStablePrefix } from "../context/context-manager.js";
@@ -62,15 +63,17 @@ export async function runCodingAgentScenario(): Promise<{
     const runTestsTool: RegisteredTool = {
       definition: {
         name: "run_tests",
-        description: "Run the repository test suite inside the restricted sandbox.",
+        description: "Run the repository test suite inside the restricted local command runner.",
         parameters: { type: "object", properties: {} },
-        sideEffect: "read_only",
+        // Running repository JS can mutate workspace files; never mislabel as read_only.
+        sideEffect: "write_local",
       },
-      async execute() {
+      async execute(_args, ctx) {
         const res = await sandbox.exec({
           command: process.execPath,
           args: ["math.test.mjs"],
           timeoutMs: 5000,
+          signal: ctx.signal,
         });
         const combined = `${res.stdout}${res.stderr}`.trim();
         return {
@@ -158,9 +161,18 @@ export async function runCodingAgentScenario(): Promise<{
       }
     );
 
+    // Independent post-loop final-state verification (never trust model text or read_file echoes)
+    const independentVerify = await sandbox.exec({
+      command: process.execPath,
+      args: ["math.test.mjs"],
+      timeoutMs: 5000,
+    });
+    const finalSource = await readFile(path.join(workspace, "math.mjs"), "utf8");
     const passed =
       run.stopReason === "completed" &&
-      run.messages.some((m) => m.role === "tool" && m.content.includes("ALL_TESTS_PASSED"));
+      independentVerify.exitCode === 0 &&
+      independentVerify.stdout.includes("ALL_TESTS_PASSED") &&
+      finalSource.includes("price - (price * pct) / 100");
 
     return {
       passed,

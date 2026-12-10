@@ -12,6 +12,7 @@ export type AgentEvent =
       readonly sessionId: string;
       readonly timestamp: number;
       readonly model: string;
+      readonly isRoot?: boolean;
     }
   | {
       readonly type: "step_started";
@@ -24,6 +25,7 @@ export type AgentEvent =
       readonly sessionId: string;
       readonly step: number;
       readonly timestamp: number;
+      readonly model: string;
       readonly finishReason: string;
       readonly usage: TokenUsage;
       readonly contentPreview: string;
@@ -85,8 +87,10 @@ export class EventBus {
   }
 
   async emit(event: AgentEvent): Promise<void> {
-    for (const listener of this.listeners) {
-      await listener(event);
+    // Pass isolated clones so listeners cannot mutate live harness state.
+    const snapshot = structuredClone(event);
+    for (const listener of [...this.listeners]) {
+      await listener(snapshot);
     }
   }
 }

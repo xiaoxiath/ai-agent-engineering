@@ -1,9 +1,12 @@
 /**
- * Append-Only JSONL Event Store for Event Sourcing & Replay (Ch08).
+ * Append-Only JSONL Event Store for Event Auditing & Crash-Safe Replay (Ch08).
  *
- * Separates the Control Plane's durable state from volatile in-memory process state.
- * Every AgentEvent is persisted sequentially so any session can be audited,
- * replayed, or resumed after a crash without re-burning LLM tokens.
+ * Guarantees:
+ * - Lossless base64url filenames (different session IDs never collide)
+ * - Lazy sequence recovery from existing disk log across process restarts
+ * - Per-session serialized writes (no interleaved sequence numbers)
+ * - Fail-closed reads: only ENOENT returns empty; tolerates at most a partial
+ *   torn trailing line from an abrupt crash while surfacing mid-file corruption
  */
 
 import { appendFile, mkdir, readFile } from "node:fs/promises";
@@ -18,34 +21,64 @@ export interface StoredEnvelope {
 export class JsonlEventStore {
   private readonly baseDir: string;
   private readonly seqMap = new Map<string, number>();
+  private readonly writeChains = new Map<string, Promise<unknown>>();
 
   constructor(baseDir: string) {
     this.baseDir = path.resolve(baseDir);
   }
 
   private fileFor(sessionId: string): string {
-    const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return path.join(this.baseDir, `${safe}.events.jsonl`);
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.baseDir, `${encoded}.events.jsonl`);
   }
 
   async append(event: AgentEvent): Promise<StoredEnvelope> {
-    await mkdir(this.baseDir, { recursive: true });
-    const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
-    this.seqMap.set(event.sessionId, nextSeq);
-    const envelope: StoredEnvelope = { seq: nextSeq, event };
-    await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
-    return envelope;
+    const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
+    const task = prev.then(async () => {
+      await mkdir(this.baseDir, { recursive: true });
+      if (!this.seqMap.has(event.sessionId)) {
+        const existing = await this.readAll(event.sessionId);
+        const lastSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0;
+        this.seqMap.set(event.sessionId, lastSeq);
+      }
+      const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
+      this.seqMap.set(event.sessionId, nextSeq);
+      const envelope: StoredEnvelope = { seq: nextSeq, event };
+      await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
+      return envelope;
+    });
+    this.writeChains.set(
+      event.sessionId,
+      task.catch(() => undefined)
+    );
+    return task;
   }
 
   async readAll(sessionId: string): Promise<StoredEnvelope[]> {
+    let raw: string;
     try {
-      const raw = await readFile(this.fileFor(sessionId), "utf8");
-      return raw
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as StoredEnvelope);
-    } catch {
-      return [];
+      raw = await readFile(this.fileFor(sessionId), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
     }
+
+    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const out: StoredEnvelope[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      try {
+        out.push(JSON.parse(line) as StoredEnvelope);
+      } catch (parseErr) {
+        // Tolerate only an incomplete torn trailing line from an abrupt crash; fail on mid-log corruption.
+        if (i === lines.length - 1) break;
+        throw new Error(
+          `Corrupt event log for session "${sessionId}" at line ${i + 1}: ${
+            parseErr instanceof Error ? parseErr.message : String(parseErr)
+          }`
+        );
+      }
+    }
+    return out;
   }
 }

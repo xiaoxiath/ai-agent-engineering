@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过自动化测试的**渐进式 TypeScript Agent Harness 参考实现**。
+本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 21 项离线自动化测试的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)）。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -20,6 +20,7 @@
 
 ```text
 code-examples/
+├── LICENSE                         # MIT 许可协议（独立于正文 CC BY-NC-SA 4.0）
 ├── package.json
 ├── tsconfig.json
 ├── src/
@@ -28,43 +29,43 @@ code-examples/
 │   │   ├── events.ts               # 第 2/8/12 章：结构化 AgentEvent 与 EventBus
 │   │   ├── hooks.ts                # 第 2 章：PreToolUse / PostToolUse / BeforeModelCall 组合管道
 │   │   ├── mock-provider.ts        # 第 1/10 章：ScriptedModelProvider 与 OpenAICompatibleProvider
-│   │   └── agent-loop.ts           # 第 1-2 章：最小 Agent 主循环、死循环签名检测与错误分层
+│   │   └── agent-loop.ts           # 第 1-2 章：最小主循环、批前预鉴权、截断/取消处理与死循环检测
 │   ├── context/
-│   │   ├── context-manager.ts      # 第 3 章：KV Cache 稳定前缀构建与失效检测守卫
-│   │   └── compactor.ts            # 第 3 章：Tier 1 工具输出裁剪 + Tier 2 结构化交接压缩
+│   │   ├── context-manager.ts      # 第 3 章：KV Cache 稳定前缀构建、保守 CJK 估算与失效守卫
+│   │   └── compactor.ts            # 第 3 章：Tier 1 工具输出裁剪 + Tier 2 保留污点结构化交接压缩
 │   ├── tools/
-│   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 延迟发现
-│   │   ├── ptc-runner.ts           # 第 4 章：PTC（Programmatic Tool Calling）allowedCallers 闸门与旁路上下文
-│   │   └── workspace-tools.ts      # 第 4/13 章：路径防逃逸的 read_file / edit_file / grep_files
+│   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 与 tool_invoke 鉴权
+│   │   ├── ptc-runner.ts           # 第 4 章：ProgrammaticToolBridge（allowedCallers + Hook/审计 + 旁路上下文）
+│   │   └── workspace-tools.ts      # 第 4/13 章：realpath 防逃逸的 read_file / edit_file / grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
 │   ├── memory/
-│   │   ├── memory-store.ts         # 第 5 章：文件系统优先记忆、防投毒写门禁与 validUntil 过期
-│   │   └── hybrid-search.ts        # 第 5 章：BM25 + 向量余弦相似度 + RRF 混合检索
+│   │   ├── memory-store.ts         # 第 5 章：文件系统优先记忆、并发写保护、防投毒写门禁与时效过期
+│   │   └── hybrid-search.ts        # 第 5 章：BM25（排除零分项）+ 向量余弦相似度 + RRF 混合检索
 │   ├── sandbox/
-│   │   └── sandbox-runner.ts       # 第 6 章：SandboxProvider 抽象与本地受限子进程沙箱
+│   │   └── sandbox-runner.ts       # 第 6 章：SandboxProvider 抽象与进程组超时/取消受限本地执行器
 │   ├── multi-agent/
 │   │   ├── subagent-runner.ts      # 第 7 章：自动剥离写工具的只读上下文隔离 Subagent
-│   │   └── worktree-coordinator.ts # 第 7/13 章：真实 git worktree 创建、Diff 检查与清理
+│   │   └── worktree-coordinator.ts # 第 7/13 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
 │   ├── runtime/
-│   │   ├── event-store.ts          # 第 8 章：追加写 JSONL 事件溯源存储
-│   │   └── durable-runner.ts       # 第 8/14 章：检查点持久化与幂等副作用日志
+│   │   ├── event-store.ts          # 第 8 章：追加写 JSONL 事件溯源存储（跨重启延续单调序号）
+│   │   └── durable-runner.ts       # 第 8/14 章：原子检查点落盘（Fail-Closed）与跨实例幂等副作用日志
 │   ├── security/
-│   │   ├── policy-engine.ts        # 第 9 章：最小代理权策略引擎与 Lethal Trifecta 阻断
+│   │   ├── policy-engine.ts        # 第 9 章：Fail-Closed 策略引擎、单调 Lethal Trifecta 阻断与绑定单次审批
 │   │   └── tool-pinning.ts         # 第 9/12 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
 │   ├── eval/
-│   │   ├── graders.ts              # 第 10 章：终态输出断言与轨迹约束 Grader
-│   │   └── eval-runner.ts          # 第 10 章：多次采样评测器与无偏 pass@k / pass^k 计算
+│   │   ├── graders.ts              # 第 10 章：真实确定性 stateAssertionGrader、读未压缩事件流 trajectoryPolicyGrader 与 finalOutputContains
+│   │   └── eval-runner.ts          # 第 10 章：防浮点溢出迭代组合数 pass@k / pass^k 与多试验评测器
 │   ├── observability/
 │   │   ├── telemetry.ts            # 第 11 章：OpenTelemetry GenAI (gen_ai.*) 追踪采集器
-│   │   └── cost-tracker.ts         # 第 11 章：Prompt Cache 0.1x/1.25x 成本账本与预算熔断 Hook
+│   │   └── cost-tracker.ts         # 第 11 章：Anthropic 用量归一化、Prompt Cache 0.1x/1.25x 账本与预算熔断
 │   ├── protocols/
-│   │   ├── mcp-stateless-http.ts   # 第 12 章：MCP 2026-07-28 无状态 Streamable HTTP Handler
-│   │   └── ag-ui-stream.ts         # 第 12 章：AG-UI SSE 事件编码与 STATE_DELTA 适配
+│   │   ├── mcp-stateless-http.ts   # 第 12 章：MCP 2026-07-28 无状态 Streamable HTTP（含 -32020 路由头校验）
+│   │   └── ag-ui-stream.ts         # 第 12 章：AG-UI SSE 适配器（STATE_SNAPSHOT + 审批/硬拒绝分离）
 │   └── examples/
-│       ├── coding-agent-demo.ts    # 第 13 章：Coding Agent 端到端自动修复与测试闭环
-│       └── enterprise-agent-demo.ts# 第 14 章：企业退款 Agent HITL 审批中断与幂等恢复
-└── tests/                          # 5 个测试文件，共 21 项单元与集成测试
+│       ├── coding-agent-demo.ts    # 第 13 章：Coding Agent 离线闭环修复与循环外独立终态验证
+│       └── enterprise-agent-demo.ts# 第 14 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
+└── tests/                          # 5 个测试文件，共 21 项单元与端到端离线测试
 ```
 
 ---
@@ -86,26 +87,35 @@ npm run demo:coding
 npm run demo:enterprise
 ```
 
+在 Node.js `v24.12.0` 下实测 21/21 项测试全部通过；两个演示分别输出：
+
+- `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`
+- `npm run demo:enterprise`：`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`refundExecutions: 1`、`storedEvents: 17`、`agUiFrames: 17`、`finalCheckpointStatus: "completed"`
+
 ### 接入真实 LLM 供应商
 
-`src/core/mock-provider.ts` 内置了零依赖的 `OpenAICompatibleProvider`，可直接对接 OpenAI API 或任何兼容 `/v1/chat/completions` 的网关（如 OpenRouter、vLLM、LiteLLM Proxy）：
+`src/core/mock-provider.ts` 内置了零依赖的 `OpenAICompatibleProvider`，可直接对接 OpenAI API 或任何兼容 `/v1/chat/completions` 的网关（如 OpenRouter、vLLM、LiteLLM Proxy），并挂载真实的工作区工具供模型检视源码与测试文件：
 
 ```ts
+import path from "node:path";
 import { OpenAICompatibleProvider } from "./src/core/mock-provider.js";
 import { runAgentLoop } from "./src/core/agent-loop.js";
+import { createWorkspaceTools } from "./src/tools/workspace-tools.js";
 
+const workspaceDir = path.resolve("./sample-workspace");
 const provider = new OpenAICompatibleProvider({
   apiKey: process.env.OPENAI_API_KEY!,
   baseUrl: process.env.OPENAI_BASE_URL, // 可选，默认 https://api.openai.com/v1
 });
 
 const result = await runAgentLoop(
-  [{ role: "user", content: "Summarize the failing test in math.mjs." }],
+  [{ role: "user", content: "Inspect math.mjs and math.test.mjs, then summarize the bug." }],
   {
     model: "gpt-5",
     systemPrompt: "Be concise and verify every claim against tool outputs.",
     provider,
-    tools: [],
+    tools: createWorkspaceTools(workspaceDir),
+    workspaceRoot: workspaceDir,
   }
 );
 ```
@@ -118,7 +128,7 @@ const result = await runAgentLoop(
 
 | 层次 | 本书参考实现 | 生产环境典型替换 |
 |---|---|---|
-| **执行沙箱**（第 6 章） | `LocalRestrictedSandbox`（进程白名单） | Firecracker MicroVM（E2B）、gVisor（Modal）或持久化工作区（Daytona） |
+| **执行沙箱**（第 6 章） | `LocalRestrictedSandbox`（本机进程白名单封装） | Firecracker MicroVM（E2B）、gVisor（Modal）或容器/可选 VM 工作区（Daytona） |
 | **事件与检查点存储**（第 8 章） | `JsonlEventStore` + `FileCheckpointStore` | PostgreSQL + DBOS、Temporal 集群或 Restate Virtual Objects |
 | **混合检索索引**（第 5 章） | 内存版 `hybridSearchRRF` | PostgreSQL `pgvector` + BM25（ParadeDB）、Elasticsearch 或专用时序记忆服务（Zep / Graphiti） |
 | **遥测后端**（第 11 章） | 内存版 `GenAiTelemetryCollector` | 标准 OpenTelemetry SDK OTLP 导出至 Langfuse、Arize Phoenix、Datadog 或 Honeycomb |

@@ -1,11 +1,16 @@
 /**
- * Prompt-Cache-Aware Cost Ledger & Hard Session Budget Guard (Ch11).
+ * Prompt-Cache-Aware Cost Ledger & Post-Turn Session Budget Guard (Ch11).
  *
  * Models verified Anthropic Prompt Caching multipliers (platform.claude.com):
  * - Uncached base input: 1.0x
  * - Cache read hit:      0.1x (90% discount)
  * - Cache write (5m TTL): 1.25x
  * - Cache write (1h TTL): 2.0x
+ *
+ * IMPORTANT NORMALIZATION CONTRACT:
+ * `TokenUsage.inputTokens` MUST be TOTAL input tokens (uncached + cacheRead + cacheWrite).
+ * Use `normalizeAnthropicUsage()` when converting Anthropic's native response fields
+ * (where `input_tokens` excludes cache reads and cache writes).
  */
 
 import type { EventBus } from "../core/events.js";
@@ -28,18 +33,37 @@ export interface CostSummary {
   readonly cacheHitRatio: number;
 }
 
+/** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
+export function normalizeAnthropicUsage(raw: {
+  readonly input_tokens: number;
+  readonly output_tokens: number;
+  readonly cache_read_input_tokens?: number;
+  readonly cache_creation_input_tokens?: number;
+}): TokenUsage {
+  const cacheRead = raw.cache_read_input_tokens ?? 0;
+  const cacheWrite = raw.cache_creation_input_tokens ?? 0;
+  return {
+    inputTokens: raw.input_tokens + cacheRead + cacheWrite,
+    outputTokens: raw.output_tokens,
+    cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
+  };
+}
+
 export class SessionCostTracker {
   private readonly pricing: ModelPricingPerMillion;
   private readonly maxBudgetUsd: number;
+  private readonly sessionFilter?: string;
   private uncachedInput = 0;
   private cacheRead = 0;
   private cacheWrite = 0;
   private output = 0;
   private totalCostUsd = 0;
 
-  constructor(pricing: ModelPricingPerMillion, maxBudgetUsd: number) {
+  constructor(pricing: ModelPricingPerMillion, maxBudgetUsd: number, sessionFilter?: string) {
     this.pricing = pricing;
     this.maxBudgetUsd = maxBudgetUsd;
+    this.sessionFilter = sessionFilter;
   }
 
   record(usage: TokenUsage): number {
@@ -67,18 +91,24 @@ export class SessionCostTracker {
   attach(bus: EventBus): () => void {
     return bus.subscribe((event) => {
       if (event.type === "model_responded") {
+        if (this.sessionFilter && event.sessionId !== this.sessionFilter) return;
         this.record(event.usage);
       }
     });
   }
 
-  /** Harness hook that hard-stops the loop before issuing a turn over budget. */
+  /**
+   * Post-turn budget guard hook: stops the loop before issuing a NEW turn once cumulative
+   * settled spend reaches `maxBudgetUsd`. (To cap single-turn worst-case spend pre-flight,
+   * add a pre-reservation estimate based on `maxTokens` + prompt tokens.)
+   */
   asBudgetGuardHook(): HarnessHooks {
     return {
       beforeModelCall: () => {
         if (this.totalCostUsd >= this.maxBudgetUsd) {
           return {
-            abortReason: `Session cost $${this.totalCostUsd.toFixed(4)} reached hard budget cap $${this.maxBudgetUsd.toFixed(4)}`,
+            stopReason: "budget_exceeded",
+            abortReason: `Session cost $${this.totalCostUsd.toFixed(4)} reached budget cap $${this.maxBudgetUsd.toFixed(4)}`,
           };
         }
         return {};

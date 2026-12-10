@@ -10,8 +10,17 @@ export interface ToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  /** Populated when the wire provider emitted malformed JSON arguments. */
+  readonly rawArgumentsError?: string;
 }
 
+/**
+ * Normalized token usage contract across providers:
+ * - `inputTokens` represents TOTAL input tokens (uncached + cacheRead + cacheWrite),
+ *   matching OpenAI (`prompt_tokens`) and OpenTelemetry GenAI conventions.
+ * - Adapters for Anthropic (whose raw `input_tokens` excludes cache reads/writes)
+ *   MUST sum `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`.
+ */
 export interface TokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -26,8 +35,14 @@ export interface Message {
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly isError?: boolean;
-  /** Optional taint / provenance tag used by Ch09 capability policy checks. */
+  /** Optional disk pointer preserved across Tier-1 compaction when raw output was offloaded. */
+  readonly offloadedPath?: string;
+  /** Provenance / taint tag used by Ch09 capability policy checks. */
   readonly provenance?: "trusted_user" | "system" | "untrusted_external" | "tool_output";
+  /** Monotonic taint carry-over set when a compacted summary absorbed private-data tool outputs. */
+  readonly taintedPrivateData?: boolean;
+  /** Tool names absorbed into a compacted summary (for monotonic security auditing). */
+  readonly compactedToolNames?: readonly string[];
 }
 
 export interface JsonSchemaProperty {
@@ -85,7 +100,7 @@ export interface ModelRequest {
 
 export interface ModelResponse {
   readonly message: Message;
-  readonly finishReason: "stop" | "tool_calls" | "length" | "error";
+  readonly finishReason: "stop" | "tool_calls" | "length" | "content_filter" | "error";
   readonly usage: TokenUsage;
 }
 
@@ -96,9 +111,11 @@ export interface ModelProvider {
 
 export type StopReason =
   | "completed"
+  | "truncated"
   | "max_steps"
   | "doom_loop"
   | "budget_exceeded"
+  | "hook_aborted"
   | "aborted"
   | "interrupted_for_approval"
   | "error";

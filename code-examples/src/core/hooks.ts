@@ -5,12 +5,19 @@
  * to composable lifecycle hooks—mirroring Claude Agent SDK & Pi extensions.
  */
 
-import type { Message, ToolCall, ToolResult } from "./types.js";
+import type { Message, StopReason, ToolCall, ToolResult } from "./types.js";
 
 export type PreToolDecision =
   | { readonly action: "allow"; readonly modifiedArgs?: Record<string, unknown> }
   | { readonly action: "deny"; readonly reason: string }
   | { readonly action: "ask_human"; readonly reason: string };
+
+export interface BeforeModelCallResult {
+  readonly abortReason?: string;
+  /** Optional explicit stop reason (defaults to "hook_aborted", e.g. "budget_exceeded"). */
+  readonly stopReason?: Extract<StopReason, "budget_exceeded" | "hook_aborted">;
+  readonly messages?: readonly Message[];
+}
 
 export interface HarnessHooks {
   /** Called before invoking a tool. Can inspect, mutate args, deny, or pause for HITL. */
@@ -35,10 +42,7 @@ export interface HarnessHooks {
     sessionId: string;
     step: number;
     messages: readonly Message[];
-  }): Promise<{ readonly abortReason?: string; readonly messages?: readonly Message[] }> | {
-    readonly abortReason?: string;
-    readonly messages?: readonly Message[];
-  };
+  }): Promise<BeforeModelCallResult> | BeforeModelCallResult;
 }
 
 /** Composes multiple hook implementations in registration order. */

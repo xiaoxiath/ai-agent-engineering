@@ -1,8 +1,8 @@
 # 第 13 章 生产案例一：Coding Agent 与自主软件工程
 
-凌晨两点，线上结算服务的折扣函数爆出一个离谱故障：给商品打八折，账单却反手涨了 20%。如果把这段代码直接贴进普通聊天窗口，大语言模型大概率会自信满满地吐出一段“看上去挺对”的补丁，甚至顺手编造一个仓库里根本不存在的辅助函数；可把同一个模型放进能跑单测、能看报错、能按行读源码、能打精准补丁的编码 Harness 里，四步之内它就能自己抓出正负号写反、改完复测、交出绿灯。
+凌晨两点，线上结算服务的折扣函数爆出一个离谱故障：给商品打八折，账单却反手涨了 20%。如果把这段代码直接贴进普通聊天窗口，大语言模型大概率会自信满满地吐出一段“看上去挺对”的补丁，甚至顺手编造一个仓库里根本不存在的辅助函数；可把同一个模型放进能跑单测、能看报错、能按行读源码、能打精准补丁的编码 Harness 里，它就能靠报错堆栈定位正负号写反、改完复测并交出可核验的绿灯。
 
-同一个模型，为什么换个外壳就判若两人？编程之所以成为 2026 年 Agent 落地最成功的战场，并不是因为模型天生最擅长写代码，而是因为软件工程拥有全行业最密集、最廉价、也最冷酷的**确定性验证回路**——编译器、类型检查、Linter、单元测试与 Git Diff。
+同一个模型，为什么换个外壳就判若两人？编程之所以成为 2026 年 Agent 落地最成功的战场，并不是因为模型天生最擅长写代码，而是因为软件工程拥有全行业最密集、最廉价、也最冷酷的**确定性验证回路**——编译器、类型检查、Linter、单元测试与 Git Diff。本章配套的可运行演示 `coding-agent-demo.ts` 为保证离线 100% 可复现，使用确定性的 `ScriptedModelProvider` 驱动**真实的本地工作区文件工具、真实的 `LocalRestrictedSandbox` 子进程执行以及循环结束后的独立测试复验**（而非在离线脚本中演示在线大模型自主发现 Bug），让读者能逐行透视这套编码 Harness 的每一个确定性关节。
 
 ---
 
@@ -10,19 +10,19 @@
 
 在开放式问答或创意写作里，模型写得对不对往往没有客观裁判；但在代码仓库里，哪怕改错一个字符，解析器、类型系统或测试断言就会在几百毫秒内甩出一份精确到行号的报错堆栈。OpenAI 在 *Harness engineering: leveraging Codex in an agent-first world*（2026）中明确指出，当研发模式转向 Agent-First 后，软件工程师的核心杠杆不再是亲自手写每一行实现，而是替 Agent 构建清晰的环境约束、仓库可读文档与自动化验证回路 [1]。
 
-Birgitta Böckeler 与 Martin Fowler（2026）把这种工程结构提炼成了一个经典的控制论模型：围绕概率型模型的 Harness，本质上由**前馈约束（Guides）**与**反馈传感器（Sensors）**两半咬合而成 [2]。
+Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结构提炼成了一个经典的控制论模型：围绕概率型模型的 Harness，本质上由**前馈约束（Guides）**与**反馈传感器（Sensors）**两半咬合而成 [2]。
 
 - **前馈约束（Guides）**：在模型动笔之前就把规矩立好，降低它跑偏的概率。典型载体包括托管于 Linux Foundation AAIF [3] 的仓库契约文件 `AGENTS.md` [4]、按需渐进加载的 `SKILL.md` 技能规范（于 2026 年 10 月 22 日捐赠给 AAIF）[5]，以及目录边界与架构 Lint 规则。
 - **反馈传感器（Sensors）**：在模型落笔之后立刻用确定性程序给出客观反馈，强迫它把随机猜测收敛到可验证事实。典型载体包括单元测试、静态类型检查、Linter 与 CI 日志。
 
 ```mermaid
 flowchart LR
-    G["前馈约束 Guides\nAGENTS.md / SKILL.md / 架构 Lint"] --> M["模型推理与规划\n(概率生成)"]
-    M --> A["窄工具动作执行\nread_file / edit_file / grep / sandbox"]
-    A --> W["受控代码工作区\n(本地目录 / Git Worktree / MicroVM)"]
-    W --> S["反馈传感器 Sensors\n编译器 / 类型检查 / 单元测试 / Git Diff"]
+    G["前馈约束 Guides<br/>AGENTS.md / SKILL.md / 架构 Lint"] --> M["模型推理与规划<br/>(概率生成)"]
+    M --> A["窄工具动作执行<br/>read_file / edit_file / grep / sandbox"]
+    A --> W["受控代码工作区<br/>(本地目录 / Git Worktree / MicroVM)"]
+    W --> S["反馈传感器 Sensors<br/>编译器 / 类型检查 / 单元测试 / Git Diff"]
     S -->|"报错堆栈与退出码"| M
-    S -->|"全绿通过 + 审阅门禁"| P["可合并交付物\n(Commit / Pull Request)"]
+    S -->|"全绿通过 + 审阅门禁"| P["可合并交付物<br/>(Commit / Pull Request)"]
 ```
 
 这个闭环之所以有效，离不开 SWE-bench [6] 与 SWE-agent [7] 奠定的另一项核心洞见——**Agent-Computer Interface（ACI）**。SWE-agent（Yang et al., 2024）证明，给人类工程师设计的复杂 IDE 快捷键和无限滚屏终端，并不适合大语言模型；专门面向模型收敛的窄工具接口、带行号的局部视野以及可读的错误反馈，能把端到端仓库修复能力推上全新台阶 [7]。
@@ -45,31 +45,58 @@ flowchart LR
 我们直接看配套代码 `code-examples/src/tools/workspace-tools.ts` 中如何把 ACI 原则写进具体防线：
 
 ```ts
-// 摘自 code-examples/src/tools/workspace-tools.ts (lines 16-23)
-export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string): string {
-  const root = path.resolve(workspaceRoot);
-  const target = path.resolve(root, relPath);
-  if (target !== root && !target.startsWith(root + path.sep)) {
+// 摘自 code-examples/src/tools/workspace-tools.ts (lines 18-52)
+function isWithinRoot(canonicalRoot: string, canonicalTarget: string): boolean {
+  return canonicalTarget === canonicalRoot || canonicalTarget.startsWith(canonicalRoot + path.sep);
+}
+
+/**
+ * Resolves `relPath` against `workspaceRoot` using both lexical resolution AND `fs.realpath`
+ * so symlinks inside the workspace cannot escape to host files (e.g., `/etc/passwd`).
+ */
+export async function resolveSafeWorkspacePath(
+  workspaceRoot: string,
+  relPath: string
+): Promise<string> {
+  const canonicalRoot = await realpath(path.resolve(workspaceRoot));
+  const lexicalTarget = path.resolve(canonicalRoot, relPath);
+  if (!isWithinRoot(canonicalRoot, lexicalTarget)) {
     throw new Error(`Path escape blocked: "${relPath}" resolves outside workspace root.`);
   }
-  return target;
+
+  try {
+    const canonicalTarget = await realpath(lexicalTarget);
+    if (!isWithinRoot(canonicalRoot, canonicalTarget)) {
+      throw new Error(`Symlink escape blocked: "${relPath}" resolves outside workspace root.`);
+    }
+    return canonicalTarget;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") throw err;
+    // Target does not exist yet: verify its parent directory realpath stays inside root.
+    const parentReal = await realpath(path.dirname(lexicalTarget));
+    if (!isWithinRoot(canonicalRoot, parentReal)) {
+      throw new Error(`Symlink parent escape blocked: "${relPath}" resolves outside workspace root.`);
+    }
+    return path.join(parentReal, path.basename(lexicalTarget));
+  }
 }
 ```
 
-而在修改文件时，`edit_file` 拒绝让模型重写整份源码，强制要求 `oldText` 在文件内唯一精确匹配：
+而在修改文件时，`edit_file` 拒绝让模型重写整份源码，先拦截空 `oldText`，再强制要求 `oldText` 在文件内唯一精确匹配：
 
 ```ts
-// 摘自 code-examples/src/tools/workspace-tools.ts (lines 61-102)
+// 摘自 code-examples/src/tools/workspace-tools.ts (lines 102-149)
   const editFileTool: RegisteredTool = {
     definition: {
       name: "edit_file",
       description:
-        "Replace an exact unique substring in a workspace file. Fails safely if target is missing or ambiguous.",
+        "Replace an exact unique substring in a workspace file. Fails safely if target is empty, missing, or ambiguous.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Workspace-relative file path" },
-          oldText: { type: "string", description: "Exact existing text to replace (must be unique)" },
+          oldText: { type: "string", description: "Exact existing non-empty text to replace (must be unique)" },
           newText: { type: "string", description: "Replacement text" },
         },
         required: ["path", "oldText", "newText"],
@@ -80,7 +107,13 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
       const rel = String(args.path ?? "");
       const oldText = String(args.oldText ?? "");
       const newText = String(args.newText ?? "");
-      const abs = resolveSafeWorkspacePath(workspaceRoot, rel);
+      if (oldText.length === 0) {
+        return {
+          output: `[EDIT_FAILED] oldText must be non-empty. Call read_file to copy exact lines to replace.`,
+          isError: true,
+        };
+      }
+      const abs = await resolveSafeWorkspacePath(workspaceRoot, rel);
       const content = await readFile(abs, "utf8");
 
       const firstIdx = content.indexOf(oldText);
@@ -108,15 +141,15 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
 
 | 常见反模式 | `workspace-tools.ts` 的 ACI 工程实践 | 解决的生产痛点 |
 | :--- | :--- | :--- |
-| 直接拼接路径读写，靠 Prompt 嘱咐“别改工作区外的文件” | `resolveSafeWorkspacePath` 归一化路径并强制前缀校验 | 阻断 `../../.env` 路径穿越越狱 |
-| `read_file` 一口气吐出整份几千行源码 | 默认切片最多 200 行、附 1-based 行号、`truncateToolOutput(..., 8000)` 硬截断 | 防止单次读文件撑爆窗口，同时给精确编辑提供行锚点 |
-| 让模型输出整份重写后的文件或手算 unified diff 行号 | `edit_file` 要求 `oldText` 唯一精确匹配；失败时返回自愈指引 | 消灭整文件重写截断风险，报错直接告诉模型下一步怎么修 |
-| 无限制递归 `grep`，把 `node_modules` 或构建产物全扫出来 | 自动跳过 `.git` / `node_modules` / `dist`、忽略 >256 KB 文件、最多 30 条命中且每行截断 140 字符 | 防止大仓库检索把噪声灌满上下文 |
+| 直接拼接路径读写，或只做词法路径拼接而忽略符号链接 | `resolveSafeWorkspacePath` 结合词法归一化与 `fs.realpath` 校验（目标不存在时校验父目录 `realpath`） | 同时阻断 `../../.env` 路径穿越与指向工作区外的符号链接逃逸（注意：应用层 `realpath` 无法根治 TOCTOU 竞争与恶意代码执行，不可信场景仍须配合 OS 沙箱 / MicroVM） |
+| `read_file` 一口气吐出整份几千行源码 | 校验 `startLine`/`endLine` 范围、默认切片最多 200 行、附 1-based 行号、`truncateToolOutput(..., 8000)` 硬截断 | 防止单次读文件撑爆窗口，同时给精确编辑提供行锚点 |
+| 让模型输出整份重写后的文件或手算 unified diff 行号 | `edit_file` 拒绝空 `oldText` 并要求唯一精确匹配；失败时返回 `[EDIT_FAILED]` 自愈指引 | 消灭整文件重写截断风险，报错直接告诉模型下一步怎么修 |
+| 无限制递归 `grep`，把 `node_modules`、符号链接或大文件全扫出来 | 默认字面量匹配（正则 opt-in 上限 128 字符防 ReDoS）、跳过 `.git`/`node_modules`/`dist` 与符号链接、跳过大于 `256_000` 字节的文件、最多 30 条命中且每行截断 140 字符 | 防止大仓库检索与恶意正则把噪声灌满上下文或拖垮进程 |
 
-第四根支柱是**受限执行沙箱**。看看 `code-examples/src/sandbox/sandbox-runner.ts` 中的 `LocalRestrictedSandbox`：
+第四根支柱是**受限执行器**。看看 `code-examples/src/sandbox/sandbox-runner.ts` 中的 `LocalRestrictedSandbox`：
 
 ```ts
-// 摘自 code-examples/src/sandbox/sandbox-runner.ts (lines 53-82)
+// 摘自 code-examples/src/sandbox/sandbox-runner.ts (lines 61-105)
   async exec(request: SandboxExecRequest): Promise<SandboxExecResult> {
     if (!this.allowedCommands.has(request.command)) {
       throw new Error(
@@ -126,48 +159,63 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
       );
     }
 
-    const resolvedCwd = path.resolve(this.root, request.cwd ?? ".");
-    if (resolvedCwd !== this.root && !resolvedCwd.startsWith(this.root + path.sep)) {
+    const canonicalRoot = await realpath(this.root);
+    const candidateCwd = path.resolve(canonicalRoot, request.cwd ?? ".");
+    const canonicalCwd = await realpath(candidateCwd);
+    if (canonicalCwd !== canonicalRoot && !canonicalCwd.startsWith(canonicalRoot + path.sep)) {
       throw new Error(`Sandbox blocked cwd outside workspace root: "${request.cwd}"`);
     }
 
-    // Strip host secrets (AWS_*, OPENAI_API_KEY, etc.) before spawning child process
+    // Strip host secrets (AWS_*, OPENAI_API_KEY, etc.) from child environment
     const sanitizedEnv: Record<string, string> = {};
     for (const key of this.allowedEnvKeys) {
       const val = process.env[key];
       if (val !== undefined) sanitizedEnv[key] = val;
     }
 
-    const timeoutMs = request.timeoutMs ?? 10_000;
-    const maxBytes = request.maxOutputBytes ?? 32_768;
+    const timeoutMs = Math.max(100, Math.min(request.timeoutMs ?? 10_000, 120_000));
+    const maxBytes = Math.max(256, Math.min(request.maxOutputBytes ?? 32_768, 1_048_576));
+
+    if (request.signal?.aborted) {
+      return {
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        aborted: true,
+        truncated: false,
+      };
+    }
 
     return new Promise<SandboxExecResult>((resolve, reject) => {
+      const isPosix = process.platform !== "win32";
       const child = spawn(request.command, [...request.args], {
-        cwd: resolvedCwd,
+        cwd: canonicalCwd,
         env: sanitizedEnv,
         shell: false, // Prevents shell metacharacter injection
+        detached: isPosix, // Enables killing the entire process group on timeout/abort
       });
 ```
 
-注意四个硬约束：`allowedCommands` 白名单过滤、`shell: false` 彻底封死元字符命令注入、环境变量白名单剥离宿主机密钥（默认仅透传 `PATH`、`HOME`、`LANG`、`NODE_ENV`），以及 `timeoutMs` 超时 `SIGKILL` 与 `maxOutputBytes` 输出截断。
+注意五道护栏：`allowedCommands` 白名单过滤、`realpath` 校验工作目录、`shell: false` 封死元字符命令注入、环境变量白名单剥离宿主机密钥（默认仅透传 `PATH`、`LANG`、`NODE_ENV`，刻意省略 `HOME` 以降低误读 `~/.aws` / `~/.ssh` 风险），以及 POSIX 下 `detached: true` 配合进程组 `SIGKILL`（`process.kill(-child.pid, "SIGKILL")`）在 `timeoutMs` 超时或 `AbortSignal` 取消时整树清理子孙进程，并按 `maxOutputBytes` 硬截断输出。
 
-> **失效边界：本地受限进程沙箱什么时候绝对不能用？**
-> `LocalRestrictedSandbox` 属于 `process_restricted` 级隔离，它只防误操作与命令注入，**共享同一宿主机操作系统内核与网络栈**。在单人本机开发受信任仓库时足够轻量；但一旦进入多租户云端执行、拉取第三方未知 PR 代码或运行高风险依赖安装脚本，必须沿着 `SandboxProvider` 接口切换到用户态内核隔离（如 Google gVisor [13]）或独立内核硬件虚拟化（如 AWS Firecracker MicroVM [14]），详见第 6 章。
+> **失效边界：`LocalRestrictedSandbox` 不是操作系统隔离边界**
+> `LocalRestrictedSandbox` 只是面向**本机受信任仓库**的受限子进程封装（`process_restricted`），它与宿主机共享同一操作系统用户、内核、文件系统与网络栈——既无法防范 TOCTOU 符号链接竞争，也挡不住被执行的不可信测试脚本主动访问宿主机资源。一旦进入多租户云端执行、拉取第三方未知 PR 代码或运行高风险依赖安装脚本，必须沿着 `SandboxProvider` 接口切换到用户态内核隔离（如 Google gVisor [13]）或独立内核硬件虚拟化（如 AWS Firecracker MicroVM [14]），详见第 6 章。
 
 ---
 
 ## 13.3 端到端代码实战拆解：`coding-agent-demo.ts` 全链路解剖
 
-理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的真实案例：`code-examples/src/examples/coding-agent-demo.ts`。这个场景还原了本章开头的折扣符号故障——仓库里预置了三份文件：
+理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的真实案例：`code-examples/src/examples/coding-agent-demo.ts`。该演示使用确定性的 `ScriptedModelProvider` 模拟 4 轮模型决策，但驱动的是**真实的临时工作区磁盘读写、真实的 `LocalRestrictedSandbox` 测试进程与循环外独立终态验证**。仓库里预置了三份文件：
 
 1. `AGENTS.md`：写入明确的前馈契约——`Always run run_tests after modifying math.mjs.`
 2. `math.mjs`：包含真实 Bug 的源码——`return price + (price * pct) / 100;`（减号写成了加号）
 3. `math.test.mjs`：确定性反馈传感器——断言 `discountPrice(100, 20) === 80`，通过后输出 `ALL_TESTS_PASSED`
 
-先看 Harness 如何装配沙箱工具、稳定前缀、遥测与预算护栏：
+先看 Harness 如何装配沙箱工具、稳定前缀与 `run_tests` 副作用分级：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (lines 57-89)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (lines 58-92)
     const sandbox = new LocalRestrictedSandbox({
       workspaceRoot: workspace,
       allowedCommands: [process.execPath],
@@ -176,15 +224,17 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
     const runTestsTool: RegisteredTool = {
       definition: {
         name: "run_tests",
-        description: "Run the repository test suite inside the restricted sandbox.",
+        description: "Run the repository test suite inside the restricted local command runner.",
         parameters: { type: "object", properties: {} },
-        sideEffect: "read_only",
+        // Running repository JS can mutate workspace files; never mislabel as read_only.
+        sideEffect: "write_local",
       },
-      async execute() {
+      async execute(_args, ctx) {
         const res = await sandbox.exec({
           command: process.execPath,
           args: ["math.test.mjs"],
           timeoutMs: 5000,
+          signal: ctx.signal,
         });
         const combined = `${res.stdout}${res.stderr}`.trim();
         return {
@@ -203,10 +253,10 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
     });
 ```
 
-紧接着，主循环通过 `EventBus` 挂载两类横切控制面能力，而不污染 `runAgentLoop` 核心代码（`code-examples/src/examples/coding-agent-demo.ts`, lines 142-171）：
+紧接着，主循环通过 `EventBus` 挂载遥测与预算护栏，并在循环结束后执行**独立终态验证**（`code-examples/src/examples/coding-agent-demo.ts`, lines 145-183）：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (lines 142-171)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (lines 145-183)
     const bus = new EventBus();
     const telemetry = new GenAiTelemetryCollector({ providerName: "scripted-mock" });
     const cost = new SessionCostTracker({ inputUsd: 3, outputUsd: 15 }, 0.5);
@@ -226,9 +276,18 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
       }
     );
 
+    // Independent post-loop final-state verification (never trust model text or read_file echoes)
+    const independentVerify = await sandbox.exec({
+      command: process.execPath,
+      args: ["math.test.mjs"],
+      timeoutMs: 5000,
+    });
+    const finalSource = await readFile(path.join(workspace, "math.mjs"), "utf8");
     const passed =
       run.stopReason === "completed" &&
-      run.messages.some((m) => m.role === "tool" && m.content.includes("ALL_TESTS_PASSED"));
+      independentVerify.exitCode === 0 &&
+      independentVerify.stdout.includes("ALL_TESTS_PASSED") &&
+      finalSource.includes("price - (price * pct) / 100");
 
     return {
       passed,
@@ -240,13 +299,13 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
 ```
 
 这套装配把五个关键机制拧成了一股绳：
-- `loadAgentsContract` 与 `buildStablePrefix`（见第 3、4 章）把 `AGENTS.md` 与按字母序排列的工具定义固定在前部，并计算 `prefixHash`，防止缓存漂移；
-- `run_tests` 仅允许执行当前 Node 解释器运行测试脚本，且超时 5 秒强制终止；
+- `loadAgentsContract` 与 `buildStablePrefix`（见第 3、4 章）把 `AGENTS.md` 与按码点序排列的工具定义固定在前部，并计算 `prefixHash`，防止缓存漂移；
+- `run_tests` 被显式标记为 **`sideEffect: "write_local"`**（绝不误标为 `read_only`，因为执行仓库测试脚本本身可能修改工作区文件），同时把 `ctx.signal` 透传给 `sandbox.exec`，确保上层取消或超时 5 秒时立即整树终止子进程；
 - `GenAiTelemetryCollector` 遵循 OpenTelemetry GenAI Semantic Conventions [15]，自动生成 `invoke_agent`、`chat` 与 `execute_tool` 三类 Span，默认开启隐私保护不记录敏感正文；
-- `SessionCostTracker` 不仅按缓存倍率精准记账，还通过 `asBudgetGuardHook()` 在每步调用模型前检查 `$0.50` 硬预算上限，一旦超支立即以 `budget_exceeded` 停机；
-- 最终的 `passed` 校验看的是**真实工具执行产生的终态证据**（`ALL_TESTS_PASSED`），而不是轻信模型在自然语言里口头宣称“我修好了”。
+- `SessionCostTracker` 不仅按缓存倍率精准记账，还通过 `asBudgetGuardHook()` 在每步调用模型前检查 `$0.50` 累计预算上限，一旦触线立即以 `budget_exceeded` 停机；
+- **循环外独立终态验证（Independent Post-Loop Verification）**：演示刻意不靠在对话历史里搜索工具文本 `"ALL_TESTS_PASSED"` 来判绿（因为如果模型只调 `read_file("math.test.mjs")`，测试源码本身就会把 `"ALL_TESTS_PASSED"` 回显进工具消息，制造致命的**假绿漏洞**）。相反，Harness 在 `runAgentLoop` 结束后脱离 Agent 独立重跑 `node math.test.mjs`，同时断言 `independentVerify.exitCode === 0`、标准输出含 `ALL_TESTS_PASSED` 且磁盘上的 `math.mjs` 确实包含修复后的表达式。
 
-在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本驱动真实的本地文件读写与子进程测试，得到如下实测输出：
+在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本驱动确定性 `ScriptedModelProvider` 与真实的本地文件读写、子进程测试及循环外复验，得到如下实测输出：
 
 ```json
 {
@@ -263,10 +322,10 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
 | 步骤 | 模型动作与真实工具反馈 | 生成的 OTel Span（累计 9 个） | 本轮模拟 Token（未缓存 / 缓存写 / 缓存读 / 输出） |
 | :--- | :--- | :--- | :--- |
 | 启动 | `run_started` 建立会话追踪根 | `invoke_agent`（根 Span ×1） | — |
-| Step 1 | 并行调 `run_tests`（`exitCode=1`，断言 `120 !== 80`）与 `read_file("math.mjs")` | `chat step=1`、`execute_tool run_tests`（`error`）、`execute_tool read_file`（`ok`） | 200 / 1,000 / 0 / 60 |
-| Step 2 | 发现 `+` 写反，调 `edit_file` 精确替换为 `-` | `chat step=2`、`execute_tool edit_file`（`ok`） | 500 / 0 / 1,000 / 70 |
+| Step 1 | 同一轮内顺序调用 `run_tests`（`exitCode=1`，断言 `120 !== 80`）与 `read_file("math.mjs")`（按 `agent-loop.ts` 的 `for` 循环依次执行） | `chat step=1`、`execute_tool run_tests`（`error`）、`execute_tool read_file`（`ok`） | 200 / 1,000 / 0 / 60 |
+| Step 2 | 定位 `+` 写反，调 `edit_file` 精确替换为 `-` | `chat step=2`、`execute_tool edit_file`（`ok`） | 500 / 0 / 1,000 / 70 |
 | Step 3 | 按 `AGENTS.md` 复跑 `run_tests`，拿到 `exitCode=0` 与 `ALL_TESTS_PASSED` | `chat step=3`、`execute_tool run_tests`（`ok`） | 250 / 0 / 1,400 / 40 |
-| Step 4 | 不再请求工具，输出带证据的最终答复 | `chat step=4`（关闭根 Span） | 150 / 0 / 1,600 / 55 |
+| Step 4 | 不再请求工具，输出带证据的最终答复（随后由循环外独立复验确认磁盘代码与测试均通过） | `chat step=4`（关闭根 Span） | 150 / 0 / 1,600 / 55 |
 
 核对账单（按演示代码配置的 `$3/M` 输入、`$15/M` 输出与 Anthropic 官方 0.1× 缓存读 / 1.25× 5 分钟 TTL 缓存写倍率 [10]）：
 - 未缓存输入：`1,100` Token → `$0.003300`
@@ -292,7 +351,7 @@ export function resolveSafeWorkspacePath(workspaceRoot: string, relPath: string)
 在代码工程里，解决多 Worker 并行写入最干净的物理边界是 **Git Worktree**——共享同一份 `.git` 对象库，却为每个 Worker 分配独立的工作目录和独立分支。看看 `code-examples/src/multi-agent/worktree-coordinator.ts` 的真实实现：
 
 ```ts
-// 摘自 code-examples/src/multi-agent/worktree-coordinator.ts (lines 26-63)
+// 摘自 code-examples/src/multi-agent/worktree-coordinator.ts (lines 43-107)
 export class GitWorktreeCoordinator {
   private readonly repoRoot: string;
   private readonly worktreesBaseDir: string;
@@ -302,11 +361,12 @@ export class GitWorktreeCoordinator {
     this.worktreesBaseDir = path.resolve(worktreesBaseDir);
   }
 
-  /** Creates an isolated working directory + dedicated branch from `baseRef`. */
+  /** Creates an isolated working directory + dedicated branch from exact `baseRef` SHA. */
   async create(workerId: string, baseRef = "HEAD"): Promise<WorktreeHandle> {
-    const safeId = workerId.replace(/[^a-zA-Z0-9_-]/g, "-");
+    const safeId = makeUniqueSlug(workerId);
     const branchName = `agent-worker/${safeId}`;
     const worktreePath = path.join(this.worktreesBaseDir, safeId);
+    const baseSha = (await runGit(this.repoRoot, ["rev-parse", "--verify", baseRef])).trim();
 
     await runGit(this.repoRoot, [
       "worktree",
@@ -314,29 +374,55 @@ export class GitWorktreeCoordinator {
       "-b",
       branchName,
       worktreePath,
-      baseRef,
+      baseSha,
     ]);
 
-    return { workerId: safeId, branchName, worktreePath };
+    return { workerId: safeId, branchName, worktreePath, baseSha };
   }
 
-  /** Inspects the unified diff inside a worker's isolated worktree before integration. */
+  /**
+   * Returns the complete candidate diff relative to `handle.baseSha`, capturing
+   * committed, staged, AND unstaged changes (plus listing any untracked files so
+   * newly created tests or modules are never silently missed).
+   */
   async diff(handle: WorktreeHandle): Promise<string> {
-    return runGit(handle.worktreePath, ["diff"]);
+    const trackedDiff = await runGit(handle.worktreePath, ["diff", handle.baseSha]);
+    const untrackedRaw = (
+      await runGit(handle.worktreePath, ["ls-files", "--others", "--exclude-standard"])
+    ).trim();
+    if (!untrackedRaw) return trackedDiff;
+    const untrackedHeader = untrackedRaw
+      .split(/\r?\n/)
+      .map((f) => `+++ untracked: ${f}`)
+      .join("\n");
+    return `${trackedDiff}${trackedDiff && !trackedDiff.endsWith("\n") ? "\n" : ""}${untrackedHeader}\n`;
   }
 
-  /** Removes the worktree directory and deletes the temporary worker branch cleanly. */
+  /**
+   * Removes the worktree directory and deletes the temporary worker branch cleanly.
+   * Each step runs independently so partial prior cleanup does not orphan the branch.
+   */
   async cleanup(handle: WorktreeHandle): Promise<void> {
-    await runGit(this.repoRoot, ["worktree", "remove", "--force", handle.worktreePath]);
-    await runGit(this.repoRoot, ["branch", "-D", handle.branchName]);
+    let removeErr: unknown;
+    try {
+      await runGit(this.repoRoot, ["worktree", "remove", "--force", handle.worktreePath]);
+    } catch (err) {
+      removeErr = err;
+    }
+    try {
+      await runGit(this.repoRoot, ["branch", "-D", handle.branchName]);
+    } catch (branchErr) {
+      if (removeErr) throw removeErr;
+      throw branchErr;
+    }
   }
 }
 ```
 
-每个并发任务启动时调用 `create(workerId)` 拿到独立 `worktreePath` 作为自己的 `workspaceRoot`，在各自沙箱里跑通单测后，编排器再通过 `diff(handle)` 检查补丁范围，验证无误后提交 PR 或合并，最后 `cleanup(handle)` 回收目录与临时分支。
+每个并发任务启动时调用 `create(workerId)` 拿到独立 `worktreePath` 与精确锚定的基准提交 `baseSha`。注意 `diff(handle)` 并不是简单执行 `git diff`（那样一旦 Worker 在分支内执行了 `git commit` 或新建了未跟踪测试文件就会漏掉改动），而是锚定 `handle.baseSha` 完整捕获**已提交、已暂存与未暂存改动**，同时通过 `git ls-files --others --exclude-standard` 列出所有未跟踪新文件；任务收尾时 `cleanup(handle)` 将删目录与删临时分支拆成两步独立执行，避免前一步半成功导致临时分支残留。
 
-> **失效边界：什么时候不该用多 Worktree 并行开发？**
-> 遵循 Cognition 的警示 [16] 与工程经验，Git Worktree 解决的是**文件系统并发冲突**，不是**语义设计冲突**。如果三个子任务同时要重塑同一个核心数据库 Schema 或公共类型契约，拆给三个并行 Worker 只会把设计分歧推迟到合并阶段炸开。此类强耦合改动应坚持单主干顺序修改，仅把只读代码勘探、文档查阅与测试生成分流给子 Agent。
+> **失效边界：Worktree 不是安全边界，也不解决语义冲突**
+> 第一，**Git Worktree 只是并行编辑的文件系统隔离，绝非操作系统安全/权限隔离边界**——所有 Worktree 仍共享同一 `.git` 目录下的 refs、config 与 hooks，处理不可信代码时仍必须叠加第 6 章的 OS 沙箱 / MicroVM。第二，遵循 Cognition 的警示 [16] 与工程经验，Worktree 解决的是**文件覆盖冲突**，不是**语义设计冲突**；如果三个子任务同时重塑同一核心数据库 Schema 或公共类型契约，拆给并行 Worker 只会把设计分歧推迟到合并阶段炸开，此类强耦合改动应坚持单主干顺序修改。
 
 ### 拼图二：用 ACP 解耦编辑器前端与 Agent 后端
 
@@ -344,20 +430,20 @@ export class GitWorktreeCoordinator {
 
 ### 拼图三：云端弹性沙箱与异步 PR 门禁
 
-当任务升级为“监控 Issue / 线上告警 → 后台自动拉分支修复 → 提交 PR 等待人类审阅”的异步流水线，本地机器不再够用。生产级 Control Plane 会把每个后台任务调度到独立云端沙箱中运行：例如基于 Firecracker MicroVM [14] 实现快速冷启动并支持保留内存态暂停/恢复的 **E2B** [18]，或面向持久化开发工作空间的弹性沙箱基础设施 **Daytona** [19]。
+当任务升级为“监控 Issue / 线上告警 → 后台自动拉分支修复 → 提交 PR 等待人类审阅”的异步流水线，本地机器不再够用。生产级 Control Plane 会把每个后台任务调度到独立云端沙箱中运行：例如基于 Firecracker MicroVM [14] 实现快速冷启动并支持保留内存态暂停/恢复的 **E2B** [18]，或默认基于快速 OCI/Linux 容器、并按需提供硬件虚拟化 VM 沙箱隔离的弹性开发工作区基础设施 **Daytona** [19]。
 
 把同步交互与异步后台整合起来，就形成了完整的研发 Control Plane 拓扑：
 
 ```mermaid
 flowchart TD
-    IDE["同步入口：IDE / CLI\n(经由 ACP JSON-RPC 2.0)"] --> CP["研发 Control Plane\n路由 / 预算 / 权限 / OTel 追踪"]
+    IDE["同步入口：IDE / CLI<br/>(经由 ACP JSON-RPC 2.0)"] --> CP["研发 Control Plane<br/>路由 / 预算 / 权限 / OTel 追踪"]
     ISSUE["异步入口：Issue / CI 失败 / 告警 Webhook"] --> CP
-    CP --> WT["本地并行隔离\nGit Worktree + LocalRestrictedSandbox"]
-    CP --> CLOUD["云端异步隔离\nFirecracker MicroVM (E2B / Daytona)"]
-    WT --> VERIFY["确定性验证门禁\n编译 / 架构 Lint / 隐藏单测 / Diff 检查"]
+    CP --> WT["本地并行隔离<br/>Git Worktree + LocalRestrictedSandbox"]
+    CP --> CLOUD["云端异步隔离<br/>Firecracker MicroVM (E2B) / 容器与 VM 沙箱 (Daytona)"]
+    WT --> VERIFY["确定性验证门禁<br/>编译 / 架构 Lint / 隐藏单测 / Diff 检查"]
     CLOUD --> VERIFY
     VERIFY -->|"未通过：回传日志"| CP
-    VERIFY -->|"通过"| PR["提交 Pull Request\n附复现命令与测试证据 -> 人工 Review 合并"]
+    VERIFY -->|"通过"| PR["提交 Pull Request<br/>附复现命令与测试证据 -> 人工 Review 合并"]
 ```
 
 ---
@@ -389,13 +475,13 @@ flowchart TD
 
 ### 4. 训练与生产的分布鸿沟：为什么不能照搬论文里的极简 Bash 脚手架
 
-读 2026 年的 Coding RL 技术报告时，你经常会看到一个反直觉的现象：论文里的评测往往跑在隔离容器 + 极简 Bash-only 脚手架下（如 `mini-swe-agent` [24] 或微软研究院 2026 年 12 月发布的 `Freehand` [25]）。`Freehand` 仅凭 Shell、自编辑记忆与资源 Meter，就在全部 11 组前沿模型评测中平均反超官方重 Harness **5.1 分**、成本降 **49%** [25]。
+读 2026 年的 Coding RL 技术报告时，你经常会看到一个反直觉的现象：论文里的评测往往跑在隔离容器 + 极简 Bash-only 脚手架下（如 `mini-swe-agent` [24]，或西安交通大学、浙江大学、复旦大学与微软联合发布的 `Freehand` [25]）。`Freehand`（`arXiv:2612.02442v2`，2026-12-09）仅凭 Shell、自编辑记忆与资源 Meter，就在 11 个前沿模型×基准设置中相比第一方重 Harness **平均提升 5.1 个百分点、平均成本下降 45%**（注：论文 v1 报告降本 49%，v2 修订为 45%）[25]。但该论文同样给出了极具启发性的**失效边界：在较弱/低档位模型上，第一方重 Harness 反而重新胜出** [25]。
 
-那是不是意味着团队应该把 Claude Code、Codex 或 IDE 里的结构化编辑、审批与 Plan Mode 全部砍掉，让工程师直接对着裸 Bash 干活？**恰恰相反——这暴露了 RL 训练分布与真实结对编程之间的四重鸿沟**（架构推断）：
+这恰恰说明，团队既不能盲目堆叠臃肿的认知脚手架，也不能直接砍掉 Claude Code、Codex 或 IDE 里的结构化编辑、审批与 Plan Mode 而让工程师对着裸 Bash 干活——它揭示了 RL 容器评测与真实研发之间的三重工程差异（架构推断）：
 
 - **优化目标不同**：容器 RL 依靠自动化单测 Verifiable Reward，优化的是“需求明确、一次性独立交卷”的通过率与 Token 成本；而真实结对编程大量是需求模糊、需要中途打断纠偏、且首要优化**人类审阅成本与安全可控性**的多轮协作。
-- **分布偏移风险**：如果模型后训练只锁死在单一极简 Bash 分布上，一旦进入挂载二十余个工具与复杂项目规范的生产环境，极易出现明显的能力退化——这也倒逼前沿实验室转向把真实多轮产品 Harness 纳入混合训练的 **Harness Co-design**（如 OpenAI 在剖析 Codex App Server 时强调的统一 Harness 闭环 [26]）。
-- **「外重内轻」与双轨分流**：正如第 1 章确立的原则，对人类审阅与组织安全负责的**交互治理层（Diff、审批、Worktree、ACP、审计）必须重**；而替模型包办思考步骤的**认知枷锁层必须随模型升级持续减薄**（呼应 Rich Sutton *The Bitter Lesson* [23]）。更重要的是，**同步结对编程**与**异步云端后台 Agent**（CI 自动修单测、批量迁移、安全补丁提 PR）天然适用不同重量——前者重人机交互与可控性，后者运行在隔离 MicroVM 里无人实时盯盘，恰恰能直接吸收 `Freehand` [25] / `mini-swe-agent` [24] 式的极简高自由度执行内核。每次底层模型大版本升级时，定期拿回归评测集跑消融实验，果断删掉已经沦为负资产的旧提示词补丁。
+- **分布偏移与运行时复用**：如果模型只在单一极简 Bash 分布下表现强劲，直接切入挂载多工具与复杂企业规范的交互界面时容易出现分布偏移（架构推断）。因此在产品工程侧，把同一套运行时内核跨入口统一复用尤为关键——例如 OpenAI 通过 Codex App Server 的双向 JSON-RPC/JSONL 协议，让 CLI、IDE 扩展与桌面端共享同一套 Codex Harness 运行时，避免多端各自拼装导致的行为割裂 [26]。
+- **「外重内轻」与双轨分流**：正如第 1 章确立的原则，对人类审阅与组织安全负责的**交互治理层（Diff、审批、Worktree、ACP、审计）必须重**；而替模型包办思考步骤的**认知枷锁层必须随模型能力升级持续减薄**（呼应 Rich Sutton *The Bitter Lesson* [23]，并与 `Freehand` 揭示的“前沿强模型受益于极简内核、低档位模型仍依赖重引导”形成精准互证 [25]）。更重要的是，**同步结对编程**与**异步云端后台 Agent**（CI 自动修单测、批量迁移、安全补丁提 PR）天然适用不同重量——前者重人机交互与可控性，后者运行在隔离 MicroVM 里无人实时盯盘，恰恰能直接吸收 `Freehand` [25] / `mini-swe-agent` [24] 式的极简高自由度执行内核。每次底层模型大版本升级时，定期拿回归评测集跑消融实验，果断删掉已经沦为负资产的旧提示词补丁。
 
 ---
 
@@ -403,7 +489,7 @@ flowchart TD
 
 [1] OpenAI (2026). *Harness engineering: leveraging Codex in an agent-first world*. https://openai.com/index/harness-engineering/ — 阐述 Agent-First 软件工程中，工程师重心转向构建仓库契约、环境约束与自动化验证回路（Harness）。
 
-[2] Birgitta Böckeler / Martin Fowler (2026). *Harness engineering for coding agent users*. https://martinfowler.com/articles/harness-engineering.html — 提出将 Coding Agent Harness 抽象为前馈约束（Guides）与反馈传感器（Sensors）两半咬合的控制系统。
+[2] Birgitta Böckeler (2026, on martinfowler.com). *Harness engineering for coding agent users*. https://martinfowler.com/articles/harness-engineering.html — 提出将 Coding Agent Harness 抽象为前馈约束（Guides）与反馈传感器（Sensors）两半咬合的控制系统。
 
 [3] Linux Foundation — Agentic AI Foundation (AAIF). https://aaif.io — 说明厂商中立开放治理组织 AAIF 托管 `AGENTS.md`、Agent Skills、MCP 等核心开放标准。
 
@@ -437,7 +523,7 @@ flowchart TD
 
 [18] E2B — *Open-Source Firecracker Sandbox Runtime*. https://github.com/e2b-dev/e2b — 支撑基于 Firecracker MicroVM、支持快速冷启动与保留内存态暂停/恢复的云端代码执行沙箱架构。
 
-[19] Daytona — *Elastic Sandbox & Dev Workspace Infrastructure*. https://github.com/daytonaio/daytona — 支撑面向持久化编程工作空间的云端弹性沙箱基础设施选型。
+[19] Daytona — *Sandbox Isolation Architecture*. https://www.daytona.io/docs/en/isolation/ — 说明 Daytona 默认基于快速 OCI/Linux 容器、并按需提供硬件虚拟化 VM 沙箱的弹性工作区隔离方案（开源仓库：https://github.com/daytonaio/daytona ）。
 
 [20] Xiang Deng et al. (2025-09-21). *SWE-Bench Pro: Can AI Agents Solve Long-Horizon Software Engineering Tasks?*. https://arxiv.org/abs/2509.16941 — 基于 41 个活跃仓库的 1,865 道人工校验长程难题，揭示前沿模型在跨文件企业级任务上仍显著低于早期饱和基准。
 
@@ -449,6 +535,6 @@ flowchart TD
 
 [24] SWE-agent Team. *mini-swe-agent*. https://github.com/SWE-agent/mini-swe-agent — 极简 Bash-only 编码 Agent 基准脚手架，作为本章 13.5 节剖析 RL 训练分布与异步高自治容器执行的典型对照。
 
-[25] Zezi Zeng et al. / Microsoft Research (2026-12-01). *Freehand: The Bitter Lesson Comes to Agent Harnesses*. https://arxiv.org/abs/2612.02442 — 实证极简 Harness 在前沿模型 11 组设置中平均高于第一方重脚手架 5.1 分并降本 49%（开源仓库：https://github.com/microsoft/FreeHand ），支撑本章「外重内轻」与同步/异步双轨分流论述。
+[25] Zezi Zeng et al. (XJTU, ZJU, Fudan, Microsoft; 2026-12-09, v2). *Freehand: The Bitter Lesson Comes to Agent Harnesses*. https://arxiv.org/abs/2612.02442 — 在 11 个前沿模型×基准设置中实证极简 Harness 相对第一方重脚手架平均提升 5.1 个百分点、平均降本 45%（v1 报告 49%），并明确指出在低档位模型上第一方重 Harness 反而重新胜出的失效边界（开源仓库：https://github.com/microsoft/FreeHand ）。
 
-[26] OpenAI (2026). *Unlocking the Codex Harness*. https://openai.com/index/unlocking-the-codex-harness/ — 阐述如何以统一 Harness 与双向 JSON-RPC/JSONL App Server 贯穿 CLI、IDE 与桌面协同界面。
+[26] OpenAI (2026). *Unlocking the Codex Harness*. https://openai.com/index/unlocking-the-codex-harness/ — 阐述如何以统一 Harness 与双向 JSON-RPC/JSONL Codex App Server 在 CLI、IDE 扩展与桌面端复用同一套运行时闭环。

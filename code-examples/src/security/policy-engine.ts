@@ -1,27 +1,84 @@
 /**
- * Least-Agency Policy Engine & Lethal-Trifecta Taint Guard (Ch09).
+ * Fail-Closed Least-Agency Policy Engine & Monotonic Lethal-Trifecta Guard (Ch09).
  *
- * Implements two structural defenses grounded in:
- * 1. Simon Willison's "Lethal Trifecta" (2025): block external exfiltration tools
- *    once the current session context has ingested BOTH private data AND untrusted
- *    external content, unless explicitly authorized by a human.
- * 2. OWASP Top 10 for Agentic Applications (2026) & CaMeL capability philosophy:
- *    enforce deterministic policy outside the LLM instead of trusting system prompts.
+ * Implements three structural defenses:
+ * 1. Fail-Closed defaults: unknown tools are DENIED; tools with missing `sideEffect`
+ *    default to requiring human approval (`irreversible`).
+ * 2. Monotonic Lethal Trifecta Guard (Simon Willison, 2025): tracks private-data +
+ *    untrusted-external exposure across both live messages AND compacted summaries
+ *    (`compactedToolNames` / `taintedPrivateData`) so compaction never launders taint.
+ * 3. Action-Bound Single-Use Approvals: human approvals bind `(sessionId, callId,
+ *    toolName, sha256(sortedArgs))` and are atomically consumed on first execution.
  */
 
+import { createHash } from "node:crypto";
 import type { HarnessHooks, PreToolDecision } from "../core/hooks.js";
 import type { Message, ToolDefinition } from "../core/types.js";
 
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
+      out[k] = canonicalize((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Computes a deterministic SHA-256 fingerprint over tool name + canonicalized arguments. */
+export function fingerprintToolInvocation(
+  toolName: string,
+  args: Record<string, unknown>
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ toolName, args: canonicalize(args) }))
+    .digest("hex");
+}
+
+export interface ApprovalGrant {
+  readonly sessionId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly argsHash: string;
+  readonly approvedBy: string;
+  /** Must be explicitly true to allow an outbound network action in a tainted session. */
+  readonly allowTaintedOutbound?: boolean;
+}
+
+export function createApprovalGrant(params: {
+  readonly sessionId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly arguments: Record<string, unknown>;
+  readonly approvedBy: string;
+  readonly allowTaintedOutbound?: boolean;
+}): ApprovalGrant {
+  return {
+    sessionId: params.sessionId,
+    callId: params.callId,
+    toolName: params.toolName,
+    argsHash: fingerprintToolInvocation(params.toolName, params.arguments),
+    approvedBy: params.approvedBy,
+    allowTaintedOutbound: params.allowTaintedOutbound,
+  };
+}
+
 export interface PolicyRuleConfig {
   readonly toolDefinitions: readonly ToolDefinition[];
-  /** Explicit tool names that always require human approval (irreversible actions). */
+  /** Explicit tool names that always require human approval. */
   readonly requireApprovalTools?: readonly string[];
   /** Explicit tool names completely denied in this environment. */
   readonly deniedTools?: readonly string[];
   /** Names of tools considered private-data readers. */
   readonly privateDataTools?: readonly string[];
-  /** Pre-approved tool call IDs granted after a HITL resume. */
-  readonly approvedCallIds?: ReadonlySet<string>;
+  /** Single-use cryptographically bound human approvals granted for HITL resume. */
+  readonly approvalGrants?: readonly ApprovalGrant[];
 }
 
 export function detectLethalTrifectaExposure(
@@ -35,7 +92,13 @@ export function detectLethalTrifectaExposure(
     if (m.provenance === "untrusted_external") {
       hasUntrustedContent = true;
     }
+    if (m.taintedPrivateData) {
+      hasPrivateData = true;
+    }
     if (m.role === "tool" && m.toolName && privateDataTools.has(m.toolName)) {
+      hasPrivateData = true;
+    }
+    if (m.compactedToolNames?.some((t) => privateDataTools.has(t))) {
       hasPrivateData = true;
     }
   }
@@ -47,10 +110,14 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
   const denied = new Set(config.deniedTools ?? []);
   const requireApproval = new Set(config.requireApprovalTools ?? []);
   const privateReaders = new Set(config.privateDataTools ?? []);
-  const approvedIds = config.approvedCallIds ?? new Set<string>();
+  const remainingGrants = new Map<string, ApprovalGrant>();
+  for (const g of config.approvalGrants ?? []) {
+    remainingGrants.set(`${g.sessionId}::${g.callId}`, g);
+  }
 
   return {
-    preToolUse({ toolCall, messages }): PreToolDecision {
+    preToolUse({ sessionId, toolCall, messages }): PreToolDecision {
+      // 1. Explicit environment denylist always wins (cannot be overridden)
       if (denied.has(toolCall.name)) {
         return {
           action: "deny",
@@ -58,17 +125,31 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         };
       }
 
-      if (approvedIds.has(toolCall.id)) {
-        return { action: "allow" };
+      // 2. Fail-Closed on unregistered tools
+      const def = defMap.get(toolCall.name);
+      if (!def) {
+        return {
+          action: "deny",
+          reason: `Tool "${toolCall.name}" is not registered in policy toolDefinitions (fail-closed).`,
+        };
       }
 
-      const def = defMap.get(toolCall.name);
+      const grantKey = `${sessionId}::${toolCall.id}`;
+      const grant = remainingGrants.get(grantKey);
+      const argsHash = fingerprintToolInvocation(toolCall.name, toolCall.arguments);
+      const grantMatches =
+        grant !== undefined &&
+        grant.toolName === toolCall.name &&
+        grant.argsHash === argsHash;
 
-      // Structural Lethal Trifecta barrier:
-      // Private data + Untrusted external content + External network exfiltration => BLOCK
-      if (def?.sideEffect === "external_network") {
+      // 3. Structural Lethal Trifecta barrier runs BEFORE generic approval bypass
+      if (def.sideEffect === "external_network") {
         const exposure = detectLethalTrifectaExposure(messages, privateReaders);
         if (exposure.hasPrivateData && exposure.hasUntrustedContent) {
+          if (grantMatches && grant.allowTaintedOutbound) {
+            remainingGrants.delete(grantKey);
+            return { action: "allow" };
+          }
           return {
             action: "deny",
             reason:
@@ -78,10 +159,20 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         }
       }
 
-      if (requireApproval.has(toolCall.name) || def?.sideEffect === "irreversible") {
+      // 4. Irreversible or unclassified tools default to human approval (fail-closed)
+      const needsApproval =
+        requireApproval.has(toolCall.name) ||
+        def.sideEffect === "irreversible" ||
+        def.sideEffect === undefined;
+
+      if (needsApproval) {
+        if (grantMatches) {
+          remainingGrants.delete(grantKey); // Single-use atomic consumption
+          return { action: "allow" };
+        }
         return {
           action: "ask_human",
-          reason: `Tool "${toolCall.name}" performs an irreversible action and requires explicit human approval.`,
+          reason: `Tool "${toolCall.name}" requires explicit human approval bound to its exact arguments.`,
         };
       }
 

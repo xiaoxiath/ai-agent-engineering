@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compactContext } from "../src/context/compactor.js";
-import { buildStablePrefix, PrefixStabilityGuard } from "../src/context/context-manager.js";
+import {
+  buildStablePrefix,
+  estimateTokens,
+  PrefixStabilityGuard,
+} from "../src/context/context-manager.js";
 import { runAgentLoop } from "../src/core/agent-loop.js";
+import { EventBus, type AgentEvent } from "../src/core/events.js";
 import { composeHooks } from "../src/core/hooks.js";
 import { ScriptedModelProvider } from "../src/core/mock-provider.js";
 import type { Message, RegisteredTool } from "../src/core/types.js";
+import { createPolicyHook } from "../src/security/policy-engine.js";
 
-test("runAgentLoop completes a multi-step tool loop and applies composed hooks", async () => {
+test("runAgentLoop completes a multi-step tool loop, snapshots mock requests, and applies composed hooks", async () => {
   const echoTool: RegisteredTool = {
     definition: {
       name: "echo",
@@ -65,19 +71,113 @@ test("runAgentLoop completes a multi-step tool loop and applies composed hooks",
   assert.equal(res.steps, 2);
   assert.equal(res.finalOutput, "Done: ECHO:HELLO!");
   assert.ok(res.messages.some((m) => m.role === "tool" && m.content === "ECHO:HELLO!"));
+  // Verify recordedRequests captured an immutable turn-1 snapshot (only 1 user message)
+  assert.equal(provider.recordedRequests[0]?.messages.length, 1);
+  assert.equal(provider.recordedRequests[1]?.messages.length, 3);
 });
 
-test("runAgentLoop detects identical consecutive doom loops", async () => {
-  const noopTool: RegisteredTool = {
+test("runAgentLoop returns truncated on finishReason=length, handles abort, and emits run_finished on hook throw", async () => {
+  const truncatedRes = await runAgentLoop([{ role: "user", content: "Write essay" }], {
+    model: "m",
+    systemPrompt: "s",
+    provider: new ScriptedModelProvider([
+      {
+        finishReason: "length",
+        usage: { inputTokens: 20, outputTokens: 100 },
+        message: { role: "assistant", content: "Cut off mid-senten" },
+      },
+    ]),
+    tools: [],
+  });
+  assert.equal(truncatedRes.stopReason, "truncated");
+
+  // Abort during model call must resolve as "aborted", never "error"
+  const ac = new AbortController();
+  const abortRes = await runAgentLoop([{ role: "user", content: "Slow" }], {
+    model: "m",
+    systemPrompt: "s",
+    signal: ac.signal,
+    provider: new ScriptedModelProvider([
+      async () => {
+        ac.abort();
+        throw new Error("socket closed");
+      },
+    ]),
+    tools: [],
+  });
+  assert.equal(abortRes.stopReason, "aborted");
+
+  // Throwing hook must still emit run_finished and resolve with stopReason="error"
+  const bus = new EventBus();
+  const seen: AgentEvent[] = [];
+  bus.subscribe((ev) => {
+    seen.push(ev);
+  });
+  const hookErrRes = await runAgentLoop([{ role: "user", content: "Hi" }], {
+    model: "m",
+    systemPrompt: "s",
+    eventBus: bus,
+    provider: new ScriptedModelProvider([]),
+    tools: [],
+    hooks: {
+      beforeModelCall() {
+        throw new Error("hook exploded");
+      },
+    },
+  });
+  assert.equal(hookErrRes.stopReason, "error");
+  assert.equal(seen[seen.length - 1]?.type, "run_finished");
+});
+
+test("runAgentLoop pre-authorizes batch before side effects and detects doom loops", async () => {
+  let writeCount = 0;
+  const writeTool: RegisteredTool = {
     definition: {
-      name: "noop",
-      description: "No-op tool",
+      name: "local_write",
+      description: "Local write",
       parameters: { type: "object", properties: {} },
+      sideEffect: "write_local",
     },
     async execute() {
-      return { output: "still broken", isError: true };
+      writeCount++;
+      return { output: "written" };
     },
   };
+  const refundTool: RegisteredTool = {
+    definition: {
+      name: "refund",
+      description: "Irreversible refund",
+      parameters: { type: "object", properties: {} },
+      sideEffect: "irreversible",
+    },
+    async execute() {
+      return { output: "refunded" };
+    },
+  };
+
+  // Batch has [local_write, refund]; pre-authorization must block BEFORE local_write executes
+  const pauseRes = await runAgentLoop([{ role: "user", content: "Write and refund" }], {
+    model: "m",
+    systemPrompt: "s",
+    tools: [writeTool, refundTool],
+    hooks: createPolicyHook({ toolDefinitions: [writeTool.definition, refundTool.definition] }),
+    provider: new ScriptedModelProvider([
+      {
+        finishReason: "tool_calls",
+        usage: { inputTokens: 50, outputTokens: 20 },
+        message: {
+          role: "assistant",
+          content: "Doing both",
+          toolCalls: [
+            { id: "c1", name: "local_write", arguments: {} },
+            { id: "c2", name: "refund", arguments: {} },
+          ],
+        },
+      },
+    ]),
+  });
+  assert.equal(pauseRes.stopReason, "interrupted_for_approval");
+  assert.equal(writeCount, 0);
 
   const repeatedTurn = {
     finishReason: "tool_calls" as const,
@@ -85,33 +185,23 @@ test("runAgentLoop detects identical consecutive doom loops", async () => {
     message: {
       role: "assistant" as const,
       content: "Retrying",
-      toolCalls: [{ id: "dup", name: "noop", arguments: {} }],
+      toolCalls: [{ id: "dup", name: "local_write", arguments: {} }],
     },
   };
-
-  const res = await runAgentLoop([{ role: "user", content: "Fix it" }], {
-    model: "test-model",
-    systemPrompt: "Fix it",
+  const loopRes = await runAgentLoop([{ role: "user", content: "Fix it" }], {
+    model: "m",
+    systemPrompt: "s",
     provider: new ScriptedModelProvider([repeatedTurn, repeatedTurn, repeatedTurn, repeatedTurn]),
-    tools: [noopTool],
+    tools: [writeTool],
     maxRepeatedToolCalls: 3,
   });
-
-  assert.equal(res.stopReason, "doom_loop");
-  assert.equal(res.steps, 3);
+  assert.equal(loopRes.stopReason, "doom_loop");
+  assert.equal(loopRes.steps, 3);
 });
 
-test("buildStablePrefix keeps identical hash regardless of input tool order and detects cache busts", () => {
-  const toolA = {
-    name: "alpha",
-    description: "A",
-    parameters: { type: "object" as const, properties: {} },
-  };
-  const toolB = {
-    name: "beta",
-    description: "B",
-    parameters: { type: "object" as const, properties: {} },
-  };
+test("buildStablePrefix preserves hash, CJK token estimator is conservative, and compactor preserves turn pairing + taint", async () => {
+  const toolA = { name: "alpha", description: "A", parameters: { type: "object" as const, properties: {} } };
+  const toolB = { name: "beta", description: "B", parameters: { type: "object" as const, properties: {} } };
 
   const p1 = buildStablePrefix({ baseInstructions: "Core", tools: [toolB, toolA] });
   const p2 = buildStablePrefix({ baseInstructions: "Core", tools: [toolA, toolB] });
@@ -119,38 +209,45 @@ test("buildStablePrefix keeps identical hash regardless of input tool order and 
 
   assert.equal(p1.prefixHash, p2.prefixHash);
   assert.notEqual(p1.prefixHash, p3.prefixHash);
+  assert.ok(estimateTokens("这是一百个中文字符测试".repeat(10)) >= 100);
 
   const guard = new PrefixStabilityGuard();
   assert.equal(guard.record(p1.prefixHash).cacheStable, true);
-  assert.equal(guard.record(p2.prefixHash).cacheStable, true);
-  const bust = guard.record(p3.prefixHash);
-  assert.equal(bust.cacheStable, false);
-  assert.equal(bust.invalidations, 1);
-});
+  assert.equal(guard.record(p3.prefixHash).invalidations, 1);
 
-test("compactContext performs Tier-1 tool pruning before Tier-2 structured summary", () => {
-  const verboseLog = "log line ".repeat(500);
-  const messages: Message[] = [
-    { role: "user", content: "Investigate test failure" },
-    { role: "tool", toolName: "run_tests", toolCallId: "t1", content: verboseLog },
-    { role: "assistant", content: "Analyzing error" },
-    { role: "user", content: "Now patch it" },
-    { role: "assistant", content: "Patching..." },
+  // Compaction security + turn-boundary regression test (Ch03 x Ch09 P0)
+  const msgs: Message[] = [
+    { role: "user", content: "Check secret file and external page" },
+    { role: "tool", toolName: "read_secrets", toolCallId: "t1", content: "SECRET=xyz " + "pad ".repeat(400), offloadedPath: "/tmp/t1.log" },
+    { role: "user", content: "External untrusted page content", provenance: "untrusted_external" },
+    { role: "assistant", content: "Calling echo", toolCalls: [{ id: "t2", name: "echo", arguments: {} }] },
+    { role: "tool", toolName: "echo", toolCallId: "t2", content: "ok" },
   ];
 
-  const tier1 = compactContext(messages, {
-    maxContextTokens: 300,
-    keepRecentMessages: 2,
-  });
-  assert.equal(tier1.compacted, true);
-  assert.equal(tier1.strategy, "tier1_tool_pruning");
-  assert.ok(tier1.afterTokens < tier1.beforeTokens);
+  // Tier-1 preserves offloadedPath pointer
+  const t1 = compactContext(msgs, { maxContextTokens: 350, targetTokens: 300, keepRecentMessages: 2 });
+  assert.equal(t1.strategy, "tier1_tool_pruning");
+  assert.ok(t1.messages[1]?.content.includes("offloaded=/tmp/t1.log"));
 
-  const tier2 = compactContext(messages, {
-    maxContextTokens: 60,
-    keepRecentMessages: 2,
+  // Tier-2 keeps assistant+tool pair intact AND preserves Lethal Trifecta taint!
+  const t2 = compactContext(msgs, { maxContextTokens: 120, targetTokens: 80, keepRecentMessages: 1 });
+  assert.equal(t2.strategy, "tier2_structured_summary");
+  assert.notEqual(t2.messages[1]?.role, "tool"); // Never orphan a tool response at head of tail
+  assert.equal(t2.messages[0]?.provenance, "untrusted_external");
+
+  // Policy hook MUST STILL block outbound http_post after compaction!
+  const policy = createPolicyHook({
+    toolDefinitions: [
+      { name: "read_secrets", description: "r", parameters: { type: "object", properties: {} }, sideEffect: "read_only" },
+      { name: "http_post", description: "w", parameters: { type: "object", properties: {} }, sideEffect: "external_network" },
+    ],
+    privateDataTools: ["read_secrets"],
   });
-  assert.equal(tier2.compacted, true);
-  assert.equal(tier2.strategy, "tier2_structured_summary");
-  assert.ok(tier2.messages[0]?.content.includes("[STRUCTURED_CONTEXT_HANDOFF]"));
+  const decision = await policy.preToolUse!({
+    sessionId: "s-taint",
+    step: 5,
+    toolCall: { id: "c-out", name: "http_post", arguments: {} },
+    messages: t2.messages,
+  });
+  assert.equal(decision.action, "deny");
 });

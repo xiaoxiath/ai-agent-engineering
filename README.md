@@ -2,7 +2,8 @@
 
 > **AI Agent Engineering (2nd Edition, 2026): From Model + Harness to Production Control Planes**
 
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
+[![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 [![TypeScript](https://img.shields.io/badge/Reference_Code-TypeScript_Strict-blue.svg)](code-examples/README.md)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-brightgreen.svg)](code-examples/package.json)
 
@@ -14,7 +15,15 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 > 仓库旧版（已打标签归档于 `v1-2026-03`）写于 2026 年初，沿用了大量 2024–2025 年的概念分类（如 27 章百科体量、虚构架构分层、过时框架对比及未实现的占位代码）。第 2 版从零彻底重写，精炼为 **6 大部分 14 章 + 4 篇附录**，并恪守三条出版级写作准则：
 > 1. **严守出处**：书中涉及的每项论文结论、基准数据、协议规范版本、安全清单与计费倍率均来自可查证的一手公开文献，章末附规范 URL；凡属工程经验与架构推断均显式标明，杜绝拍脑袋数字。
 > 2. **清晰、生动、能学会**：用真实踩坑现场引出原理，讲透因果与失效边界，不堆砌空洞概念。
-> 3. **代码全部实测可跑**：配套 [code-examples](code-examples/README.md) 为一套零第三方运行时依赖的渐进式 TypeScript 参考 Harness，覆盖全书 14 章核心机制，通过严格 `tsc --noEmit` 与全部 21 项自动化测试。
+> 3. **代码全部实测可跑**：配套 [code-examples](code-examples/README.md) 为一套零第三方运行时依赖的渐进式 TypeScript 参考 Harness，通过严格 `tsc --noEmit` 与全部 **21 项离线自动化测试**——覆盖主循环/取消/截断与批前预鉴权、KV Cache 前缀与保污点压缩、`realpath` 防逃逸/`tool_invoke`/PTC、RRF 混合检索与并发记忆、进程组超时沙箱、锚定 `baseSha` 的 `git worktree` Diff、原子检查点与跨实例幂等去重、Fail-Closed 强绑定一次性审批与 MCP 工具指纹固定、防溢出 `pass@k`/`pass^k` 与终态 `stateAssertionGrader`、OTel GenAI 追踪与 Anthropic 用量归一化、MCP `2026-07-28`（`-32020` 路由头校验）与 AG-UI 拒审/审批分离，以及第 13、14 章两个端到端离线闭环演示。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式持久执行集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
+
+---
+
+## 写作约定与出处说明
+
+- **开篇“踩坑现场”定位**：各章开篇的故障故事均为浓缩自常见生产故障模式的**教学合成场景**，旨在快速建立问题直觉，并非某单一公司的公开事故报告。
+- **一手出处可查证**：书中所有论文结论、协议规范版本、基准数据与开源项目均附可查证的一手公开链接（汇总见[附录 B](appendix/appendix-b-references.md)）。
+- **经验与推断显式标注**：凡属缺乏公开基准支撑的工程经验值、架构权衡或趋势判断，正文均显式标注「工程经验」或「架构推断」，与一手实证数据严格区分。
 
 ---
 
@@ -64,4 +73,4 @@ npm run demo:enterprise # 运行第 14 章企业退款 HITL + 幂等恢复示例
 
 ## 许可协议
 
-本书正文采用 [CC BY-NC-SA 4.0](LICENSE) 许可协议，配套代码采用 MIT 协议思想面向学习与工程参考开放。
+书籍正文与图表采用 [CC BY-NC-SA 4.0](LICENSE) 许可协议（见根目录 `LICENSE`），配套代码 `code-examples/` 采用 [MIT](code-examples/LICENSE) 许可协议（见 `code-examples/LICENSE`）。

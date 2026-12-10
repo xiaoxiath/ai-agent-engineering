@@ -1,14 +1,15 @@
 /**
- * Durable Execution Primitives: Idempotent Tool Journal & HITL Checkpoint/Resume (Ch08 & Ch14).
+ * Durable Execution Primitives: Atomic Checkpoint Store & Local Idempotency Journal (Ch08 & Ch14).
  *
- * Demonstrates the core contract behind Temporal / Restate / DBOS / LangGraph checkpointers:
- * 1. Memoize side-effecting tool results by idempotency key so retries NEVER double-charge
- *    or send duplicate emails.
- * 2. Persist a clean checkpoint on `ask_human` interrupt so a process can shut down
- *    completely and resume hours later once a human approves or rejects.
+ * Delivery semantics (precise distributed-systems contract):
+ * - Locally provides **at-least-once execution with serialized deduplication** backed by
+ *   atomic temp-file + fsync + rename checkpoints (fail-closed on corrupt JSON).
+ * - Becomes **effectively-once end-to-end** when the downstream payment/API service also
+ *   honors the same business `idempotencyKey` (covering the dual-write crash window).
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Message, ToolCall, ToolResult } from "../core/types.js";
 
@@ -30,50 +31,84 @@ export class FileCheckpointStore {
   }
 
   private pathFor(sessionId: string): string {
-    const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return path.join(this.dir, `${safe}.checkpoint.json`);
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
+  /** Atomic write: write to temp file, flush to disk (`sync`), then atomically rename. */
   async save(cp: SessionCheckpoint): Promise<void> {
     await mkdir(this.dir, { recursive: true });
-    await writeFile(this.pathFor(cp.sessionId), JSON.stringify(cp, null, 2), "utf8");
+    const target = this.pathFor(cp.sessionId);
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    const handle = await open(tmp, "w");
+    try {
+      await handle.writeFile(JSON.stringify(cp, null, 2), "utf8");
+      await handle.sync();
+    } catch (err) {
+      await handle.close();
+      await unlink(tmp).catch(() => undefined);
+      throw err;
+    }
+    await handle.close();
+    await rename(tmp, target);
   }
 
+  /** Fail-closed load: returns null ONLY on ENOENT; throws on corrupt/unreadable files. */
   async load(sessionId: string): Promise<SessionCheckpoint | null> {
+    let raw: string;
     try {
-      const raw = await readFile(this.pathFor(sessionId), "utf8");
-      return JSON.parse(raw) as SessionCheckpoint;
-    } catch {
-      return null;
+      raw = await readFile(this.pathFor(sessionId), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
     }
+    return JSON.parse(raw) as SessionCheckpoint;
   }
 }
 
+const inflightLocks = new Map<string, Promise<unknown>>();
+
 /**
- * Executes a side-effecting operation at-most-once per idempotencyKey.
- * If a previous attempt already recorded its outcome in the checkpoint journal,
- * replay returns the cached result without re-executing the external API call.
+ * Serializes concurrent callers on `(sessionId, idempotencyKey)`, reloads the latest
+ * persisted checkpoint from disk before deciding, and replays cached outcomes cleanly.
+ * Note: For multi-host clusters, replace this in-process lock with a DB transaction/unique key.
  */
 export async function executeIdempotentEffect(
   store: FileCheckpointStore,
-  checkpoint: SessionCheckpoint,
+  fallbackCheckpoint: SessionCheckpoint,
   idempotencyKey: string,
   effectFn: () => Promise<ToolResult>
-): Promise<{ readonly result: ToolResult; readonly replayed: boolean; readonly checkpoint: SessionCheckpoint }> {
-  const cached = checkpoint.completedEffects[idempotencyKey];
-  if (cached) {
-    return { result: cached, replayed: true, checkpoint };
-  }
+): Promise<{
+  readonly result: ToolResult;
+  readonly replayed: boolean;
+  readonly checkpoint: SessionCheckpoint;
+}> {
+  const lockKey = `${fallbackCheckpoint.sessionId}::${idempotencyKey}`;
+  const prev = inflightLocks.get(lockKey) ?? Promise.resolve();
 
-  const freshResult = await effectFn();
-  const updated: SessionCheckpoint = {
-    ...checkpoint,
-    completedEffects: {
-      ...checkpoint.completedEffects,
-      [idempotencyKey]: freshResult,
-    },
-    updatedAt: new Date().toISOString(),
-  };
-  await store.save(updated);
-  return { result: freshResult, replayed: false, checkpoint: updated };
+  const run = prev.then(async () => {
+    const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
+    const cached = latest.completedEffects[idempotencyKey];
+    if (cached) {
+      return { result: cached, replayed: true, checkpoint: latest };
+    }
+
+    const freshResult = await effectFn();
+    const updated: SessionCheckpoint = {
+      ...latest,
+      completedEffects: {
+        ...latest.completedEffects,
+        [idempotencyKey]: freshResult,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(updated);
+    return { result: freshResult, replayed: false, checkpoint: updated };
+  });
+
+  inflightLocks.set(
+    lockKey,
+    run.catch(() => undefined)
+  );
+  return run;
 }

@@ -1,15 +1,15 @@
 /**
  * Zero-Dependency Hybrid Search: BM25 + Cosine Vector + Reciprocal Rank Fusion (Ch05).
  *
- * Used when corpora exceed simple grep/filesystem inspection (e.g., enterprise KBs),
- * following Anthropic's Contextual Retrieval principle of combining lexical BM25
- * with dense semantic similarity via rank fusion.
+ * Implements Reciprocal Rank Fusion (Cormack, Clarke & Buettcher, SIGIR 2009)
+ * with positive-score candidate filtering so zero-match BM25 documents NEVER
+ * receive phantom lexical rank points and outrank unique exact matches.
  */
 
 export interface IndexedDocument {
   readonly id: string;
   readonly text: string;
-  /** Optional contextual header prepended prior to indexing (Contextual Retrieval). */
+  /** Optional contextual header prepended prior to lexical indexing (Contextual BM25). */
   readonly contextHeader?: string;
   readonly embedding: readonly number[];
 }
@@ -36,6 +36,7 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   for (let i = 0; i < a.length; i++) {
     const va = a[i] ?? 0;
     const vb = b[i] ?? 0;
+    if (!Number.isFinite(va) || !Number.isFinite(vb)) return 0;
     dot += va * vb;
     normA += va * va;
     normB += vb * vb;
@@ -55,7 +56,7 @@ export function bm25Rank(
     tokenize(d.contextHeader ? `${d.contextHeader} ${d.text}` : d.text)
   );
   const N = docs.length;
-  if (N === 0) return [];
+  if (N === 0 || queryTerms.length === 0) return [];
 
   const avgdl = tokenizedDocs.reduce((sum, t) => sum + t.length, 0) / N || 1;
   const df = new Map<string, number>();
@@ -82,12 +83,13 @@ export function bm25Rank(
       }
       return { id: doc.id, score, text: doc.text };
     })
-    .sort((a, b) => b.score - a.score);
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
- * Combines BM25 lexical ranking and dense cosine ranking using
- * Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))).
+ * Combines positive-score BM25 lexical candidates and positive-similarity dense
+ * candidates using Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))).
  */
 export function hybridSearchRRF(
   docs: readonly IndexedDocument[],
@@ -103,7 +105,8 @@ export function hybridSearchRRF(
       score: cosineSimilarity(d.embedding, queryEmbedding),
       text: d.text,
     }))
-    .sort((a, b) => b.score - a.score);
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const fused = new Map<string, { score: number; text: string }>();
   const addList = (list: readonly SearchHit[]) => {
@@ -119,6 +122,6 @@ export function hybridSearchRRF(
 
   return [...fused.entries()]
     .map(([id, v]) => ({ id, score: v.score, text: v.text }))
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .slice(0, topK);
 }

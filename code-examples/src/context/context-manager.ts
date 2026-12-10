@@ -10,10 +10,33 @@
 import { createHash } from "node:crypto";
 import type { Message, ToolDefinition } from "../core/types.js";
 
-/** Conservative char-to-token estimator (~3.5 chars/token across mixed EN/ZH/code). */
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Heuristic token estimator that counts CJK characters conservatively (~1 token/char)
+ * while estimating ASCII/Latin/code text at ~3.5 chars/token.
+ * For billing-exact limits in production, use the model provider's token-count API.
+ */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.ceil(text.length / 3.5);
+  let cjkChars = 0;
+  let otherChars = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (
+      (cp >= 0x4e00 && cp <= 0x9fff) ||
+      (cp >= 0x3400 && cp <= 0x4dbf) ||
+      (cp >= 0x3000 && cp <= 0x303f) ||
+      (cp >= 0xff00 && cp <= 0xffef)
+    ) {
+      cjkChars++;
+    } else {
+      otherChars++;
+    }
+  }
+  return cjkChars + Math.ceil(otherChars / 3.5);
 }
 
 export function estimateMessagesTokens(messages: readonly Message[]): number {
@@ -36,7 +59,8 @@ export interface StablePrefix {
 
 /**
  * Builds a deterministic, cache-stable prefix from static sections and tool schemas.
- * Any unexpected change in prefixHash across turns signals a KV Cache bust bug.
+ * Any unexpected change in prefixHash across turns signals local content drift that
+ * can invalidate provider prompt caches.
  */
 export function buildStablePrefix(params: {
   readonly baseInstructions: string;
@@ -53,7 +77,7 @@ export function buildStablePrefix(params: {
   }
 
   const systemPrompt = sections.join("\n\n---\n\n");
-  const sortedTools = [...params.tools].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedTools = [...params.tools].sort((a, b) => compareCodePoint(a.name, b.name));
 
   const prefixHash = createHash("sha256")
     .update(systemPrompt)
@@ -66,8 +90,9 @@ export function buildStablePrefix(params: {
 }
 
 /**
- * Tracks prefix stability across turns to detect accidental prompt-cache invalidation
- * (e.g., someone inserting `new Date().toISOString()` into the system prompt).
+ * Tracks local prefix drift across turns to detect accidental cache-busting mutations
+ * (e.g., inserting `new Date().toISOString()` into the system prompt).
+ * Actual cache hit rates should always be verified against provider usage telemetry.
  */
 export class PrefixStabilityGuard {
   private lastHash: string | null = null;

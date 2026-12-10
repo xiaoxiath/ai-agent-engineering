@@ -14,7 +14,7 @@
 
 单看每一步的可靠性，95% 似乎挺体面——包括模型偶发的限流超时、JSON 参数格式轻微漂移、下游数据库抖动和第三方 API 502。但长程 Agent 是一条串联电路，任何一步断开，整个无保护循环就前功尽弃。
 
-假设每一步独立成功的概率为 $p = 0.95$，连续跑 $n$ 步全部一次过关的概率服从指数衰减：
+在**理想化独立步骤模型（工程估算）**下，假设每一步独立成功的概率为 $p = 0.95$，连续跑 $n$ 步全部一次过关的概率服从指数衰减：
 
 $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
@@ -24,7 +24,7 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 - 连续 **12 步**：$0.95^{12} \approx 0.5404$（接近抛硬币）
 - 连续 **20 步**：$0.95^{20} \approx 0.3585$（近三分之二的任务会在半途失败）
 
-学术界在评估真实业务多轮工具交互时同样撞上了这堵墙。τ-bench 专门提出 `pass^k` 指标（连续 $k$ 次执行全部成功的概率），用同一套乘法规律量化多轮任务一致性的指数级衰减 [1]；Anthropic 的 Agent 评测方法论也反复强调，必须用 `pass@k` 与 `pass^k` 共同刻画 Agent 行为的固有随机性 [2]。没有**步骤级检查点与定向恢复**，把任务从 3 步拉长到 15 步，本质上是在制造一台故障放大器。
+真实生产中各步并不严格统计独立，上述 $p^n$ 仅作直觉估算；但在实证评测里，多轮工具交互的可靠性退化同样严峻。与单次长链路估算互补，τ-bench 提出了 `pass^k` 指标——它衡量的并非单次任务内的步骤数 $n$，而是**同一任务在独立重复 $k$ 次试验中全部成功的概率**，专门用于刻画多轮工具交互在重复执行下的一致性衰减 [1]；Anthropic 的 Agent 评测方法论也强调，必须结合 `pass@k` 与 `pass^k` 共同刻画 Agent 行为的固有随机性 [2]。无论从单次长链路故障累积还是跨次执行一致性来看，结论完全一致：没有**步骤级检查点与定向恢复**，把任务从 3 步拉长到 15 步，本质上是在制造一台故障放大器。
 
 ### 第二定律：崩溃重跑击穿 Token 预算与缓存
 
@@ -81,10 +81,10 @@ flowchart TD
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts` 的真实代码：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 12–84 行）的真实代码：
 
 ```ts
-// 来源: code-examples/src/runtime/event-store.ts
+// 来源: code-examples/src/runtime/event-store.ts (L12–L84)
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "../core/events.js";
@@ -97,54 +97,86 @@ export interface StoredEnvelope {
 export class JsonlEventStore {
   private readonly baseDir: string;
   private readonly seqMap = new Map<string, number>();
+  private readonly writeChains = new Map<string, Promise<unknown>>();
 
   constructor(baseDir: string) {
     this.baseDir = path.resolve(baseDir);
   }
 
   private fileFor(sessionId: string): string {
-    const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return path.join(this.baseDir, `${safe}.events.jsonl`);
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.baseDir, `${encoded}.events.jsonl`);
   }
 
   async append(event: AgentEvent): Promise<StoredEnvelope> {
-    await mkdir(this.baseDir, { recursive: true });
-    const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
-    this.seqMap.set(event.sessionId, nextSeq);
-    const envelope: StoredEnvelope = { seq: nextSeq, event };
-    await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
-    return envelope;
+    const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
+    const task = prev.then(async () => {
+      await mkdir(this.baseDir, { recursive: true });
+      if (!this.seqMap.has(event.sessionId)) {
+        const existing = await this.readAll(event.sessionId);
+        const lastSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0;
+        this.seqMap.set(event.sessionId, lastSeq);
+      }
+      const nextSeq = (this.seqMap.get(event.sessionId) ?? 0) + 1;
+      this.seqMap.set(event.sessionId, nextSeq);
+      const envelope: StoredEnvelope = { seq: nextSeq, event };
+      await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
+      return envelope;
+    });
+    this.writeChains.set(
+      event.sessionId,
+      task.catch(() => undefined)
+    );
+    return task;
   }
 
   async readAll(sessionId: string): Promise<StoredEnvelope[]> {
+    let raw: string;
     try {
-      const raw = await readFile(this.fileFor(sessionId), "utf8");
-      return raw
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as StoredEnvelope);
-    } catch {
-      return [];
+      raw = await readFile(this.fileFor(sessionId), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
     }
+
+    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const out: StoredEnvelope[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      try {
+        out.push(JSON.parse(line) as StoredEnvelope);
+      } catch (parseErr) {
+        // Tolerate only an incomplete torn trailing line from an abrupt crash; fail on mid-log corruption.
+        if (i === lines.length - 1) break;
+        throw new Error(
+          `Corrupt event log for session "${sessionId}" at line ${i + 1}: ${
+            parseErr instanceof Error ? parseErr.message : String(parseErr)
+          }`
+        );
+      }
+    }
+    return out;
   }
 }
 ```
 
-事件溯源带来三个立竿见影的工程收益：
+这段 70 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
 
-- **前端断线重连零丢失**：浏览器刷新或移动端切后台重连时，带着本地最后收到的 `seq` 问控制面拉取增量事件即可补齐整条对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `translateToAgUiEvent` 的完整联动）。
-- **事后复盘与离线评测无缝衔接**：线上任何一条离奇的失败会话，都能把 `.events.jsonl` 整份导出来，在本地用 `ScriptedModelProvider` 精准重放排查，不必靠猜。
-- **架构演进边界需诚实说明（架构推断）**：`JsonlEventStore` 用进程内 `seqMap` 加本地文件最清晰地演示了事件溯源契约；真正部署到多副本集群时，必须把它替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），同时在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入把事件顺序写乱。
+- **无碰撞文件名 + 跨重启延迟恢复 `seq` + 会话级写串行队列**：第 30–33 行改用无损 `base64url` 编码生成日志文件名，杜绝 `a.b` 与 `a_b` 这类不同 `sessionId` 撞成同一文件互相污染；第 35–55 行在进程重启后首次追加时自动从磁盘回读末尾 `seq`（避免重启后游标退回 `[1, 1]` 破坏前端增量续传，该行为已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过双实例重启测试验证），并用 `writeChains` 保证同一会话并发写入严格串行不交错。
+- **Fail-Closed 读取与崩溃半行容错**：第 57–83 行仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，仅容忍文件**末尾最后一行**因宿主机骤停留下的截断半行（torn trailing line），若日志中间行发生 JSON 损坏则立即抛出带行号的明确错误，绝不静默丢事件。
+- **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `translateToAgUiEvents` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
+- **集群演进边界（架构推断）**：`JsonlEventStore` 适用于单节点演示与本地代理；部署到多副本集群时，必须将其替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），并在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入。
 
 ---
 
 ### 机制二：检查点挂起与幂等键防重放（`durable-runner.ts`）
 
-解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts` 的完整核心实现：
+解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–114 行）的完整核心实现：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+// 来源: code-examples/src/runtime/durable-runner.ts (L11–L114)
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Message, ToolCall, ToolResult } from "../core/types.js";
 
@@ -166,103 +198,275 @@ export class FileCheckpointStore {
   }
 
   private pathFor(sessionId: string): string {
-    const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
-    return path.join(this.dir, `${safe}.checkpoint.json`);
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
+  /** Atomic write: write to temp file, flush to disk (`sync`), then atomically rename. */
   async save(cp: SessionCheckpoint): Promise<void> {
     await mkdir(this.dir, { recursive: true });
-    await writeFile(this.pathFor(cp.sessionId), JSON.stringify(cp, null, 2), "utf8");
+    const target = this.pathFor(cp.sessionId);
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    const handle = await open(tmp, "w");
+    try {
+      await handle.writeFile(JSON.stringify(cp, null, 2), "utf8");
+      await handle.sync();
+    } catch (err) {
+      await handle.close();
+      await unlink(tmp).catch(() => undefined);
+      throw err;
+    }
+    await handle.close();
+    await rename(tmp, target);
   }
 
+  /** Fail-closed load: returns null ONLY on ENOENT; throws on corrupt/unreadable files. */
   async load(sessionId: string): Promise<SessionCheckpoint | null> {
+    let raw: string;
     try {
-      const raw = await readFile(this.pathFor(sessionId), "utf8");
-      return JSON.parse(raw) as SessionCheckpoint;
-    } catch {
-      return null;
+      raw = await readFile(this.pathFor(sessionId), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
     }
+    return JSON.parse(raw) as SessionCheckpoint;
   }
 }
 
+const inflightLocks = new Map<string, Promise<unknown>>();
+
 /**
- * Executes a side-effecting operation at-most-once per idempotencyKey.
- * If a previous attempt already recorded its outcome in the checkpoint journal,
- * replay returns the cached result without re-executing the external API call.
+ * Serializes concurrent callers on `(sessionId, idempotencyKey)`, reloads the latest
+ * persisted checkpoint from disk before deciding, and replays cached outcomes cleanly.
+ * Note: For multi-host clusters, replace this in-process lock with a DB transaction/unique key.
  */
 export async function executeIdempotentEffect(
   store: FileCheckpointStore,
-  checkpoint: SessionCheckpoint,
+  fallbackCheckpoint: SessionCheckpoint,
   idempotencyKey: string,
   effectFn: () => Promise<ToolResult>
-): Promise<{ readonly result: ToolResult; readonly replayed: boolean; readonly checkpoint: SessionCheckpoint }> {
-  const cached = checkpoint.completedEffects[idempotencyKey];
-  if (cached) {
-    return { result: cached, replayed: true, checkpoint };
-  }
+): Promise<{
+  readonly result: ToolResult;
+  readonly replayed: boolean;
+  readonly checkpoint: SessionCheckpoint;
+}> {
+  const lockKey = `${fallbackCheckpoint.sessionId}::${idempotencyKey}`;
+  const prev = inflightLocks.get(lockKey) ?? Promise.resolve();
 
-  const freshResult = await effectFn();
-  const updated: SessionCheckpoint = {
-    ...checkpoint,
-    completedEffects: {
-      ...checkpoint.completedEffects,
-      [idempotencyKey]: freshResult,
-    },
-    updatedAt: new Date().toISOString(),
-  };
-  await store.save(updated);
-  return { result: freshResult, replayed: false, checkpoint: updated };
+  const run = prev.then(async () => {
+    const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
+    const cached = latest.completedEffects[idempotencyKey];
+    if (cached) {
+      return { result: cached, replayed: true, checkpoint: latest };
+    }
+
+    const freshResult = await effectFn();
+    const updated: SessionCheckpoint = {
+      ...latest,
+      completedEffects: {
+        ...latest.completedEffects,
+        [idempotencyKey]: freshResult,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(updated);
+    return { result: freshResult, replayed: false, checkpoint: updated };
+  });
+
+  inflightLocks.set(
+    lockKey,
+    run.catch(() => undefined)
+  );
+  return run;
 }
 ```
 
-盯紧这段代码如何把两个最棘手的生产难题一次解掉：
+盯紧这段代码如何把四个最容易线上出事故的脆弱环节一一封死：
 
-1. **零资源占用的跨进程 HITL 审批**：在 `code-examples/src/core/agent-loop.ts` 中，当策略 Hook 识别到不可逆工具（如 `issue_refund`）并返回 `ask_human` 时，主循环会立刻发出 `tool_call_blocked` 事件并以 `interrupted_for_approval` 干净终止。Control Plane 把 `status: "waiting_human_approval"`、完整 `messages` 与待审批的 `pendingToolCall` 写进 `SessionCheckpoint` 后，**当前 Worker 进程就可以彻底释放内存甚至原地缩容关机**。哪怕审批主管第二天早上才在飞书或后台点下“同意”，新拉起的 Worker 调用 `checkpointStore.load(sessionId)` 即可无损续接。
-2. **业务幂等键守住资金红线**：在 `executeIdempotentEffect` 里，每次执行不可逆工具前先按业务语义构造确定性的 `idempotencyKey`（例如第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中使用的 `refund:${orderId}:${amountUsd}`，而不是每次随机生成的 UUID）。只要 `checkpoint.completedEffects` 里已经存过结果，重放时立刻返回 `{ result: cached, replayed: true }`，外部退款接口根本不会被触发第二次——这在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 与 `enterprise-agent-demo.ts` 中都通过了自动化断言验证（连续调用两次退款，真实 `refundExecutions` 严格为 `1`）。
+1. **原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.save()`（第 39–54 行）先写入同目录随机临时文件并执行 `handle.sync()` 刷盘，成功后再用原子 `rename` 替换目标文件，防止写到一半断电产生半截损坏 JSON；对应地，`load()`（第 57–66 行）坚持 **Fail-Closed** 原则——**仅在 `ENOENT`（首次运行尚无文件）时返回 `null`**，若磁盘 JSON 损坏或读取异常立刻抛出，绝不静默返回 `null` 而把 `completedEffects` 账本抹零造成重复打款。
+2. **零资源占用的跨进程 HITL + 批次预授权无残留**：在 `code-examples/src/core/agent-loop.ts`（第 246–296 行）中，面对模型单轮吐出的多个工具调用，主循环先在 **Phase A 对整批调用跑完 `preToolUse` 预授权**——只要任一不可逆工具（如 `issue_refund`）返回 `ask_human`，循环就立刻发射 `tool_call_blocked` 事件并以 `interrupted_for_approval` 干净终止，**确保同批次的兄弟副作用工具一个都没提前执行**。Control Plane 把 `status: "waiting_human_approval"`、截去未执行轮次后的 `messages` 与真实捕获的 `pendingToolCall` 原子落盘后，**当前 Worker 进程就可以彻底释放内存甚至原地缩容关机**。哪怕审批主管第二天早上才点下“同意”，全新拉起的 Worker 调用 `storeB.load(sessionId)` 即可无损续接。
+3. **同键串行 + 磁盘重载防穿透（以及多副本边界）**：在 `executeIdempotentEffect`（第 69–114 行）里，同一 `(sessionId, idempotencyKey)` 的并发调用先经 `inflightLocks` 串行排队，且进入临界区后先调用 `store.load(...)` 从磁盘重读最新检查点再判断是否已执行，防止并发竞态或陈旧内存快照穿透去重。需要诚实界定其适用范围：这种本地文件 + 进程内锁适用于单节点/串行重放缓存；**多副本生产集群必须替换为共享数据库的原子占坑（atomic claim / 唯一约束表），配合下游 API 的 `Idempotency-Key` 透传，并对超时未知结果补齐交易状态查询对账（reconciliation query）**。
+4. **不可变业务请求键守住资金红线**：工具层构造 `idempotencyKey` 时应绑定**不可变的业务请求单号**（例如第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中的 `refund-req:${String(args.requestId)}` 即 `refund-req:REQ-9042`，而**不能**把可变金额拼进键里，否则参数微调就会绕过去重触发第二次退款）。上述契约由两套测试分别守护：`code-examples/tests/end-to-end-cases.test.ts` 验证端到端退款场景下 `refundExecutions` 严格为 `1`、`finalCheckpointStatus === "completed"`；`code-examples/tests/sandbox-multiagent-runtime.test.ts` 则直接验证 `JsonlEventStore` 跨进程重启的单调递增 `seq`（`[1, 2]`）以及 `executeIdempotentEffect` 在并发调用与跨实例磁盘重载下的严格去重。
 
-下面节选 `code-examples/src/examples/enterprise-agent-demo.ts` 中的真实工具包装与断点续接片段，直观展示 `EventBus`、`FileCheckpointStore` 与 `executeIdempotentEffect` 如何咬合成完整闭环（第 14 章将端到端运行整个场景）：
+下面节选 `code-examples/src/examples/enterprise-agent-demo.ts` 中的两段真实代码（保留原缩进与行号），直观展示 `EventBus`、`FileCheckpointStore`、`ApprovalGrant` 与 `executeIdempotentEffect` 如何咬合成完整闭环（第 14 章将端到端运行整个场景）：
 
 ```ts
-// 来源: code-examples/src/examples/enterprise-agent-demo.ts
-const issueRefundTool: RegisteredTool = {
-  definition: {
-    name: "issue_refund",
-    description: "Issue an irreversible payment refund to customer.",
-    parameters: {
-      type: "object",
-      properties: {
-        orderId: { type: "string", description: "Order identifier" },
-        amountUsd: { type: "number", description: "Refund amount in USD" },
-      },
-      required: ["orderId", "amountUsd"],
-    },
-    sideEffect: "irreversible",
-  },
-  async execute(args) {
-    const key = `refund:${String(args.orderId)}:${String(args.amountUsd)}`;
-    const execOut = await executeIdempotentEffect(checkpointStore, checkpoint, key, async () => {
-      refundExecutions++;
-      return { output: `Refunded $${args.amountUsd} for ${args.orderId} (tx=TX-8821)` };
-    });
-    checkpoint = execOut.checkpoint;
-    return execOut.result;
-  },
-};
+// 来源: code-examples/src/examples/enterprise-agent-demo.ts (L63–L89)
+      const issueRefundTool: RegisteredTool = {
+        definition: {
+          name: "issue_refund",
+          description: "Issue an irreversible payment refund for a specific refund request ID.",
+          parameters: {
+            type: "object",
+            properties: {
+              requestId: { type: "string", description: "Business refund ticket/request ID" },
+              orderId: { type: "string", description: "Order identifier" },
+              amountUsd: { type: "number", description: "Refund amount in USD" },
+            },
+            required: ["requestId", "orderId", "amountUsd"],
+          },
+          sideEffect: "irreversible",
+        },
+        async execute(args) {
+          // Key by immutable business request ID—NOT by mutable amount—so amount tampering cannot create a second refund.
+          const key = `refund-req:${String(args.requestId)}`;
+          const execOut = await executeIdempotentEffect(store, fallbackCp, key, async () => {
+            refundExecutions++;
+            return {
+              output: `Refunded $${args.amountUsd} for ${args.orderId} (req=${args.requestId}, tx=TX-8821)`,
+            };
+          });
+          return execOut.result;
+        },
+      };
 ```
 
-当第一阶段主循环触发 `interrupted_for_approval` 退出后，控制面将挂起快照落盘；审批通过后，新进程加载检查点并恢复执行（即便模拟重复投递触发两次 `issueRefundTool.execute`，真实退款回调依然只执行一次）：
+当第一阶段主循环触发 `tool_call_blocked`（`requiresApproval: true`）退出时，控制面从真实事件动态捕获 `pendingToolCall` 并原子落盘；审批通过后，模拟重启的新进程实例（`storeB`、`eventStoreB`）从磁盘重新加载检查点、签发绑定具体参数的一次性 `ApprovalGrant`，再经 `runAgentLoop` 完整走过策略门禁与事件总线完成退款；随后再用全新实例 `storeC` 模拟故障重投，验证本地幂等去重命中磁盘账本且将检查点收尾为 `completed`：
 
 ```ts
-// 来源: code-examples/src/examples/enterprise-agent-demo.ts
-const loaded = await checkpointStore.load(sessionId);
-if (!loaded?.pendingToolCall) throw new Error("Checkpoint missing pendingToolCall");
+// 来源: code-examples/src/examples/enterprise-agent-demo.ts (L110–L251)
+    let capturedBlockedCall: ToolCall | undefined;
 
-// Re-run approved tool once (and verify a simulated duplicate call replays idempotently)
-const approvedResult = await issueRefundTool.execute(loaded.pendingToolCall.arguments, {
-  sessionId,
-  step: 3,
-});
-await issueRefundTool.execute(loaded.pendingToolCall.arguments, { sessionId, step: 3 });
+    const busA = new EventBus();
+    busA.subscribe(async (ev) => {
+      await eventStoreA.append(ev);
+      if (ev.type === "tool_call_blocked" && ev.requiresApproval) {
+        capturedBlockedCall = ev.toolCall;
+      }
+      for (const ag of translateToAgUiEvents(ev, "run-phase-1")) {
+        agUiFrames.push(encodeSseFrame(ag));
+      }
+    });
+
+    const phase1Provider = new ScriptedModelProvider([
+      {
+        finishReason: "tool_calls",
+        usage: { inputTokens: 400, outputTokens: 30 },
+        message: {
+          role: "assistant",
+          content: "Checking order ORD-9042 first.",
+          toolCalls: [{ id: "tc-lookup", name: "lookup_order", arguments: { orderId: "ORD-9042" } }],
+        },
+      },
+      {
+        finishReason: "tool_calls",
+        usage: { inputTokens: 520, outputTokens: 35 },
+        message: {
+          role: "assistant",
+          content: "Order verified. Requesting $180 refund for REQ-9042.",
+          toolCalls: [
+            {
+              id: "tc-refund",
+              name: "issue_refund",
+              arguments: { requestId: refundRequestId, orderId: "ORD-9042", amountUsd: 180 },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const run1 = await runAgentLoop(initialCp.messages, {
+      sessionId,
+      model: "enterprise-sim-v1",
+      systemPrompt: "Verify order records before initiating any refund.",
+      provider: phase1Provider,
+      tools: toolsA,
+      eventBus: busA,
+      hooks: createPolicyHook({ toolDefinitions: toolsA.map((t) => t.definition) }),
+    });
+
+    if (!capturedBlockedCall) {
+      throw new Error("Expected Phase 1 to emit a tool_call_blocked approval event.");
+    }
+
+    // Persist paused checkpoint derived strictly from the real blocked event (no hardcoding).
+    // Strip the trailing unexecuted assistant tool-call turn so Phase 2 replays cleanly upon approval.
+    const historyBeforeBlockedTurn = run1.messages.slice(0, -1);
+    await storeA.save({
+      ...initialCp,
+      status: "waiting_human_approval",
+      messages: historyBeforeBlockedTurn,
+      pendingToolCall: capturedBlockedCall,
+      pendingReason: run1.errorMessage,
+      updatedAt: new Date().toISOString(),
+    });
+
+    // ================= PHASE 2 (Simulated Fresh Process Instance B) =================
+    const storeB = new FileCheckpointStore(stateDir);
+    const eventStoreB = new JsonlEventStore(stateDir);
+    const loaded = await storeB.load(sessionId);
+    if (!loaded?.pendingToolCall) throw new Error("Reloaded checkpoint missing pendingToolCall");
+
+    // Human inspects structured toolName + arguments and mints a single-use bound ApprovalGrant
+    const grant = createApprovalGrant({
+      sessionId,
+      callId: loaded.pendingToolCall.id,
+      toolName: loaded.pendingToolCall.name,
+      arguments: loaded.pendingToolCall.arguments,
+      approvedBy: "finance-reviewer@example.com",
+    });
+
+    const toolsB = buildTools(storeB, loaded);
+    const busB = new EventBus();
+    busB.subscribe(async (ev) => {
+      await eventStoreB.append(ev);
+      for (const ag of translateToAgUiEvents(ev, "run-phase-2")) {
+        agUiFrames.push(encodeSseFrame(ag));
+      }
+    });
+
+    // Resumed loop re-issues the exact approved tool call -> passes through createPolicyHook & EventBus
+    const phase2Provider = new ScriptedModelProvider([
+      {
+        finishReason: "tool_calls",
+        usage: { inputTokens: 540, outputTokens: 35 },
+        message: {
+          role: "assistant",
+          content: "Executing human-approved refund for REQ-9042.",
+          toolCalls: [loaded.pendingToolCall],
+        },
+      },
+      {
+        finishReason: "stop",
+        usage: { inputTokens: 610, outputTokens: 40 },
+        message: {
+          role: "assistant",
+          content: "Human approval verified. Refund of $180 for ORD-9042 completed (TX-8821).",
+        },
+      },
+    ]);
+
+    const run2 = await runAgentLoop(loaded.messages, {
+      sessionId,
+      model: "enterprise-sim-v1",
+      systemPrompt: "Verify order records before initiating any refund.",
+      provider: phase2Provider,
+      tools: toolsB,
+      eventBus: busB,
+      hooks: createPolicyHook({
+        toolDefinitions: toolsB.map((t) => t.definition),
+        approvalGrants: [grant],
+      }),
+    });
+
+    // Simulate a crash/retry duplicate call from a fresh store instance -> MUST replay from disk (no 2nd charge)
+    const storeC = new FileCheckpointStore(stateDir);
+    const reloadedAfterRun2 = (await storeC.load(sessionId))!;
+    const issueRefundC = buildTools(storeC, reloadedAfterRun2).find(
+      (t) => t.definition.name === "issue_refund"
+    )!;
+    await issueRefundC.execute(loaded.pendingToolCall.arguments, { sessionId, step: 99 });
+
+    // Finalize checkpoint state cleanly
+    const finalCp: SessionCheckpoint = {
+      ...((await storeC.load(sessionId))!),
+      status: "completed",
+      messages: run2.messages,
+      pendingToolCall: undefined,
+      pendingReason: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    await storeC.save(finalCp);
 ```
 
 ```mermaid
@@ -280,9 +484,9 @@ stateDiagram-v2
     Rejected --> [*]
 ```
 
-不过，老练的分布式系统工程师看到第 68–77 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 77 行 `await store.save(updated)`，机器就在这 5 毫秒之间断电了怎么办？**
+不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 96–105 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 105 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
 
-问得好——这正是经典的 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭这 5 毫秒的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面本地记幂等账本，同时把同一个业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头。** 这样即便在双写窗口内宕机，重启后重试到达下游网关时，下游依然凭同一个键返回上次成功的交易回执，做到真正的端到端最多一次（At-Most-Once）语义。
+问得好——这正是经典的 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭外部动作完成至本地检查点原子落盘之间的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面采用「本地至少一次执行 + 幂等去重（At-Least-Once + Deduplication）」，同时把同一个不可变业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头（或在下游不支持幂等头、请求超时结果未知时，通过交易状态查询接口先对账再决定是否补发）。** 这样即便在双写窗口内宕机，重启重投到达下游时也能由下游同键去重并返回原交易回执，从而实现真正的端到端**「等效一次（Effectively-Once）」**语义。
 
 ---
 
@@ -292,9 +496,9 @@ stateDiagram-v2
 
 ### 1. LangGraph Checkpointers：图级状态快照，但不管“拉起死进程”
 
-LangGraph 通过 Checkpointer（如 PostgresSaver）在每个状态图节点执行完毕后自动落盘快照，并用 `interrupt()` 原语把人工审批挂起写得极其优雅 [6]。但很多团队上线后才踩到一个经典认知坑：**LangGraph Checkpointer 默认只是一个状态持久化层，而不是分布式进程调度器。**
+LangGraph 通过 Checkpointer（如 PostgresSaver）在每个状态图超步（super-step）/ 节点边界自动落盘快照，并用 `interrupt()` 原语把人工审批挂起写得极其优雅 [6]。但很多团队上线后才踩到一个经典认知坑：**LangGraph Checkpointer 默认只是一个状态持久化层，而不是分布式进程调度器。**
 
-如果运行 LangGraph 的 Python/Node 宿主进程在执行某个耗时工具节点时突然 OOM 崩掉，数据库里确实躺着上一个节点的快照，但 Checkpointer 自己**不会主动把挂掉的进程拉起来、也不会自动调度另一台机器接着跑完剩下的边**——你还得自己配外部任务队列、心跳检测与死信重投。这正是 Temporal 与 LangGraph 官方联手推出集成插件的直接动因 [8]。
+如果运行 LangGraph 的 Python/Node 宿主进程在执行某个耗时工具节点时突然 OOM 崩掉，数据库里确实躺着上一个超步的快照，但 Checkpointer 自己**不会主动把挂掉的进程拉起来、也不会自动调度另一台机器接着跑完剩下的边**——你还得自己配外部任务队列、心跳检测与死信重投。这也是 Temporal 与 LangGraph 官方推出集成插件的重要互补场景之一 [8]。
 
 ### 2. Temporal：事件溯源与确定性重放的工业级标杆
 
@@ -303,17 +507,17 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 - **Workflow（编排逻辑）**：必须完全**确定性**——崩溃后新 Worker 通过拉取服务端持久化的事件历史（Event History）从头重放（Deterministic Replay），瞬间把内存变量和调用栈恢复到断点，跳过已经记录结果的步骤。
 - **Activity（外部交互与副作用）**：所有大模型 API 调用、工具执行、数据库写入都放进 Activity，享有独立的超时配置、心跳上报与指数退避自动重试。
 
-更重要的是，Temporal 官方文档（2026 年 11 月持续更新）已提供独立的 `temporalio-langgraph` 插件 [8]，同时支持 LangGraph 的 Graph API（`StateGraph`）与 Functional API（`@entrypoint` / `@task`），允许逐个节点声明 `"execute_in": "activity"` 并配置超时与重试策略 [8]。这意味着你可以用 LangGraph 写清晰的业务图编排，把跨进程崩溃恢复、长周期等待和自动重试交给 Temporal 兜底。
+更重要的是，Temporal 官方文档（2026 年 11 月持续更新）已在其 Python SDK 中提供处于公测阶段（Public Preview）的 `temporalio-langgraph` 集成插件 [8]，同时支持 LangGraph 的 Graph API（`StateGraph`）与 Functional API（`@entrypoint` / `@task`），允许逐个节点声明 `"execute_in": "activity"` 并配置超时与重试策略 [8]。这意味着你可以用 LangGraph 写清晰的业务图编排，把跨进程崩溃恢复、长周期等待和自动重试交给 Temporal 兜底。
 
-代价也很直白：你需要运维或采购 Temporal 集群/云服务，而且团队必须严守 Workflow 确定性纪律（绝不能在 Workflow 函数里直接调 `Date.now()`、`Math.random()` 或裸发 HTTP 请求，否则重放必报非确定性错误）。
+代价也很直白：你需要运维或采购 Temporal 集群/云服务，而且团队必须严守 Workflow 确定性纪律——所有直接外部网络 I/O、数据库写入及依赖实时时钟的外部副作用都必须放进 Activity（说明：Temporal TypeScript SDK 会在其 Workflow 隔离沙箱内为 `Date.now()`、`Math.random()` 提供确定性重放替代实现，但这只保障时间/随机值的可重放性，绝不意味着可以把裸网络请求或外部墙钟副作用直接写进 Workflow；而在未做沙箱拦截的语言或破坏确定性的代码路径下，重放仍会触发非确定性错误）。
 
 ### 3. Restate：单二进制 Rust 引擎 + Virtual Objects
 
-如果你认可 Temporal 的持久执行理念，却对运维整套多组件分布式编排集群望而却步，**Restate**（`restatedev/restate`）是 2026 年极具吸引力的现代替代方案 [9]。它以单个 Rust 二进制运行，将所有执行步骤写入内置日志实现精确重放；它最契合 Agent 场景的杀手锏是 **Virtual Objects（虚拟对象 / Actor 隔离）**——把每个 `sessionId` 映射为一个带键值的 Virtual Object，同一个会话并发涌入的用户追问、工具回调与人工审批信号会自动按单键串行排队，天然消灭了并发修改会话状态的竞态条件 [9]。
+如果你认可 Temporal 的持久执行理念，却对运维整套多组件分布式编排集群望而却步，**Restate**（`restatedev/restate`）是 2026 年极具吸引力的现代替代方案 [9]。它以单个 Rust 二进制运行，将所有执行步骤写入内置日志实现精确重放；它最契合 Agent 场景的杀手锏是 **Virtual Objects（虚拟对象 / Actor 隔离）**——把每个 `sessionId` 映射为一个带键值的 Virtual Object，同一会话并发涌入的变更类请求（用户追问、工具回调、审批状态变更）通过 **独占处理器（Exclusive Handler）** 自动按单键串行排队，天然消灭并发修改会话状态的竞态条件；而只读状态查询则可通过 **共享处理器（Shared Handler）** 并发执行，不会阻塞写队列 [9]。
 
-### 4. DBOS：零额外集群，直接长在现有 Postgres/SQLite 上
+### 4. DBOS：零额外集群，直接长在现有关系型数据库上
 
-许多中小型团队的真实痛点是：“我们已经有高可用 PostgreSQL 了，千万别让我再多维护一套消息队列和调度集群！” **DBOS**（如 `dbos-inc/dbos-transact-ts`）精准切中了这个需求 [10]：它以轻量库形式嵌入你的应用进程，直接利用现有 PostgreSQL 或 SQLite 的数据库事务日志持久化每一步的输入输出与检查点。进程重启后自动扫表续跑未完成的工作流，几乎零新增基础设施心智负担 [10]。代价是高并发吞吐上限与多区域全局调度能力受制于底层关系型数据库本身。
+许多中小型团队的真实痛点是：“我们已经有高可用 PostgreSQL 了，千万别让我再多维护一套消息队列和调度集群！” **DBOS** 精准切中了这个需求 [10]：它以轻量库形式嵌入你的应用进程，直接利用现有数据库事务日志持久化每一步的输入输出与检查点——其中 TypeScript SDK（`dbos-inc/dbos-transact-ts`）使用 **PostgreSQL** 作为系统数据库，而 Python SDK（`dbos-transact`）同时支持 PostgreSQL 与 SQLite。进程重启后自动扫表续跑未完成的工作流，几乎零新增基础设施心智负担 [10]。代价是高并发吞吐上限与多区域全局调度能力受制于底层关系型数据库本身。
 
 ### 5. Cloudflare Workflows：边缘无服务器长休眠工作流
 
@@ -326,10 +530,10 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 | 引擎 / 方案 | 核心持久机制 | 宿主崩溃自动拉起 | 额外基础设施负担 | 最契合的 Agent 场景 | 明显短板与避坑点 |
 |---|---|---|---|---|---|
 | **自建事件日志 + 幂等表**（如 `event-store.ts` + `durable-runner.ts` 接 Postgres） | 业务数据库状态表 + 幂等账本 + 外部任务队列 | 需配合队列重试自行实现 | 极低（复用现有 DB） | 步数少、审批分支简单的内部业务 Agent | 随着定时超时、子工作流嵌套增多，会不知不觉重写半个 Temporal |
-| **LangGraph Checkpointers** [6] | 图节点边界状态快照 + `interrupt()` | **默认不自动拉起**（需配合外部调度或 Temporal 插件 [8]） | 低（Postgres/SQLite） | 已有 LangGraph 状态图、以人工中断交互为主的应用 | 别把“存了快照”误当成“进程崩了会自动续跑” |
-| **Temporal**（含 LangGraph 插件）[7][8] | 事件溯源历史 + 确定性重放 + Activity 隔离 | **原生强保证** | 高（独立集群或 Temporal Cloud） | 金融交易、跨天多步骤企业流程、大规模多语言调度 | 团队必须守住 Workflow 确定性规范，且初期运维门槛较高 |
-| **Restate** [9] | 日志化步骤重放 + Virtual Objects 单键串行 | **原生强保证** | 中低（单二进制 Rust 引擎） | 高并发多会话、频繁遭遇用户连发追问与审批竞态的在线 Agent | 社区体量较 Temporal 更年轻，需评估团队对新运行时的接受度 |
-| **DBOS** [10] | 复用现有 Postgres/SQLite 事务日志记录步骤 | **原生支持**（应用重启自动恢复） | 极低（嵌入式库，零新集群） | 已有成熟 Postgres 运维体系、拒绝新增中间件的后端团队 | 超高并发写入时易与主业务库争抢数据库 IOPS |
+| **LangGraph Checkpointers** [6] | 图超步（super-step）/ 节点边界状态快照 + `interrupt()` | **默认不自动拉起**（需配合外部调度或 Temporal 插件 [8]） | 低（Postgres/SQLite） | 已有 LangGraph 状态图、以人工中断交互为主的应用 | 别把“存了快照”误当成“进程崩了会自动续跑” |
+| **Temporal**（含 Python 公测 LangGraph 插件）[7][8] | 事件溯源历史 + 确定性重放 + Activity 隔离 | **原生强保证** | 高（独立集群或 Temporal Cloud） | 金融交易、跨天多步骤企业流程、大规模多语言调度 | 团队必须守住 Workflow 确定性规范，且初期运维门槛较高 |
+| **Restate** [9] | 日志化步骤重放 + Virtual Objects（独占处理器单键串行 / 共享处理器并发只读） | **原生强保证** | 中低（单二进制 Rust 引擎） | 高并发多会话、频繁遭遇用户连发追问与审批竞态的在线 Agent | 社区体量较 Temporal 更年轻，需评估团队对新运行时的接受度 |
+| **DBOS** [10] | 复用现有数据库事务日志记录步骤（TS SDK 用 Postgres；Python SDK 支持 Postgres/SQLite） | **原生支持**（应用重启自动恢复） | 极低（嵌入式库，零新集群） | 已有成熟 Postgres 运维体系、拒绝新增中间件的后端团队 | 超高并发写入时易与主业务库争抢数据库 IOPS |
 | **Cloudflare Workflows** [11] | 边缘持久 `step.do()` + 长周期 `step.waitForEvent()` | **原生托管** | 极低（全托管 Serverless） | 事件驱动、超长审批休眠、零服务器运维的边缘 AI 应用 | 强绑定 Cloudflare 生态，重型本地工具仍需外接独立沙箱 |
 
 ---
@@ -346,15 +550,15 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 ## 8.5 开源源码级对照：单会话 DAG 家谱树 × 多会话事件溯源控制面
 
-纸上谈兵容易显得抽象，把两类 2026 年极具代表性的开源实现摆在一起对比——**Pi**（`earendil-works/pi`，极简单会话 Agent Harness）[13] 与 **T3 Code**（`pingdotgg/t3code`，多 Provider 并发 Agent Control Plane）[14]——能把本章所有原则瞬间具象成可复用的架构蓝图：
+纸上谈兵容易显得抽象，把两类 2026 年极具代表性的开源实现摆在一起对比——**Pi**（`earendil-works/pi`，commit `cb45898`，极简单会话 Agent Harness）[13] 与 **T3 Code**（`pingdotgg/t3code`，commit `42444929`，多 Provider 并发 Agent Control Plane）[14]——能把本章所有原则瞬间具象成可复用的架构蓝图：
 
 1. **单会话持久化用「树形 JSONL」，多会话控制面用「事件溯源 + Outbox」**
-   - 在单会话 Harness（Pi）里，整段会话被存成只追加、不原地修改的 **DAG 树形 JSONL**（每条记录带 `id` 与 `parentId`）：用户分叉重试、做上下文压缩、甚至隐藏出错的一轮，都只需向文件尾追加新节点，发给模型前再按当前叶节点动态投影出干净消息流 [13]。
-   - 在多会话 Control Plane（T3 Code）里，核心采用经典的 **Event Sourcing + Transactional Outbox** 劈开“记账”与“干脏活”：纯内存决策器完成裁决后，在单个 SQLite 事务内原子写入幂等回执、事件、投影与 Outbox 任务；同时将副作用清晰分为两类——崩溃后即失效的**进程绑定副作用**（如活跃子进程流）与崩溃后可安全重排的**可重放副作用**，避免重启时产生幽灵操作 [14]。
+   - 在单会话 Harness（Pi，commit `cb45898`）里，整段会话被存成只追加、不原地修改的 **DAG 树形 JSONL**（每条记录带 `id` 与 `parentId`）：用户分叉重试、做上下文压缩、甚至隐藏出错的一轮，都只需向文件尾追加新节点，发给模型前再按当前叶节点动态投影出干净消息流 [13]。
+   - 在多会话 Control Plane（T3 Code，commit `42444929`）里，核心采用经典的 **SQLite Event Sourcing + Transactional Outbox** 劈开“记账”与“干脏活”：纯内存决策器完成裁决后，在单个 SQLite 事务内原子写入幂等回执、事件、投影与 Outbox 任务；同时将副作用清晰分为两类——崩溃后即失效的**进程绑定副作用**（如活跃子进程流）与崩溃后可安全重排的**可重放副作用**，避免重启时产生幽灵操作 [14]。
 2. **回滚铁律：Provider-First（先回滚对话记忆，再还原磁盘快照）**
-   - 如果用户要把一次跑歪的 Coding Agent 会话回退到 3 步之前，顺序千万不能反。先还原磁盘文件再回滚 Agent 会话时，一旦第二步失败，就会酿成“磁盘已经退回旧代码、模型脑子里还记着新修改”的时空错乱。T3 Code 采用 **Provider-First 回滚顺序**（先回滚 Provider 线程记忆，再恢复借助独立 `GIT_INDEX_FILE` 写入隐藏 Git Ref、不污染用户暂存区的快照），并配合路径包含级读写锁防止重叠工作区并发踩踏 [14]。
+   - 如果用户要把一次跑歪的 Coding Agent 会话回退到 3 步之前，顺序千万不能反。先还原磁盘文件再回滚 Agent 会话时，一旦第二步失败，就会酿成“磁盘已经退回旧代码、模型脑子里还记着新修改”的时空错乱。T3 Code（`apps/server/src/vcs/GitVcsDriver.ts`）采用 **Provider-First 回滚顺序**——先回滚 Provider 线程记忆，再恢复隐藏 Git Ref 检查点快照（通过隔离 `GIT_INDEX_FILE` 依次执行 `write-tree` + `commit-tree` + `update-ref` 写入隐藏 Ref，完全不污染用户暂存区与提交历史），并配合路径包含级读写锁防止重叠工作区并发踩踏 [14]。
 3. **高频流式输出与远程控制的工程底线**
-   - **子进程 JSONL 分帧避坑**：控制面通过 stdio 管道驱动 Harness 子进程时，切忌直接套用 Node 原生 `readline`——它默认把合法的 Unicode 行分隔符 `U+2028` / `U+2029` 当成换行切碎一条完整 JSON 帧；Pi 与 T3 Code 均刻意手写严格按 `\n` 切分的 LF-JSONL 分帧器 [13][14]。
+   - **子进程 JSONL 分帧避坑**：控制面通过 stdio 管道驱动 Harness 子进程时，切忌直接套用 Node 原生 `readline`——它默认把合法的 Unicode 行分隔符 `U+2028` / `U+2029` 当成换行切碎一条完整 JSON 帧；Pi（参见 `packages/coding-agent/test/rpc-jsonl.test.ts` 的专项分帧测试）与 T3 Code 均刻意实现严格按 `\n` 切分的 LF-JSONL 分帧器 [13][14]。
    - **旁路数据库 + 背压熔断**：当多个并发 Agent 疯狂吐出构建日志与 Markdown Token 时，实时终端输出流应**彻底旁路关系型数据库**，在内存里做短窗口合并（Coalescing）并对慢客户端设置硬字节上限熔断，防止单个卡顿的前端把整个控制面拖到 OOM [14]。
    - **控制面与数据面分离**：若提供手机/Web 远程控制本地开发机上的 Agent，应把控制发现面与加密数据通道（如 WireGuard / Tailscale 或按需隧道）解耦，避免让中心转发服务器替所有用户中转海量终端输出与代码 Diff 流量 [14]。
 
@@ -364,7 +568,7 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 ## 本章参考与出处
 
-[1] Shunyu Yao et al. (2024-06-17). *τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains*. https://arxiv.org/abs/2406.12045 — 提出衡量连续多次工具交互一致性的 `pass^k` 指标，揭示多步任务中可靠性呈乘性衰减的本质。
+[1] Shunyu Yao et al. (2024-06-17). *τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains*. https://arxiv.org/abs/2406.12045 — 提出衡量同一多轮工具交互任务在独立重复 $k$ 次试验中全部成功概率的 `pass^k` 指标，揭示 Agent 重复执行一致性的衰减问题。
 
 [2] Anthropic (2026). *Demystifying evals for AI agents*. https://www.anthropic.com/research/demystifying-evals-for-ai-agents — 总结 Agent 评测方法论，指出需结合 `pass@k` 与 `pass^k` 刻画随机性与连续执行稳定性。
 
@@ -378,16 +582,16 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 [7] Temporal. *Durable Execution Engine & TypeScript SDK*. https://github.com/temporalio/temporal & https://github.com/temporalio/sdk-typescript — 基于事件溯源历史、确定性重放与 Activity 隔离的企业级持久执行引擎。
 
-[8] Temporal (updated 2026-11-23). *LangGraph integration — Temporal Python SDK Documentation*. https://docs.temporal.io/develop/python/integrations/langgraph — 官方 `temporalio-langgraph` 插件文档，支持将 LangGraph `StateGraph` 与 Functional API 节点包装为具备自动重试、超时与崩溃恢复能力的 Temporal Activity。
+[8] Temporal (updated 2026-11-23). *LangGraph integration — Temporal Python SDK Documentation*. https://docs.temporal.io/develop/python/integrations/langgraph — 官方 Python SDK 公测集成插件 `temporalio-langgraph` 文档，支持将 LangGraph `StateGraph` 与 Functional API 节点包装为具备自动重试、超时与崩溃恢复能力的 Temporal Activity。
 
-[9] Restate. *Durable Execution with Virtual Objects*. https://github.com/restatedev/restate — 基于单二进制 Rust 引擎与 Virtual Objects Actor 模型实现单键串行并发控制与日志化持久执行。
+[9] Restate. *Durable Execution with Virtual Objects*. https://github.com/restatedev/restate — 基于单二进制 Rust 引擎与 Virtual Objects Actor 模型实现日志化持久执行，通过独占处理器提供单键串行并发控制、共享处理器支持并发只读查询。
 
-[10] DBOS. *Transactional Durable Execution on Postgres/SQLite*. https://github.com/dbos-inc/dbos-transact-ts — 直接依托现有 PostgreSQL/SQLite 事务日志记录检查点，无需额外部署独立编排集群即可获得崩溃恢复。
+[10] DBOS. *Transactional Durable Execution (`dbos-transact-ts`)*. https://github.com/dbos-inc/dbos-transact-ts — 以嵌入式库复用现有数据库事务日志记录检查点，无需部署独立编排集群（TypeScript SDK 使用 PostgreSQL 作为系统库，Python `dbos-transact` 支持 PostgreSQL 与 SQLite）。
 
 [11] Cloudflare (updated 2026-11-30). *Cloudflare Workflows Documentation*. https://developers.cloudflare.com/workflows/ — 运行于 Cloudflare Workers 的边缘持久工作流文档，提供 `step.do()` 自动重试步骤与跨小时/跨周休眠的 `step.waitForEvent()` 原语。
 
 [12] Model Context Protocol Specification (`2026-07-28`). https://modelcontextprotocol.io/specification/2026-07-28 — 2026-07-28 版推进无状态 Streamable HTTP 与异步任务扩展（`io.modelcontextprotocol/tasks`），天然契合无状态 Harness Worker 与 Control Plane 的水平解耦。
 
-[13] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`)*. https://github.com/earendil-works/pi — 开源极简 Agent Harness，支撑第 8.5 节关于单会话 DAG 树形 JSONL 持久化与纯 LF-JSONL 管道分帧的源码级对照。
+[13] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`, commit `cb45898`)*. https://github.com/earendil-works/pi — 开源极简 Agent Harness，支撑第 8.5 节关于单会话 DAG 树形 JSONL 持久化与严格 LF-JSONL 管道分帧（`packages/coding-agent/test/rpc-jsonl.test.ts`）的源码级对照。
 
-[14] Ping Labs. *T3 Code (`pingdotgg/t3code`)*. https://github.com/pingdotgg/t3code — 开源多 Provider Agent Control Plane，支撑第 8.5 节关于 SQLite 事件溯源、Transactional Outbox、隐藏 Git Ref 快照、Provider-First 回滚及流式背压熔断的源码级对照。
+[14] Ping Labs. *T3 Code (`pingdotgg/t3code`, commit `42444929`)*. https://github.com/pingdotgg/t3code — 开源多 Provider Agent Control Plane，支撑第 8.5 节关于 SQLite 事件溯源、Transactional Outbox、借助隔离 `GIT_INDEX_FILE` + `write-tree` + `commit-tree` + `update-ref` 写入隐藏 Git Ref 检查点（`apps/server/src/vcs/GitVcsDriver.ts`）、Provider-First 回滚及流式背压熔断的源码级对照。

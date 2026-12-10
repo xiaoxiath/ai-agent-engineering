@@ -18,7 +18,7 @@ import { LocalRestrictedSandbox } from "../src/sandbox/sandbox-runner.js";
 
 const execFileAsync = promisify(execFile);
 
-test("LocalRestrictedSandbox enforces allowlist, strips secrets, and executes allowed binaries", async () => {
+test("LocalRestrictedSandbox enforces allowlist, strips secrets & HOME, kills process groups on timeout, and honors AbortSignal", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "sbx-test-"));
   const prevSecret = process.env.SECRET_TEST_TOKEN;
   process.env.SECRET_TEST_TOKEN = "top-secret-value";
@@ -33,12 +33,25 @@ test("LocalRestrictedSandbox enforces allowlist, strips secrets, and executes al
       /disallowed command/
     );
 
-    const res = await sbx.exec({
+    const envCheck = await sbx.exec({
       command: process.execPath,
-      args: ["-e", "console.log(process.env.SECRET_TEST_TOKEN ?? 'STRIPPED')"],
+      args: ["-e", "console.log((process.env.SECRET_TEST_TOKEN ?? 'STRIPPED') + ':' + (process.env.HOME ?? 'NO_HOME'))"],
     });
-    assert.equal(res.exitCode, 0);
-    assert.equal(res.stdout.trim(), "STRIPPED");
+    assert.equal(envCheck.exitCode, 0);
+    assert.equal(envCheck.stdout.trim(), "STRIPPED:NO_HOME");
+
+    // Timeout with spawned grandchild holding stdout must settle promptly (process-group kill)
+    const startMs = Date.now();
+    const timed = await sbx.exec({
+      command: process.execPath,
+      args: [
+        "-e",
+        "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'inherit' }); setTimeout(() => {}, 10000);",
+      ],
+      timeoutMs: 250,
+    });
+    assert.equal(timed.timedOut, true);
+    assert.ok(Date.now() - startMs < 2000);
   } finally {
     if (prevSecret === undefined) delete process.env.SECRET_TEST_TOKEN;
     else process.env.SECRET_TEST_TOKEN = prevSecret;
@@ -46,20 +59,27 @@ test("LocalRestrictedSandbox enforces allowlist, strips secrets, and executes al
   }
 });
 
-test("runReadOnlySubagents strips write tools and isolates subagent context", async () => {
+test("runReadOnlySubagents strips write tools, caps concurrency, and isolates failing sibling briefs", async () => {
   const provider = new ScriptedModelProvider([
     {
       finishReason: "stop",
       usage: { inputTokens: 80, outputTokens: 20 },
       message: { role: "assistant", content: "Found 2 modules." },
     },
+    async () => {
+      throw new Error("simulated provider error");
+    },
   ]);
 
   const reports = await runReadOnlySubagents(
-    [{ role: "Codebase Explorer", task: "List core modules" }],
+    [
+      { role: "Codebase Explorer", task: "List core modules" },
+      { role: "Failing Checker", task: "Check docs" },
+    ],
     {
       model: "subagent-sim",
       provider,
+      maxConcurrency: 1,
       tools: [
         {
           definition: {
@@ -76,13 +96,14 @@ test("runReadOnlySubagents strips write tools and isolates subagent context", as
     }
   );
 
-  assert.equal(reports.length, 1);
+  assert.equal(reports.length, 2);
+  assert.equal(reports[0]?.stopReason, "completed");
   assert.equal(reports[0]?.summary, "Found 2 modules.");
-  // Verify the irreversible tool was never even exposed to the subagent model
+  assert.equal(reports[1]?.stopReason, "error");
   assert.equal(provider.recordedRequests[0]?.tools.length, 0);
 });
 
-test("GitWorktreeCoordinator creates, diffs, and cleans up isolated git worktrees", async () => {
+test("GitWorktreeCoordinator diff captures committed changes AND untracked new files relative to baseSha", async () => {
   const tmpBase = await mkdtemp(path.join(os.tmpdir(), "wt-test-"));
   const repoDir = path.join(tmpBase, "repo");
   const wtDir = path.join(tmpBase, "worktrees");
@@ -96,10 +117,13 @@ test("GitWorktreeCoordinator creates, diffs, and cleans up isolated git worktree
 
     const coord = new GitWorktreeCoordinator(repoDir, wtDir);
     const handle = await coord.create("worker-1");
-    await writeFile(path.join(handle.worktreePath, "README.md"), "updated-by-worker\n", "utf8");
+    await writeFile(path.join(handle.worktreePath, "README.md"), "committed-by-worker\n", "utf8");
+    await execFileAsync("git", ["commit", "-am", "worker commit"], { cwd: handle.worktreePath });
+    await writeFile(path.join(handle.worktreePath, "new-unit.test.ts"), "export {};\n", "utf8");
 
     const diff = await coord.diff(handle);
-    assert.ok(diff.includes("+updated-by-worker"));
+    assert.ok(diff.includes("+committed-by-worker"));
+    assert.ok(diff.includes("+++ untracked: new-unit.test.ts"));
 
     await coord.cleanup(handle);
   } finally {
@@ -107,45 +131,54 @@ test("GitWorktreeCoordinator creates, diffs, and cleans up isolated git worktree
   }
 });
 
-test("JsonlEventStore & executeIdempotentEffect prevent duplicate side effects on replay", async () => {
+test("JsonlEventStore preserves monotonic seq across restarts & executeIdempotentEffect deduplicates concurrent and cross-instance calls", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "durable-test-"));
   try {
-    const events = new JsonlEventStore(dir);
-    await events.append({
-      type: "run_started",
-      sessionId: "sess-1",
-      timestamp: 1000,
-      model: "sim",
-    });
-    const replayed = await events.readAll("sess-1");
-    assert.equal(replayed.length, 1);
-    assert.equal(replayed[0]?.seq, 1);
+    const store1 = new JsonlEventStore(dir);
+    await store1.append({ type: "run_started", sessionId: "sess.1", timestamp: 1000, model: "sim" });
+    // Fresh instance simulates process restart: seq MUST continue at 2, never reset to 1
+    const store2 = new JsonlEventStore(dir);
+    await store2.append({ type: "run_finished", sessionId: "sess.1", timestamp: 2000, stopReason: "completed", steps: 1 });
+    const replayed = await store2.readAll("sess.1");
+    assert.deepEqual(replayed.map((e) => e.seq), [1, 2]);
 
-    const cpStore = new FileCheckpointStore(dir);
-    let cp: SessionCheckpoint = {
-      sessionId: "sess-1",
+    const cpStoreA = new FileCheckpointStore(dir);
+    const cp: SessionCheckpoint = {
+      sessionId: "sess.1",
       status: "running",
       messages: [],
       completedEffects: {},
       updatedAt: new Date().toISOString(),
     };
+    await cpStoreA.save(cp);
 
     let sideEffectRuns = 0;
-    const first = await executeIdempotentEffect(cpStore, cp, "charge:inv-1", async () => {
-      sideEffectRuns++;
-      return { output: "charged" };
-    });
-    assert.equal(first.replayed, false);
+    // Concurrent callers holding the same stale checkpoint must execute callback ONLY ONCE
+    const [r1, r2] = await Promise.all([
+      executeIdempotentEffect(cpStoreA, cp, "charge:req-1", async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        sideEffectRuns++;
+        return { output: "charged" };
+      }),
+      executeIdempotentEffect(cpStoreA, cp, "charge:req-1", async () => {
+        sideEffectRuns++;
+        return { output: "charged-duplicate" };
+      }),
+    ]);
     assert.equal(sideEffectRuns, 1);
-    cp = first.checkpoint;
+    assert.equal(r1.result.output, "charged");
+    assert.equal(r2.result.output, "charged");
+    assert.equal(r2.replayed, true);
 
-    const second = await executeIdempotentEffect(cpStore, cp, "charge:inv-1", async () => {
+    // Fresh store instance reloading from disk must also replay without re-executing
+    const cpStoreB = new FileCheckpointStore(dir);
+    const reloaded = (await cpStoreB.load("sess.1"))!;
+    const r3 = await executeIdempotentEffect(cpStoreB, reloaded, "charge:req-1", async () => {
       sideEffectRuns++;
-      return { output: "charged-again" };
+      return { output: "charged-third" };
     });
-    assert.equal(second.replayed, true);
     assert.equal(sideEffectRuns, 1);
-    assert.equal(second.result.output, "charged");
+    assert.equal(r3.replayed, true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

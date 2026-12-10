@@ -10,11 +10,11 @@
 
 现代 Agent 执行循环的思想源头，可以追溯到 Shunyu Yao 等人在 2022 年提出的 **ReAct（Reasoning + Acting）** 范式 [1]。在 ReAct 之前，链式思考（Chain-of-Thought）擅长内部推理却容易脱离事实产生幻觉，纯行动代理能与环境交互却缺少长程规划。ReAct 将显式推理轨迹（Thought）、工具动作（Action）与环境返回（Observation）交错写入同一段上下文，让模型一边看真实世界反馈、一边修正下一步计划。
 
-2022 年实现 ReAct 有一道明显的工程痛点：当时的模型只能输出纯文本，工程师不得不依赖提示词约定 `Action: Search[query]` 格式，再用脆弱的正则表达式从自由文本里抠出工具名与参数。模型只要多加一个冒号或漏掉一对中括号，解析器就会当场崩溃。
+2022 年 ReAct 论文的实验实现采用纯文本 Thought/Action/Observation 协议格式，存在一道明显的工程痛点：工程师不得不依赖提示词约定 `Action: Search[query]` 文本语法，再用脆弱的正则表达式从自由文本里抠出工具名与参数。模型只要多加一个冒号或漏掉一对中括号，解析器就会当场崩溃。
 
 今天的主流推理模型已经把 ReAct 范式原生内化到了协议与训练层，演化为**原生结构化 Tool-Calling 循环**：
 
-- 模型不再靠自由文本「假装」调工具，而是在响应体中直接返回结构化的 `toolCalls` 数组，每一项自带唯一 `id`、确定工具名 `name` 与 JSON 参数对象 `arguments`。
+- 模型不再靠自由文本「假装」调工具，而是通过厂商原生的结构化工具调用接口返回动作请求——在本书统一的 `ModelResponse` 契约中，这些请求被归一化为结构化的 `toolCalls` 数组，每一项自带唯一 `id`、确定工具名 `name` 与 JSON 参数对象 `arguments`。
 - 外部运行时按顺序执行工具，再把观测结果封装为 `role: "tool"` 且携带对应 `toolCallId` 的消息，严格追加到 `messages` 历史尾部，发起下一轮推理。
 
 可以借助一个直觉模型来理解这套内核：**把 Agent 循环看作一台经典 CPU 的取指—译码—执行回路（Fetch → Decode → Execute → Writeback）**——只是把确定性的算术逻辑单元换成了概率推理模型，把寄存器与内存总线换成了不断追加的 `messages` 列表。
@@ -32,131 +32,171 @@ flowchart TD
     START(["开始新一轮 step"]) --> ABORT{"AbortSignal 已触发?"}
     ABORT -->|"是"| END_ABORT(["StopReason: aborted"])
     ABORT -->|"否"| PRE_MODEL["执行 beforeModelCall Hook"]
-    PRE_MODEL -->|"返回 abortReason"| END_BUDGET(["StopReason: budget_exceeded"])
+    PRE_MODEL -->|"返回 abortReason"| END_HOOK(["StopReason: budget_exceeded / hook_aborted"])
     PRE_MODEL -->|"正常 / 返回压缩消息"| CALL_LLM["调用 provider.generate"]
-    CALL_LLM -->|"抛出致命异常"| END_ERR(["StopReason: error"])
+    CALL_LLM -->|"调用期间信号取消"| END_ABORT
+    CALL_LLM -->|"API 异常 / Hook 抛错"| END_ERR(["StopReason: error"])
     CALL_LLM -->|"返回 ModelResponse"| CHECK_TC{"toolCalls.length === 0?"}
-    CHECK_TC -->|"是（自然收口）"| END_OK(["StopReason: completed"])
+    CHECK_TC -->|"是 + finishReason=stop"| END_OK(["StopReason: completed"])
+    CHECK_TC -->|"是 + finishReason=length"| END_TRUNC(["StopReason: truncated"])
+    CHECK_TC -->|"是 + content_filter / error"| END_ERR
     CHECK_TC -->|"否"| DOOM{"连续重复签名 >= maxRepeated?"}
     DOOM -->|"是"| END_DOOM(["StopReason: doom_loop"])
-    DOOM -->|"否"| PRE_TOOL["逐个执行 preToolUse Hook"]
-    PRE_TOOL -->|"ask_human"| END_HITL(["StopReason: interrupted_for_approval"])
-    PRE_TOOL -->|"deny"| FEED_DENY["写入 POLICY_DENIED 工具消息"]
-    PRE_TOOL -->|"allow / modifiedArgs"| EXEC["查表执行工具并捕获异常"]
-    EXEC --> POST_TOOL["执行 postToolUse Hook 并追加观测"]
-    FEED_DENY --> NEXT{"已达 maxSteps?"}
-    POST_TOOL --> NEXT
+    DOOM -->|"否"| PHASE_A["Phase A：整批执行 preToolUse 预鉴权"]
+    PHASE_A -->|"任一调用 ask_human（零部分副作用）"| END_HITL(["StopReason: interrupted_for_approval"])
+    PHASE_A -->|"整批无审批挂起"| BATCH_ABORT{"Phase B 逐项执行：AbortSignal 已触发?"}
+    BATCH_ABORT -->|"是"| END_ABORT
+    BATCH_ABORT -->|"否"| CHECK_GUARD{"denied / rawArgumentsError /<br/>TOOL_NOT_FOUND / INVALID_ARGUMENTS?"}
+    CHECK_GUARD -->|"是（跳过 postToolUse）"| FEED_ERR["写入结构化错误 tool 消息"]
+    CHECK_GUARD -->|"通过"| EXEC["执行工具并默认截断输出"]
+    EXEC -->|"执行中信号取消"| END_ABORT
+    EXEC -->|"返回或捕获异常"| POST_TOOL["执行 postToolUse Hook 并追加 tool 消息"]
+    FEED_ERR --> MORE_BATCH{"当前批次还有待处理调用?"}
+    POST_TOOL --> MORE_BATCH
+    MORE_BATCH -->|"是"| BATCH_ABORT
+    MORE_BATCH -->|"否"| NEXT{"已达 maxSteps?"}
     NEXT -->|"否"| START
     NEXT -->|"是"| END_MAX(["StopReason: max_steps"])
 ```
 
-### 1. 稳定工具排序与延迟工具过滤：为 KV Cache 埋下伏笔
+### 1. 去重校验、码点确定性排序与延迟工具过滤：为 KV Cache 埋下伏笔
 
-进入循环之前，`runAgentLoop` 只做了两件看似不起眼、却直接影响账单与延迟的准备工作（`code-examples/src/core/agent-loop.ts`）：
+进入循环之前，`runAgentLoop` 先做三件看似不起眼、却直接决定正确性与账单的准备工作（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L66-L74)
+// code-examples/src/core/agent-loop.ts (L79-L91)
   const toolMap = new Map<string, RegisteredTool>();
   for (const t of config.tools) {
+    if (toolMap.has(t.definition.name)) {
+      throw new Error(`Duplicate tool registration: "${t.definition.name}"`);
+    }
     toolMap.set(t.definition.name, t);
   }
-  // Stable sorted definitions preserve KV Cache prefix across turns (Ch03).
+  // Code-point sorted definitions guarantee byte-identical prefix across locales/workers (Ch03).
   const activeDefinitions = [...config.tools]
     .filter((t) => !t.definition.deferred)
-    .sort((a, b) => a.definition.name.localeCompare(b.definition.name))
+    .sort((a, b) => compareCodePoint(a.definition.name, b.definition.name))
     .map((t) => t.definition);
+  const activeToolNames = activeDefinitions.map((d) => d.name);
 ```
 
-为什么要多此一举做一次字典序排序？Anthropic [3] 与 OpenAI [4] 的官方 Prompt Caching 机制，以及 Manus 团队公开的上下文工程实践 [5]，全都依赖**严格逐字节一致的静态前缀**。工具定义列表位于每轮请求的最前方；如果外部插件或 MCP 服务的加载顺序存在非确定性抖动，只要交换了两个工具的声明位置，整段前缀之后的 KV Cache 就会彻底失效，原本享受低价缓存读取（如 Anthropic 缓存命中仅需基准输入价的 0.1× [3]）的长上下文会被迫全价重算。
+这十三行代码同时守住了三条防线：
 
-同时，`.filter((t) => !t.definition.deferred)` 将标记为延迟加载的工具排除在常驻前缀之外，避免把几十上百个低频工具 Schema 一次性塞进每轮请求（第 3 章将展开前缀稳定守卫，第 4 章将展开延迟工具发现）。
+- **入口即拒绝重名工具**：遇到重复注册的 `t.definition.name` 直接抛出配置异常，避免后注册的同名工具静默覆盖前者造成隐蔽越权或行为漂移。
+- **使用 Unicode 码点排序（`compareCodePoint`），而非受区域设置影响的 `localeCompare`**：Anthropic [3] 与 OpenAI [4] 的官方 Prompt Caching 机制，以及 Manus 团队公开的上下文工程实践 [5]，全都依赖**严格逐字节一致的静态前缀**。工具定义列表位于每轮请求的最前方；如果用 `localeCompare`，不同操作系统的 locale 规则（大小写、下划线、连字符排序差异）就可能让两台容器拼出不同顺序，导致整段前缀之后的 KV Cache 失效（如 Anthropic 缓存命中仅需基准输入价的 0.1× [3]）。基于码点大小比较的 `compareCodePoint` 保证跨宿主机、跨 Worker 逐字节一致。
+- **隔离延迟工具并缓存活跃工具名单**：`.filter((t) => !t.definition.deferred)` 将标记为延迟加载的工具排除在常驻前缀之外，同时单独提取 `activeToolNames`，避免后续报错提示把几百个延迟工具名称一股脑泄漏进上下文（第 3 章将展开前缀稳定守卫，第 4 章将展开延迟工具发现）。
 
-### 2. 主循环骨架、协同取消与自然终止
+### 2. 主循环骨架、全链路协同取消与生命周期兜底
 
-看主循环的前半段（`code-examples/src/core/agent-loop.ts`）：
+整个主循环（`L136–L427`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 L114–L124 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。看主循环的前半段（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L118-L155)
-  for (let step = 1; step <= maxSteps; step++) {
-    if (config.signal?.aborted) {
-      return finish("aborted", "", "Run aborted by caller signal");
-    }
-    steps = step;
-
-    await bus.emit({
-      type: "step_started",
-      sessionId,
-      step,
-      timestamp: Date.now(),
-    });
-
-    if (config.hooks?.beforeModelCall) {
-      const pre = await config.hooks.beforeModelCall({ sessionId, step, messages });
-      if (pre.abortReason) {
-        return finish("budget_exceeded", "", pre.abortReason);
+// code-examples/src/core/agent-loop.ts (L145-L189)
+    for (let step = 1; step <= maxSteps; step++) {
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted by caller signal");
       }
-      if (pre.messages) {
-        messages = [...pre.messages];
-      }
-    }
+      steps = step;
 
-    let response;
-    try {
-      response = await config.provider.generate(
-        {
-          model: config.model,
-          systemPrompt: config.systemPrompt,
-          messages,
-          tools: activeDefinitions,
-        },
-        config.signal
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return finish("error", "", `Model invocation failed: ${msg}`);
-    }
+      await safeEmit({
+        type: "step_started",
+        sessionId,
+        step,
+        timestamp: Date.now(),
+      });
+
+      if (config.hooks?.beforeModelCall) {
+        const pre = await config.hooks.beforeModelCall({ sessionId, step, messages });
+        if (pre.abortReason) {
+          return finish(pre.stopReason ?? "hook_aborted", "", pre.abortReason);
+        }
+        if (pre.messages) {
+          messages = [...pre.messages];
+        }
+      }
+
+      let response;
+      try {
+        response = await config.provider.generate(
+          {
+            model: config.model,
+            systemPrompt: config.systemPrompt,
+            messages,
+            tools: activeDefinitions,
+          },
+          config.signal
+        );
+      } catch (err) {
+        if (config.signal?.aborted) {
+          return finish("aborted", "", "Model invocation aborted by caller signal");
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        return finish("error", "", `Model invocation failed: ${msg}`);
+      }
+
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted after model response");
+      }
 ```
 
 这里有三处必须养成的肌肉记忆：
 
 - **显式上界 `for (let step = 1; step <= maxSteps; step++)`**：永远不要写裸 `while (true)`。代码中默认 `maxSteps = 12` 属于**工程经验**基线——简单客服查询可以收紧到 5–8 步，复杂多文件编码任务可放宽至 30–50 步，但无论如何必须存在硬天花板。
-- **全链路透传 `AbortSignal`**：取消信号不仅在每轮开头被检查，还会向下透传给 `provider.generate`（取消进行中的 HTTP 流）和 `registered.execute`（终止运行中的子进程或沙箱命令），彻底根治开篇事故中的「无头僵尸 Agent」。
-- **`beforeModelCall` 站在推理前哨**：预算检查与上下文压缩无需侵入循环正文，只要在这里返回 `abortReason`（立刻以 `budget_exceeded` 停机）或返回压缩后的 `messages` 数组即可生效。
+- **跨所有异步边界检查并透传 `AbortSignal`**：取消信号不仅在每轮入口（L146）、模型调用异常捕获分支内（L180，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（L187）被检查，还在 Phase B 批次内每次工具调用前（L300）、工具执行异常捕获分支内（L375）以及外层 `catch`（L422）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（L177、L372），彻底根治开篇事故中的「无头僵尸 Agent」。
+- **`beforeModelCall` 区分自定义中止原因**：预算检查、合规风控与上下文压缩无需侵入循环正文。`BeforeModelCallResult` 允许 Hook 在返回 `abortReason` 时显式声明 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认 `"hook_aborted"`），避免把非预算类的业务/策略中止全都错误归咎为预算耗尽。
 
-### 3. 自然终止与 Doom-Loop 哈希签名守卫
+### 3. 精准终态判定与 Doom-Loop 哈希签名守卫
 
 收到模型响应并累加 `totalUsage`、将助手消息追加进 `messages` 后，循环紧接着做两道裁决（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L176-L195)
-    // Natural completion: no tool calls requested
-    if (toolCalls.length === 0) {
-      return finish("completed", response.message.content);
-    }
-
-    // Doom-loop guard: identical consecutive tool calls indicate a stuck model
-    const sig = signatureOf(toolCalls);
-    if (sig === lastSignature) {
-      repeatCount++;
-      if (repeatCount >= maxRepeated) {
-        return finish(
-          "doom_loop",
-          response.message.content,
-          `Detected identical tool call sequence repeated ${repeatCount} times`
-        );
+// code-examples/src/core/agent-loop.ts (L211-L244)
+      // Terminal non-tool outcomes: distinguish normal stop from truncation/error
+      if (toolCalls.length === 0) {
+        if (response.finishReason === "length") {
+          return finish(
+            "truncated",
+            response.message.content,
+            "Model output was truncated by maxTokens limit (finishReason=length)"
+          );
+        }
+        if (response.finishReason === "content_filter" || response.finishReason === "error") {
+          return finish(
+            "error",
+            response.message.content,
+            `Model terminated abnormally (finishReason=${response.finishReason})`
+          );
+        }
+        return finish("completed", response.message.content);
       }
-    } else {
-      lastSignature = sig;
-      repeatCount = 1;
-    }
+
+      // Doom-loop guard: identical consecutive tool calls indicate a stuck model
+      const sig = signatureOf(toolCalls);
+      if (sig === lastSignature) {
+        repeatCount++;
+        if (repeatCount >= maxRepeated) {
+          return finish(
+            "doom_loop",
+            response.message.content,
+            `Detected identical tool call sequence repeated ${repeatCount} times`
+          );
+        }
+      } else {
+        lastSignature = sig;
+        repeatCount = 1;
+      }
 ```
 
-自然终止的判据非常干净：**当 `toolCalls.length === 0` 时，说明模型选择直接向用户输出结论而非继续探索，循环以 `completed` 正常收口**——不再需要解析脆弱的 `"FINAL ANSWER:"` 魔术字符串。
+这里修复了一个生产中极易被忽视的「假成功」隐患：当 `toolCalls.length === 0` 时，不能闭着眼睛一律返回 `completed`——如果模型是因为触及 `maxTokens` 上限被硬截断（`finishReason === "length"`），必须返回专属终态 **`"truncated"`**；如果触发内容安全拦截或上游异常（`finishReason === "content_filter"` 或 `"error"`），必须返回 **`"error"`**；只有正常收口才返回 `"completed"`，彻底告别解析脆弱的 `"FINAL ANSWER:"` 魔术字符串，也绝不把半截废话当成成功结果交付给下游。
 
-而如果模型持续发起工具调用，就必须经过 **Doom-Loop（死循环）守卫**。现实里模型经常卡在同一个报错上：连续三轮用完全相同的参数调用同一个工具，期望出现不同结果。为了精准捕获这种空转，`signatureOf` 先对嵌套参数键做递归字典序归一化，再计算 SHA-256 指纹（`code-examples/src/core/agent-loop.ts`）：
+而如果模型持续发起工具调用，就必须经过 **Doom-Loop（死循环）守卫**。现实里模型经常卡在同一个报错上：连续三轮用完全相同的参数调用同一个工具，期望出现不同结果。为了精准捕获这种空转，`signatureOf` 先用确定性的 `compareCodePoint` 对嵌套参数键做递归码点归一化，再计算 SHA-256 指纹（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L37-L55)
+// code-examples/src/core/agent-loop.ts (L45-L67)
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function signatureOf(toolCalls: readonly ToolCall[]): string {
   const normalized = toolCalls.map((c) => ({
     name: c.name,
@@ -169,7 +209,7 @@ function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    for (const key of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
       out[key] = sortKeys((value as Record<string, unknown>)[key]);
     }
     return out;
@@ -178,23 +218,88 @@ function sortKeys(value: unknown): unknown {
 }
 ```
 
-为什么要先 `sortKeys` 再哈希？因为 JSON 对象在语义上无序，模型第 1 轮输出 `{"path":"a.ts","line":10}`、第 2 轮输出 `{"line":10,"path":"a.ts"}` 时，直接 `JSON.stringify` 会得到两个不同字符串从而漏检；递归排序后两者生成完全一致的 16 位十六进制签名，连续命中 `maxRepeated`（默认 3 次，属**工程经验**值）即立刻熔断。
+为什么要先 `sortKeys` 再哈希？因为 JSON 对象在语义上无序，模型第 1 轮输出 `{"path":"a.ts","line":10}`、第 2 轮输出 `{"line":10,"path":"a.ts"}` 时，直接 `JSON.stringify` 会得到两个不同字符串从而漏检；递归按码点排序后两者生成完全一致的 16 位十六进制签名，连续命中 `maxRepeated`（默认 3 次，属**工程经验**值）即立刻熔断。
 
 **Doom-Loop 哈希守卫的失效边界**：精准签名检测几乎零开销，但它只能抓住「连续完全相同」的卡死。如果模型陷入**周期振荡**（第 1 轮查 `page=1`、第 2 轮查 `page=2`、第 3 轮又查 `page=1`），或者每次在参数里微调一个无关空格，相邻两轮签名就不相等。因此哈希守卫只是第一道快速保险丝，生产环境必须把它与 `maxSteps` 上限、Token 预算钩子（第 11 章）以及更宽窗口的历史重复检测组合使用。
 
-### 4. 七态显式 `StopReason` 契约
+### 4. 两阶段批处理：Phase A 整批预鉴权与 Phase B 顺序执行
 
-无论从哪条出口离开 `runAgentLoop`，`finish()` 都会先发射 `run_finished` 事件，再返回带明确 `stopReason` 的 `AgentRunResult`（定义见 `code-examples/src/core/types.ts`）：
+现代模型常在一轮回复中同时发出多个工具调用（例如同时请求 `write_file` 与 `send_email`）。如果按「鉴权一个、执行一个」的朴素写法逐个处理，就会撞上一场典型的部分副作用事故：第一个 `write_file` 已经改写磁盘，紧接着第二个 `send_email` 触发人工审批（`ask_human`）导致循环中断，整批操作只执行了一半，既难回滚又难重放。
+
+因此 `runAgentLoop` 把批次处理严格拆为两个阶段——**Phase A 先对整批调用跑完 `preToolUse` 预鉴权（不产生任何外部副作用）**，确认整批无需人工挂起后，再进入 **Phase B 顺序执行**：
+
+```typescript
+// code-examples/src/core/agent-loop.ts (L246-L296)
+      // Phase A: Pre-authorize all tool calls in this batch BEFORE running any side effects
+      // so `interrupted_for_approval` leaves zero partial side effects within the batch.
+      const prepared: Array<
+        | { readonly kind: "execute"; readonly call: ToolCall }
+        | { readonly kind: "denied"; readonly call: ToolCall; readonly reason: string }
+      > = [];
+
+      for (const call of toolCalls) {
+        if (config.hooks?.preToolUse) {
+          const decision = await config.hooks.preToolUse({
+            sessionId,
+            step,
+            toolCall: call,
+            messages,
+          });
+
+          if (decision.action === "ask_human") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: call,
+              reason: decision.reason,
+              requiresApproval: true,
+            });
+            return finish("interrupted_for_approval", "", decision.reason);
+          }
+
+          if (decision.action === "deny") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: call,
+              reason: decision.reason,
+              requiresApproval: false,
+            });
+            prepared.push({ kind: "denied", call, reason: decision.reason });
+            continue;
+          }
+
+          const effectiveCall = decision.modifiedArgs
+            ? { ...call, arguments: decision.modifiedArgs }
+            : call;
+          prepared.push({ kind: "execute", call: effectiveCall });
+        } else {
+          prepared.push({ kind: "execute", call });
+        }
+      }
+```
+
+只要批次中**任意一个调用**触发 `ask_human`，循环在 Phase A 就立刻以 `interrupted_for_approval` 退出，保证该批次在外部世界留下**零部分副作用**。需要特别注意一条面向真实模型 API 的恢复协议约束：由于 L196 已经把包含完整 `toolCalls` 数组的助手消息写入了 `messages`，后续对接 OpenAI / Anthropic 等真实接口恢复会话时，Control Plane（第 8 章）必须把审批通过后执行的结果（或拒绝原因）与该助手消息里的每一个 `toolCalls` ID 一一配对补齐 `role: "tool"` 消息，绝不能留出悬空未闭合的 `tool_call_id`。
+
+### 5. 九态显式 `StopReason` 契约
+
+无论从哪条出口离开 `runAgentLoop`，`finish()` 都会先发射 `run_finished` 事件，再返回带明确 `stopReason` 的 `AgentRunResult`（定义见 `code-examples/src/core/types.ts` L112–L121）：
 
 | `StopReason` | 触发条件 | 历史上下文状态 | 上层 Control Plane 应如何处理 |
 |---|---|---|---|
-| `completed` | 模型返回 `toolCalls.length === 0` | 完整包含最终答复 | 向用户交付结果，归档会话 |
+| `completed` | `toolCalls.length === 0` 且 `finishReason === "stop"` | 完整包含最终答复 | 向用户交付结果，归档会话 |
+| `truncated` | `toolCalls.length === 0` 且 `finishReason === "length"` | 保留被 `maxTokens` 截断的半截回复 | 绝不判作成功；触发续写、放宽输出上限或告警人工复核 |
 | `max_steps` | 跑完 `maxSteps` 仍未自然终止 | 保留已执行步骤的全部消息 | 提示任务未收敛，允许用户追加步数或人工接管 |
 | `doom_loop` | 相同工具调用签名连续重复达阈值 | 保留卡死前的上下文与重复次数说明 | 熔断止损，记录异常样本用于优化工具描述或提示词 |
-| `budget_exceeded` | `beforeModelCall` 返回 `abortReason` | 停在本次推理发起之前 | 触发配额提示或降级路由，不产生超额 API 调用 |
-| `interrupted_for_approval` | `preToolUse` 返回 `ask_human` | 停在待审批工具执行之前，**未产生副作用** | 持久化检查点并推送审批单，获批后再恢复（第 8、14 章） |
-| `aborted` | 外部 `AbortSignal` 触发 | 停在当前步边界或取消点 | 清理临时资源，向前端确认已停止 |
-| `error` | `provider.generate` 抛出致命异常 | 保留出错前的所有历史步 | 执行指数退避重试、切换备用供应商或触发值班告警 |
+| `budget_exceeded` | `beforeModelCall` 返回 `abortReason` 且 `stopReason === "budget_exceeded"` | 停在本次推理发起之前 | 触发配额提示或降级路由，不产生超额 API 调用 |
+| `hook_aborted` | `beforeModelCall` 返回 `abortReason`（默认或显式 `"hook_aborted"`） | 停在本次推理发起之前 | 按策略/业务自定义原因终止，与预算耗尽区分记账与告警 |
+| `interrupted_for_approval` | Phase A 中任一 `preToolUse` 返回 `ask_human` | 停在整批工具执行之前，**零部分副作用** | 持久化检查点并推送审批单，恢复时按助手 `toolCalls` ID 完整配对结果（第 8、14 章） |
+| `aborted` | 外部 `AbortSignal` 在步入口、推理中、批处理或工具执行期触发 | 停在当前取消检查点 | 清理临时资源，向前端确认已停止（永不误报为 `error`） |
+| `error` | 模型 API 失败、`finishReason` 为 `content_filter`/`error`，或 Hook/监听器抛错 | 保留出错前的所有历史步并闭合 `run_finished` | 执行指数退避重试、切换备用供应商或触发值班告警 |
 
 ---
 
@@ -208,28 +313,65 @@ function sortKeys(value: unknown): unknown {
 
 生产级 Harness 必须建立清晰的**两层错误分流**：
 
-### 第一层：可恢复的局部/语义错误 → 结构化喂回上下文
+### 第一层：可恢复的局部/语义错误 → 默认防错校验与结构化喂回
 
-观察 `code-examples/src/core/agent-loop.ts` 如何把策略拒绝（`deny`）、工具不存在与工具执行异常封装为 `role: "tool"` 且 `isError: true` 的消息回传模型（与紧邻其上的 L209–L220 形成鲜明对照——一旦 `preToolUse` 返回 `ask_human`，循环立刻调用 `finish("interrupted_for_approval", ...)` 冻结执行）：
+进入 Phase B 后，`runAgentLoop` 并不要求外层再额外包一层代理工具才能做防错——它在内核里**默认对每一次直接工具调用执行 Poka-Yoke 参数校验（`validateToolArgs`）与有界输出截断（`truncateToolOutput`）**。观察 `code-examples/src/core/agent-loop.ts` 如何把策略拒绝（`deny`）、畸形 JSON 参数（`rawArgumentsError`）、工具不存在（含误直接调用延迟工具）与 Schema 参数校验失败统统转为 `role: "tool"` 且 `isError: true` 的结构化消息回传模型（注意这些前置失败分支均直接 `continue`，**跳过 `postToolUse`**）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L222-L242)
-        if (decision.action === "deny") {
-          await bus.emit({
-            type: "tool_call_blocked",
-            sessionId,
-            step,
-            timestamp: Date.now(),
-            toolCall: call,
-            reason: decision.reason,
-            requiresApproval: false,
-          });
-          // Feed deterministic denial back to the model so it can adapt safely
+// code-examples/src/core/agent-loop.ts (L298-L355)
+      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation between each
+      for (const item of prepared) {
+        if (config.signal?.aborted) {
+          return finish("aborted", "", "Run aborted during tool execution batch");
+        }
+
+        if (item.kind === "denied") {
           messages.push({
             role: "tool",
-            toolCallId: call.id,
-            toolName: call.name,
-            content: `[POLICY_DENIED] ${decision.reason}`,
+            toolCallId: item.call.id,
+            toolName: item.call.name,
+            content: `[POLICY_DENIED] ${item.reason}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        const effectiveCall = item.call;
+        if (effectiveCall.rawArgumentsError) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[INVALID_ARGUMENTS] ${effectiveCall.rawArgumentsError}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        const registered = toolMap.get(effectiveCall.name);
+        if (!registered || registered.definition.deferred) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[TOOL_NOT_FOUND] Unknown tool "${effectiveCall.name}". Available: ${activeToolNames.join(
+              ", "
+            )}`,
+            isError: true,
+            provenance: "tool_output",
+          });
+          continue;
+        }
+
+        const validationError = validateToolArgs(registered.definition, effectiveCall.arguments);
+        if (validationError) {
+          messages.push({
+            role: "tool",
+            toolCallId: effectiveCall.id,
+            toolName: effectiveCall.name,
+            content: `[INVALID_ARGUMENTS] ${validationError}`,
             isError: true,
             provenance: "tool_output",
           });
@@ -237,46 +379,73 @@ function sortKeys(value: unknown): unknown {
         }
 ```
 
-当调用放行后，循环先查表再受控执行，任何缺失工具名或工具内部抛出的异常都会被转成模型可读的结构化反馈（`code-examples/src/core/agent-loop.ts`）：
+请留意其中三处精妙的工程细节：
+
+- **畸形 JSON 协议层容错（`rawArgumentsError`）**：上游模型偶尔吐出残缺 JSON 或非对象载荷时，`OpenAICompatibleProvider` 不会抛异常炸掉整次会话，而是把解析错误写进 `rawArgumentsError`，在这里转换成 `[INVALID_ARGUMENTS]` 喂回模型让它重新生成合法 JSON。
+- **仅暴露活跃工具的 `[TOOL_NOT_FOUND]`**：当工具不存在或属于尚未通过 `tool_search` 发现的 `deferred` 工具时，提示列表严格限定为 `activeToolNames`，绝不把几百个延迟工具名一次性泄进报错信息里撑爆上下文。
+- **默认内建 Poka-Yoke 校验（`validateToolArgs`）**：缺失必填字段、夹带未知字段、类型错误或非法枚举值，在真正触达工具代码之前就会被拦截并返回可操作的修正提示（第 4 章详解 `src/tools/registry.ts` 中的校验实现）。
+
+通过全部前置校验后，循环受控执行工具，并在返回前统一执行默认截断、`postToolUse` 钩子以及 `offloadedPath` 落盘指针透传（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L249-L262)
-      const registered = toolMap.get(effectiveCall.name);
-      if (!registered) {
+// code-examples/src/core/agent-loop.ts (L365-L416)
+        const startedAt = Date.now();
+        let result;
+        try {
+          result = await registered.execute(effectiveCall.arguments, {
+            sessionId,
+            step,
+            workspaceRoot: config.workspaceRoot,
+            signal: config.signal,
+          });
+        } catch (err) {
+          if (config.signal?.aborted) {
+            return finish("aborted", "", "Tool execution aborted by caller signal");
+          }
+          result = {
+            output: `[TOOL_EXECUTION_ERROR] ${err instanceof Error ? err.message : String(err)}`,
+            isError: true,
+            provenance: "tool_output" as const,
+          };
+        }
+        const durationMs = Date.now() - startedAt;
+
+        result = { ...result, output: truncateToolOutput(result.output, maxOutputChars) };
+
+        if (config.hooks?.postToolUse) {
+          result = await config.hooks.postToolUse({
+            sessionId,
+            step,
+            toolCall: effectiveCall,
+            result,
+            durationMs,
+          });
+        }
+
+        await safeEmit({
+          type: "tool_call_completed",
+          sessionId,
+          step,
+          timestamp: Date.now(),
+          toolCall: effectiveCall,
+          result,
+          durationMs,
+        });
+
         messages.push({
           role: "tool",
           toolCallId: effectiveCall.id,
           toolName: effectiveCall.name,
-          content: `[TOOL_NOT_FOUND] Unknown tool "${effectiveCall.name}". Available: ${[
-            ...toolMap.keys(),
-          ].join(", ")}`,
-          isError: true,
-          provenance: "tool_output",
+          content: result.output,
+          isError: result.isError,
+          offloadedPath: result.offloadedPath,
+          provenance: result.provenance ?? "tool_output",
         });
-        continue;
-      }
 ```
 
-```typescript
-// code-examples/src/core/agent-loop.ts (L273-L287)
-      let result;
-      try {
-        result = await registered.execute(effectiveCall.arguments, {
-          sessionId,
-          step,
-          workspaceRoot: config.workspaceRoot,
-          signal: config.signal,
-        });
-      } catch (err) {
-        result = {
-          output: `[TOOL_EXECUTION_ERROR] ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-          provenance: "tool_output" as const,
-        };
-      }
-```
+这里同样藏着三道兜底：第一，若工具在执行期间因外部取消而抛出 `AbortError`，`catch` 块优先检查 `config.signal?.aborted` 并立刻返回 `"aborted"`，不会把用户主动中止误装成 `[TOOL_EXECUTION_ERROR]`；第二，`truncateToolOutput(result.output, maxOutputChars)` 默认把每次直接工具输出硬锁在字符上限内（默认 8,000 字符），防止一条失控日志直接撑爆上下文窗口；第三，`messages.push` 显式保留 `offloadedPath: result.offloadedPath`，确保大输出被卸载到磁盘后，第 3 章压缩器仍能沿该指针回溯原始工件。
 
-这三个报错通道正是 ReAct [1] 与 SWE-agent ACI [6] 闭环运转的传感燃料。正如 Anthropic 在 *Writing effective tools for AI agents* 中强调的，工具错误信息本身就是面向模型的接口契约——必须简洁、可读、指明可操作的修正线索（例如 `[TOOL_NOT_FOUND]` 直接附带合法工具清单），而不是甩出几千行无关堆栈污染注意力 [7]。
+这组结构化错误通道正是 ReAct [1] 与 SWE-agent ACI [6] 闭环运转的传感燃料。正如 Anthropic 在 *Writing effective tools for AI agents* 中强调的，工具错误信息本身就是面向模型的接口契约——必须简洁、可读、指明可操作的修正线索（例如 `[TOOL_NOT_FOUND]` 仅附带合法的活跃工具清单、`[INVALID_ARGUMENTS]` 写明允许的字段名与类型），而不是甩出几千行无关堆栈污染注意力 [7]。
 
 ### 第二层：不可恢复的系统/边界错误 → 立刻熔断退出
 
@@ -284,12 +453,14 @@ function sortKeys(value: unknown): unknown {
 
 | 错误类型 | 正确处置方式 | 工程原因 |
 |---|---|---|
-| 工具名拼错（`TOOL_NOT_FOUND`） | **喂回模型**（附可用工具列表） | 模型能凭列表在下一轮立刻换用正确工具 |
-| 参数校验失败、文件不存在、命令/单测红灯（`TOOL_EXECUTION_ERROR`） | **喂回模型**（返回可读摘要与修复线索） | 属于环境传感反馈，是模型自主纠偏的核心依据 |
-| 确定性策略拒绝（`POLICY_DENIED`） | **喂回模型**（附权限边界说明） | 告知红线，允许模型改走合规替代方案而不直接崩盘 |
-| 高危动作需人工审批（`ask_human`） | **立刻熔断**（`interrupted_for_approval`） | 必须原地冻结副作用，将放行权移交人类而非让模型绕道 |
-| 模型 API 致命失败（网络断连、鉴权错误、限流耗尽） | **立刻熔断**（`error`） | 推理引擎本身不可用，不存在「让模型自己修」的可能 |
-| 预算超限 / 死循环 / 步数打满 / 外部取消 | **立刻熔断**（对应专属 `StopReason`） | 属于硬资源与失控边界，只能由外层控制面决策止损或介入 |
+| 工具名拼错或误调延迟工具（`TOOL_NOT_FOUND`） | **喂回模型**（仅附活跃工具列表，跳过 `postToolUse`） | 模型能凭活跃列表立刻纠错，同时不泄漏数百个延迟工具 |
+| 畸形 JSON / Schema 参数校验失败（`INVALID_ARGUMENTS`） | **喂回模型**（返回精确字段/类型线索，跳过 `postToolUse`） | 属于可恢复语义错，Poka-Yoke 反馈可引导模型下一轮修正 |
+| 文件不存在、命令/单测红灯（`TOOL_EXECUTION_ERROR`） | **喂回模型**（截断后返回可读摘要与修复线索） | 属于环境传感反馈，是模型自主纠偏的核心依据 |
+| 确定性策略拒绝（`POLICY_DENIED`） | **喂回模型**（附权限边界说明，跳过 `postToolUse`） | 告知红线，允许模型改走合规替代方案而不直接崩盘 |
+| 高危动作需人工审批（`ask_human`） | **在 Phase A 立刻熔断**（`interrupted_for_approval`） | 整批执行前原地冻结，零部分副作用，把放行权移交人类 |
+| 模型输出超长截断（`finishReason === "length"`） | **立刻熔断**（`truncated`） | 防止半截回复被误当正常完成交付给下游 |
+| 模型 API 失败 / 内容过滤 / Hook 抛错 | **立刻熔断**（`error`） | 推理引擎或控制基础设施异常，需由外层重试或告警 |
+| 预算超限 / Hook 自定义中止 / 死循环 / 步数打满 / 外部取消 | **立刻熔断**（对应专属 `StopReason`） | 属于硬资源与失控边界，只能由外层控制面决策止损或介入 |
 
 记住一条分水岭：**凡是模型看懂之后能通过「换一种合法做法」解决的错，喂回去；凡是触碰资源红线、审批红线或基础设施故障的错，立刻熔断。**
 
@@ -311,11 +482,18 @@ function sortKeys(value: unknown): unknown {
 来看 `code-examples/src/core/hooks.ts` 的完整契约与组合器实现：
 
 ```typescript
-// code-examples/src/core/hooks.ts (L10-L42)
+// code-examples/src/core/hooks.ts (L10-L46)
 export type PreToolDecision =
   | { readonly action: "allow"; readonly modifiedArgs?: Record<string, unknown> }
   | { readonly action: "deny"; readonly reason: string }
   | { readonly action: "ask_human"; readonly reason: string };
+
+export interface BeforeModelCallResult {
+  readonly abortReason?: string;
+  /** Optional explicit stop reason (defaults to "hook_aborted", e.g. "budget_exceeded"). */
+  readonly stopReason?: Extract<StopReason, "budget_exceeded" | "hook_aborted">;
+  readonly messages?: readonly Message[];
+}
 
 export interface HarnessHooks {
   /** Called before invoking a tool. Can inspect, mutate args, deny, or pause for HITL. */
@@ -340,19 +518,16 @@ export interface HarnessHooks {
     sessionId: string;
     step: number;
     messages: readonly Message[];
-  }): Promise<{ readonly abortReason?: string; readonly messages?: readonly Message[] }> | {
-    readonly abortReason?: string;
-    readonly messages?: readonly Message[];
-  };
+  }): Promise<BeforeModelCallResult> | BeforeModelCallResult;
 }
 ```
 
-三个钩子恰好卡在单步循环的三个咽喉位置：`beforeModelCall`（推理前做预算门禁与上下文压缩）、`preToolUse`（工具执行前做权限校验、参数清洗与人工审批中断）、`postToolUse`（工具执行后做大输出截断落盘、凭据脱敏与数据污点标注）。
+三个钩子恰好卡在单步循环的三个咽喉位置：`beforeModelCall`（推理前做预算门禁、业务风控中止与上下文压缩，并通过 `BeforeModelCallResult.stopReason` 明确区分 `"budget_exceeded"` 与 `"hook_aborted"`）、`preToolUse`（在 Phase A 对整批调用做权限校验、参数清洗与人工审批中断）、`postToolUse`（工具执行后做大输出落盘、凭据脱敏与数据污点标注）。
 
-生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出截断 + 预算控制」）。`composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义（`code-examples/src/core/hooks.ts`）：
+生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制」）。`composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义（`code-examples/src/core/hooks.ts`）：
 
 ```typescript
-// code-examples/src/core/hooks.ts (L47-L63)
+// code-examples/src/core/hooks.ts (L51-L67)
     async preToolUse(ctx) {
       let currentArgs = ctx.toolCall.arguments;
       for (const h of hookList) {
@@ -372,19 +547,19 @@ export interface HarnessHooks {
     },
 ```
 
-这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（L65–L72）会按注册顺序串联转换 `ToolResult`（用于截断、脱敏与污点标注），而 `beforeModelCall`（L74–L83）同样遵循短路原则——一旦某个预算钩子返回 `abortReason`，立即停止执行后续压缩钩子并触发 `budget_exceeded`。
+这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（L69–L76）会按注册顺序串联转换 `ToolResult`（用于落盘、脱敏与污点标注），而 `beforeModelCall`（L78–L87）同样遵循短路原则——一旦某个钩子返回 `abortReason`，立即停止执行后续压缩钩子并按其声明的 `stopReason`（`"budget_exceeded"` 或默认 `"hook_aborted"`）退出。
 
 **`composeHooks` 的顺序陷阱与失效边界**：`preToolUse` 允许前一个钩子通过 `modifiedArgs` 改写参数并传给下一个钩子。**工程经验**：务必将**参数规范化/路径解析钩子**注册在**安全策略校验钩子**之前；如果反过来让安全钩子先检查、改写钩子后运行，就会制造出经典的 TOCTOU（检查时与使用时不一致）绕过漏洞——安全策略批准了旧参数，工具最终执行的却是被后续钩子改写过的新参数。
 
 ### 2. 结构化事件总线（`events.ts`）
 
-把写操作留给 Hooks，把只读观测全部交给 `EventBus`（`code-examples/src/core/events.ts` L74–L92）。它的实现极简：`subscribe(listener)` 注册回调并返回取消订阅函数，`emit(event)` 按注册顺序逐个 `await listener(event)` 派发不可变事件对象。
+把写操作留给 Hooks，把只读观测全部交给 `EventBus`（`code-examples/src/core/events.ts` L78–L96）。它的实现极简：`subscribe(listener)` 注册回调并返回取消订阅函数，`emit(event)`（L89–L95）会先执行 `const snapshot = structuredClone(event)` 生成隔离快照，再按注册顺序逐个 `await listener(snapshot)` 派发。这一行深拷贝至关重要——它从根本上防止某个下游观察者在收到 `tool_call_started` 事件后原地篡改 `effectiveCall.arguments`，绕过 Phase A 已经完成的策略校验。
 
-真正撑起三层解耦的，是同一文件（L9–L72）定义的 8 种强类型判别联合事件——每一条都自带 `sessionId` 与 `timestamp`，精准对应后续章节的控制面消费者：
+真正撑起三层解耦的，是同一文件（L9–L74）定义的 8 种强类型判别联合事件——每一条都自带 `sessionId` 与 `timestamp`，精准对应后续章节的控制面消费者：
 
 | 事件类型（`AgentEvent.type`） | 关键载荷字段 | 主要下游消费者 |
 |---|---|---|
-| `run_started` | `model` | 事件库初始化、OTel `invoke_agent` 根 Span 创建（第 11 章 [8]） |
+| `run_started` | `model`, `isRoot` | 事件库初始化、区分根会话/子 Agent、OTel `invoke_agent` 根 Span 创建（第 11 章 [8]） |
 | `step_started` | `step` | CLI/前端进度指示器、单步超时监控 |
 | `model_responded` | `finishReason`, `usage`, `contentPreview`, `toolCallCount` | 成本账本计量（含缓存命中统计）、流式文本预览 |
 | `tool_call_started` | `toolCall` | 前端工具执行状态卡片（AG-UI [9]）、OTel `execute_tool` Span 开始 |
@@ -393,7 +568,7 @@ export interface HarnessHooks {
 | `context_compacted` | `beforeTokens`, `afterTokens`, `strategy` | 上下文压缩效果追踪与质量回归排查（第 3 章） |
 | `run_finished` | `stopReason`, `steps` | 会话终态落库、评测结果归档与 OTel 根 Span 结束 |
 
-**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛出未捕获异常，会直接阻塞甚至拖垮主循环。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
+**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；虽然外层 `try/catch`（`agent-loop.ts` L136–L427）已确保监听器抛错时仍会闭合发射 `run_finished`（`stopReason: "error"`），但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛错，依然会拖慢或中断本次执行。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
 
 ### 3. 对照 2026 主流框架的架构取舍
 
@@ -402,9 +577,9 @@ export interface HarnessHooks {
 | 方案 / 框架 | 核心抽象模型 | 策略与人工介入机制 | 优势场景 | 失效边界 / 代价 |
 |---|---|---|---|---|
 | **Claude Agent SDK** [10] | 封装 Claude Code 同源执行 Harness（极简循环 + MCP 工具生态） | 原生提供 `PreToolUse` / `PostToolUse` 等生命周期 Hook | 快速复用成熟编码与工具执行 Harness，Hook 扩展心智极轻 | 深度绑定 Claude 生态与默认执行范式，高度定制底层调度时受限 |
-| **OpenAI Agents SDK** [11] | 轻量级 Agent、显式 `Handoff` 移交与内置循环 | 独立输入/输出 `Guardrails` 护栏（支持并行前置校验） [12] | 多角色轻路由、清晰护栏编排、上手门槛极低 | 复杂有向图状态持久化与长时断点恢复需外接工作流引擎 |
-| **LangGraph** [13] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
-| **自建薄 Harness**（本书 `runAgentLoop`） | ~300 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse` / `postToolUse` 组合管道 | 需要 100% 掌控前缀缓存、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–12 章覆盖） |
+| **OpenAI Agents SDK** [11] | 轻量级 Agent、显式 `Handoff` 移交与内置循环 | 独立输入/输出 `Guardrails` 护栏（支持并行前置校验） [12]；支持工具审批中断与序列化 `RunState` 恢复 [13] | 多角色轻路由、清晰护栏与审批暂停/恢复、上手门槛极低 | SDK 内置的是单会话审批态的暂停与序列化恢复，跨机长时持久工作流调度与复杂有向图编排仍需外接工作流引擎 |
+| **LangGraph** [14] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
+| **自建薄 Harness**（本书 `runAgentLoop`） | ~430 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 整批预鉴权）/ `postToolUse` 组合管道 | 需要 100% 掌控前缀缓存、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–12 章覆盖） |
 
 ---
 
@@ -447,4 +622,6 @@ export interface HarnessHooks {
 
 [12] OpenAI (2025). *A Practical Guide to Building Agents*. https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf — 支撑第 2.4 节中关于分层 Guardrails 护栏与人机介入触发条件的设计对照。
 
-[13] LangChain. *LangGraph*. https://github.com/langchain-ai/langgraph — 支撑第 2.4 节框架对比中关于显式有向状态图、Checkpointer 与 `interrupt()` 挂起恢复机制的架构特点。
+[13] OpenAI. *Human-in-the-loop — OpenAI Agents SDK (JS/TS) Docs*. https://openai.github.io/openai-agents-js/guides/human-in-the-loop/ — 支撑第 2.4 节框架对比中关于 OpenAI Agents SDK 内置工具审批中断与序列化 `RunState` 恢复机制的说明。
+
+[14] LangChain. *LangGraph*. https://github.com/langchain-ai/langgraph — 支撑第 2.4 节框架对比中关于显式有向状态图、Checkpointer 与 `interrupt()` 挂起恢复机制的架构特点。

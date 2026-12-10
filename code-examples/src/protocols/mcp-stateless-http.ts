@@ -1,14 +1,16 @@
 /**
- * Stateless Streamable HTTP MCP Server Handler (MCP Specification 2026-07-28, Ch12).
+ * Stateless Streamable HTTP MCP Dispatcher (aligned with MCP Specification 2026-07-28, Ch12).
  *
- * Highlights the architectural shift of MCP 2026-07-28:
+ * Demonstrates the core architectural shifts of MCP 2026-07-28:
  * - Zero sticky sessions (no `Mcp-Session-Id` or stateful initialize handshake required)
- * - Every HTTP POST carries protocol version & client info per request inside `_meta`
- * - Supports `server/discover`, `tools/list`, and `tools/call` over JSON-RPC 2.0
- * - Emits routing headers (`Mcp-Method`, `Mcp-Name`) for stateless gateway observability
+ * - Validates incoming gateway routing headers (`Mcp-Method` / `Mcp-Name`, returning
+ *   JSON-RPC error `-32020` on mismatch) and per-request `_meta.protocolVersion` (`-32602`)
+ * - Implements `server/discover` (`supportedVersions` + `_meta["io.modelcontextprotocol/serverInfo"]`),
+ *   `tools/list`, and `tools/call` with clean JSON-RPC error trapping
  */
 
 import type { RegisteredTool } from "../core/types.js";
+import { validateToolArgs } from "../tools/registry.js";
 
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
@@ -25,6 +27,18 @@ export interface StatelessMcpResponse {
   readonly body: Record<string, unknown>;
 }
 
+function getHeaderCaseInsensitive(
+  headers: Record<string, string> | undefined,
+  name: string
+): string | undefined {
+  if (!headers) return undefined;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) return v;
+  }
+  return undefined;
+}
+
 export class StatelessMcpHandler {
   private readonly serverName: string;
   private readonly serverVersion: string;
@@ -36,17 +50,19 @@ export class StatelessMcpHandler {
     for (const t of tools) this.tools.set(t.definition.name, t);
   }
 
-  async handlePost(req: JsonRpcRequest): Promise<StatelessMcpResponse> {
-    const headers: Record<string, string> = {
+  async handlePost(
+    req: JsonRpcRequest,
+    requestHeaders?: Record<string, string>
+  ): Promise<StatelessMcpResponse> {
+    const responseHeaders: Record<string, string> = {
       "content-type": "application/json",
       "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-      "mcp-method": req.method,
     };
 
     if (req.jsonrpc !== "2.0") {
       return {
         status: 400,
-        headers,
+        headers: responseHeaders,
         body: {
           jsonrpc: "2.0",
           id: req.id ?? null,
@@ -55,21 +71,60 @@ export class StatelessMcpHandler {
       };
     }
 
+    // Validate inbound gateway routing header `Mcp-Method` against JSON-RPC body (-32020 on mismatch)
+    const headerMethod = getHeaderCaseInsensitive(requestHeaders, "mcp-method");
+    if (headerMethod !== undefined && headerMethod !== req.method) {
+      return {
+        status: 400,
+        headers: responseHeaders,
+        body: {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32020,
+            message: `Header Mcp-Method ("${headerMethod}") does not match body method ("${req.method}")`,
+          },
+        },
+      };
+    }
+
+    // Validate `_meta.protocolVersion` when supplied on non-discovery requests
+    const meta = req.params?._meta as Record<string, unknown> | undefined;
+    if (
+      req.method !== "server/discover" &&
+      meta?.protocolVersion !== undefined &&
+      meta.protocolVersion !== MCP_PROTOCOL_VERSION
+    ) {
+      return {
+        status: 400,
+        headers: responseHeaders,
+        body: {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32602,
+            message: `Unsupported _meta.protocolVersion "${String(meta.protocolVersion)}"; expected ${MCP_PROTOCOL_VERSION}`,
+          },
+        },
+      };
+    }
+
     if (req.method === "server/discover") {
       return {
         status: 200,
-        headers,
+        headers: responseHeaders,
         body: {
           jsonrpc: "2.0",
           id: req.id,
           result: {
-            serverInfo: { name: this.serverName, version: this.serverVersion },
-            supportedProtocolVersions: [MCP_PROTOCOL_VERSION],
+            supportedVersions: [MCP_PROTOCOL_VERSION],
             capabilities: {
               tools: { listChanged: false },
-              extensions: {
-                "io.modelcontextprotocol/tasks": false,
-                "io.modelcontextprotocol/ui": false,
+            },
+            _meta: {
+              "io.modelcontextprotocol/serverInfo": {
+                name: this.serverName,
+                version: this.serverVersion,
               },
             },
           },
@@ -79,7 +134,7 @@ export class StatelessMcpHandler {
 
     if (req.method === "tools/list") {
       const list = [...this.tools.values()]
-        .sort((a, b) => a.definition.name.localeCompare(b.definition.name))
+        .sort((a, b) => (a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0))
         .map((t) => ({
           name: t.definition.name,
           description: t.definition.description,
@@ -87,19 +142,34 @@ export class StatelessMcpHandler {
         }));
       return {
         status: 200,
-        headers,
+        headers: responseHeaders,
         body: { jsonrpc: "2.0", id: req.id, result: { tools: list } },
       };
     }
 
     if (req.method === "tools/call") {
       const name = String(req.params?.name ?? "");
-      headers["mcp-name"] = name;
+      const headerToolName = getHeaderCaseInsensitive(requestHeaders, "mcp-name");
+      if (headerToolName !== undefined && headerToolName !== name) {
+        return {
+          status: 400,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32020,
+              message: `Header Mcp-Name ("${headerToolName}") does not match body tool name ("${name}")`,
+            },
+          },
+        };
+      }
+
       const tool = this.tools.get(name);
       if (!tool) {
         return {
-          status: 404,
-          headers,
+          status: 200,
+          headers: responseHeaders,
           body: {
             jsonrpc: "2.0",
             id: req.id,
@@ -107,28 +177,75 @@ export class StatelessMcpHandler {
           },
         };
       }
-      const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
-      const result = await tool.execute(args, {
-        sessionId: `stateless-${req.id}`,
-        step: 1,
-      });
-      return {
-        status: 200,
-        headers,
-        body: {
-          jsonrpc: "2.0",
-          id: req.id,
-          result: {
-            content: [{ type: "text", text: result.output }],
-            isError: Boolean(result.isError),
+
+      const rawArgs = req.params?.arguments ?? {};
+      if (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+        return {
+          status: 200,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            error: { code: -32602, message: "Tool arguments must be a JSON object" },
           },
-        },
-      };
+        };
+      }
+
+      const args = rawArgs as Record<string, unknown>;
+      const validationErr = validateToolArgs(tool.definition, args);
+      if (validationErr) {
+        return {
+          status: 200,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            error: { code: -32602, message: validationErr },
+          },
+        };
+      }
+
+      try {
+        const result = await tool.execute(args, {
+          sessionId: `stateless-${req.id}`,
+          step: 1,
+        });
+        return {
+          status: 200,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            result: {
+              content: [{ type: "text", text: result.output }],
+              isError: Boolean(result.isError),
+            },
+          },
+        };
+      } catch (err) {
+        return {
+          status: 200,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: `[TOOL_EXECUTION_ERROR] ${err instanceof Error ? err.message : String(err)}`,
+                },
+              ],
+              isError: true,
+            },
+          },
+        };
+      }
     }
 
     return {
-      status: 404,
-      headers,
+      status: 200,
+      headers: responseHeaders,
       body: {
         jsonrpc: "2.0",
         id: req.id,

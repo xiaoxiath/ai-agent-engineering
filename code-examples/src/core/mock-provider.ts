@@ -19,8 +19,13 @@ export class ScriptedModelProvider implements ModelProvider {
     this.turns = [...turns];
   }
 
-  async generate(request: ModelRequest): Promise<ModelResponse> {
-    this.recordedRequests.push(request);
+  async generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse> {
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    // Deep-clone request snapshot so subsequent message pushes cannot mutate past recordings.
+    const snapshot = structuredClone(request);
+    this.recordedRequests.push(snapshot);
     const turn = this.turns[this.cursor];
     if (!turn) {
       throw new Error(
@@ -28,7 +33,7 @@ export class ScriptedModelProvider implements ModelProvider {
       );
     }
     const idx = this.cursor++;
-    return typeof turn === "function" ? await turn(request, idx) : turn;
+    return typeof turn === "function" ? await turn(snapshot, idx) : turn;
   }
 }
 
@@ -129,11 +134,33 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const choice = json.choices[0];
     if (!choice) throw new Error("Model API returned empty choices");
 
-    const toolCalls = choice.message.tool_calls?.map((tc) => ({
-      id: tc.id,
-      name: tc.function.name,
-      arguments: JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>,
-    }));
+    const toolCalls = choice.message.tool_calls?.map((tc) => {
+      try {
+        const parsed: unknown = JSON.parse(tc.function.arguments || "{}");
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return {
+            id: tc.id,
+            name: tc.function.name,
+            arguments: {},
+            rawArgumentsError: "Tool arguments JSON must decode to an object.",
+          };
+        }
+        return {
+          id: tc.id,
+          name: tc.function.name,
+          arguments: parsed as Record<string, unknown>,
+        };
+      } catch (err) {
+        return {
+          id: tc.id,
+          name: tc.function.name,
+          arguments: {},
+          rawArgumentsError: `Malformed JSON arguments: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        };
+      }
+    });
 
     const usage: TokenUsage = {
       inputTokens: json.usage?.prompt_tokens ?? 0,
@@ -141,13 +168,26 @@ export class OpenAICompatibleProvider implements ModelProvider {
       cacheReadTokens: json.usage?.prompt_tokens_details?.cached_tokens ?? 0,
     };
 
+    let finishReason: ModelResponse["finishReason"];
+    if (toolCalls && toolCalls.length > 0) {
+      finishReason = "tool_calls";
+    } else if (choice.finish_reason === "length") {
+      finishReason = "length";
+    } else if (choice.finish_reason === "content_filter") {
+      finishReason = "content_filter";
+    } else if (choice.finish_reason === "stop") {
+      finishReason = "stop";
+    } else {
+      finishReason = "error";
+    }
+
     return {
       message: {
         role: "assistant",
         content: choice.message.content ?? "",
         toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
       },
-      finishReason: toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
+      finishReason,
       usage,
     };
   }

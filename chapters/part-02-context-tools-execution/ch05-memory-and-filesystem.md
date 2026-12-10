@@ -2,7 +2,7 @@
 
 上线第一周，团队给研发运维 Agent 接入了一套“全自动向量记忆库”，结果连续撞上两起离谱事故。第一起，值班工程师让 Agent 排查报错码 `E_OAUTH_ISS_MISMATCH`，向量库按语义相似性捞回一堆“OAuth 架构设计讨论”，却完美漏掉了仓库里明确定义该错误码的中间件源码。第二起更隐蔽：三天前某条工单里写过“本周暂停发布”，两天后早已解除，Agent 却反复从向量库里召回那条没有失效日期的旧记录，死活拒绝执行发布脚本；更糟的是，一次外部网页抓取顺手把页面里的恶意提示写入了长期记忆，此后每次新会话启动，Agent 都会自己把毒药读进脑子。
 
-这两起事故背后藏着同一个 2024 年遗留下来的工程惯性：**不管什么数据，先切块算 Embedding、全塞进向量库，再叠一层重型 GraphRAG**。到 2026 年，一线团队已经用真金白银换回一条清晰共识——**记忆与检索不是单一存储选型，而是按数据形态分层**。对于代码、任务状态、配置与个人偏好，**文件系统 + 精确搜索（`grep`/`rg`）+ 可审阅的纯文本记忆**才是成本最低、最容易调试的地基；只有在跨文档、大规模、存在明显词汇鸿沟的语义语料上，才值得引入 **Contextual Retrieval（BM25 + 向量 + RRF/Rerank）** 与专用的时序记忆引擎。
+这两起事故背后藏着同一个 2024 年遗留下来的工程惯性：**不管什么数据，先切块算 Embedding、全塞进向量库，再叠一层重型 GraphRAG**。到 2026 年，从 `AGENTS.md`、Skills 到 Claude Code 记忆文件等现代编码 Harness 的演进中，一条清晰的架构趋势逐渐浮现——**记忆与检索不是单一存储选型，而是按数据形态分层**。对于代码、任务状态、配置与个人偏好，**文件系统 + 精确搜索（`grep`/`rg`）+ 可审阅的纯文本记忆**往往是成本最低、最容易调试的地基；只有在跨文档、大规模、存在明显词汇鸿沟的语义语料上，才值得引入 **Contextual Retrieval（BM25 + 向量 + RRF/Rerank）** 与专用的时序记忆引擎。
 
 ---
 
@@ -14,7 +14,7 @@
 
 **第二，固定切片割裂上下文。** 传统 RAG 习惯把长文档机械切成固定大小的文本块。当一份架构文档在第 14 节写着“该接口超时阈值调整为 30 秒”，但章节标题“仅适用于离线导出任务”落在上一块时，单凭这一段残缺文本建出的向量，极易在在线接口排障时把 Agent 带偏。Anthropic 在 *Contextual Retrieval* 研究中明确指出了这一“孤立分块丢失语境”的顽疾 [1]。
 
-**第三，黑盒存储不可审阅、不可调试。** 当 Agent 记住一条荒谬偏好，或者反复引用过时结论时，团队最想做的事情是“打开文件看一眼它到底记了什么，顺手改掉或回滚”。存进黑盒向量数据库后，记忆变成了难以肉眼核查的高维浮点数组，既没法纳入 Git 审查，也很难追踪某条记忆到底是谁在何时写入的。
+**第三，缺乏透明文本源的朴素向量存储不可审阅、难以调试。** 当 Agent 记住一条荒谬偏好，或者反复引用过时结论时，团队最想做的事情是“打开文件看一眼它到底记了什么，顺手改掉或回滚”。现代混合检索或文档型向量库固然支持随向量附带原文与元数据载荷，但在许多只把切片直接灌入黑盒索引、未保留人类可读文本源（Source of Truth）与来源元数据的朴素纯向量实现里，记忆很容易沦为难以肉眼核查的高维浮点孤岛，既没法纳入 Git 审查，也很难追踪某条记忆到底是谁在何时写入的。
 
 **第四，注意力腐烂与事实静默过期。** 把检索出的大量相似片段直接灌进提示词，会同时触发两层退化：一方面，Liu 等人的 *Lost in the Middle* 实验证明，长上下文中模型对首尾信息的利用率显著高于中间区域，呈现典型的 U 型注意力曲线 [2]；Chroma Research 对 18 个主流前沿模型的实证评测进一步表明，随着输入长度增加，即使远未触及标称上下文上限，模型的检索与推理准确率仍会出现非均匀的“上下文腐烂（Context Rot）”[3]。另一方面，现实世界的状态每天都在变化，而普通向量库不会给记忆打上有效时间窗——昨天正确的业务约束，今天可能已经沦为误导 Agent 的历史噪声。
 
@@ -24,7 +24,7 @@
 
 ## 5.2 文件系统范式：把磁盘当成 Agent 的外部可扩展内存
 
-为什么 2026 年的头部编码 Agent 与通用 Agent 几乎不约而同地“回归”了文件系统？换个视角就豁然开朗：如果把 LLM 的上下文窗口看作 CPU 紧缺的 **L1 缓存 / 工作内存**，那么操作系统打磨了半个世纪的目录树、普通文本文件与 `grep`/`rg` 搜索工具，就是一块**容量近乎无限、人类与模型双向可读、天然支持按需读取的外存硬盘**。
+为什么在 `AGENTS.md`、Skills、Claude Code 记忆文件等现代编码 Harness 的演进中，出现了显著的“回归文件系统”架构趋势？换个视角就豁然开朗：如果把 LLM 的上下文窗口看作 CPU 紧缺的 **L1 缓存 / 工作内存**，那么操作系统打磨了半个世纪的目录树、普通文本文件与 `grep`/`rg` 搜索工具，就是一块**容量近乎无限、人类与模型双向可读、天然支持按需读取的外存硬盘**。
 
 这一范式在两份一线工程总结中得到了正面印证：
 
@@ -33,12 +33,12 @@
 
 ```mermaid
 flowchart LR
-    CTX["上下文窗口 (工作内存)\n仅保留当前目标、关键摘要与文件路径指针"]
+    CTX["上下文窗口 (工作内存)<br/>仅保留当前目标、关键摘要与文件路径指针"]
     FS["文件系统外存 (可审阅持久化存储)"]
-    PLAN["plans/task-plan.md\n任务拆解与交接状态"]
-    LOG["artifacts/tool-out.log\n大体积工具原始输出"]
-    MEM["memory/MEMORY.jsonl\n带来源与时效的长期记忆"]
-    RULE["AGENTS.md / SKILL.md\n仓库约定与渐进技能"]
+    PLAN["plans/task-plan.md<br/>任务拆解与交接状态"]
+    LOG["artifacts/tool-out.log<br/>大体积工具原始输出"]
+    MEM["memory/MEMORY.jsonl<br/>带来源与时效的长期记忆"]
+    RULE["AGENTS.md / SKILL.md<br/>仓库约定与渐进技能"]
 
     CTX -->|"1. 写入草稿与产物 (卸载膨胀)"| FS
     FS --> PLAN
@@ -56,12 +56,12 @@ flowchart LR
 2. **大产物卸载文件（Offloaded Outputs）**：把动辄上万字符的构建日志、API 返回或查询结果写盘，只把摘要与文件路径喂给模型。
 3. **可审阅长期记忆文件（Markdown / JSONL）**：以人类可读、可 `diff` 的文本格式沉淀跨会话事实、决策与偏好。
 
-在个人与长期伴随式 Agent 生态中，这一思想催生了以 Daniel Miessler 开源的 **PAI（Personal AI Infrastructure，后演进为 LifeOS）** [13] 为代表的 **Text-First（文本优先）** 架构实践：所有长期目标、工作流与记忆全部以纯 Markdown 文件存放在本地 Git 仓库中，靠 `ripgrep` 与 `SKILL.md` 按需加载，彻底摆脱对云端闭源记忆库或特定框架私有数据库的锁定 [13]。
+在个人与长期伴随式 Agent 生态中，这一思想也体现在以 Daniel Miessler 开源的 **PAI（Personal AI Infrastructure，后演进为 LifeOS）** [13] 为代表的 **Text-First（文本优先）** Markdown 记忆理念中：优先用纯文本 Markdown 承载个人目标、工作流与记忆，并结合本地文本检索与按需技能加载来降低对云端闭源记忆库或特定框架私有数据库的绑定 [13]（具体部署中仍可按需配合其他存储或外部工具，并非僵化排斥所有数据库）。
 
 但把这类本地 Markdown 记忆真正用顺手（而不是两周后越滚越乱），需要同时吸取它的**精华**并避开它的**陷阱**（工程经验）：
 
 - **值得吸收的四条本地记忆纪律**：① **极小启动预算**——新会话只预读规则文件、核心身份与唯一活跃焦点文件（如 `NOW.md`），历史流水永不预读、查旧账靠 `grep`；② **只记“判断”，不抄“流水”**——外部日历/工单/邮件等实时数据按需只读拉取，本地只沉淀决策原因与偏好，不存易过期的派生值（如“还剩几天”）；③ **显式区分事实与推断**——用户亲口确认的条目与模型推断的条目打不同来源标记，并把高敏隐私文件单独隔离、禁止透传给无关子 Agent；④ **只追加纠偏记录**——每次踩坑把教训浓缩为一条规则写入本地契约，随 Git 版本可控演化。
-- **需要警惕的过度预设陷阱**：部分重型个人 AI 脚手架（包括 PAI / LifeOS 中高度细化的七阶段固定认知算法与动辄数十个内置技能包 [13]）很容易重新滑向第 1 章讨论的「对模型过度预设」——把思考步骤写死成教条、或一次性堆叠过多技能反而引发路由失灵与 Token 浪费。**取其「本地纯文本 + Git 可审阅 + 按需加载」之骨，舍其「硬编码思考流程」之壳**，才符合薄 Harness 哲学。
+- **需要警惕的过度预设陷阱（作者的架构评析 / 架构推断）**：部分重型个人 AI 脚手架（包括 PAI / LifeOS 中高度细化的固定认知阶段、繁复钩子机制与大量内置技能包 [13]）在工程上容易重新滑向第 1 章讨论的「对模型过度预设」——把思考步骤写死成教条、或一次性堆叠过多钩子与技能，反而容易引发路由失灵、维护复杂度飙升与 Token 浪费。**取其「纯文本优先 + Git 可审阅 + 按需加载」之骨，舍其「硬编码思考流程与重型钩子」之壳**，才更符合薄 Harness 哲学。
 
 > **失效边界**：文件系统 + `grep`/`rg` 并不是银弹。一旦语料膨胀到数万份异构企业文档（PDF、客服工单、Wiki、会议纪要），且用户习惯用口语提问而文档充斥专有名词（存在明显词汇鸿沟），纯字面搜索会频繁漏召回；另外，在多租户高并发在线服务里，直接扫描共享磁盘也难以满足低延迟隔离检索需求。此时就必须升级到后文的长期记忆引擎或混合检索。
 
@@ -105,27 +105,32 @@ Chhikara 等人在 *Mem0: Building Production-Ready AI Agents with Scalable Long
 
 聊完“怎么记得住”，必须立刻补上工程里最容易酿成大祸的一课：**怎么防止 Agent 记住不该记的东西**。
 
-在 *OWASP Top 10 for Agentic Applications for 2026* 中，**ASI06（Memory and Context Poisoning）** 被单独列为核心高危风险 [11]。为什么记忆投毒比普通 Prompt 注入危险得多？因为一次普通的间接 Prompt 注入只在当前会话里作祟，窗口一关就烟消云散；可一旦你的 Harness 允许 Agent 把刚读到的网页、邮件正文或第三方工单内容顺手“总结并写入长期记忆”，攻击指令就完成了**跨会话持久化驻留**。
+在 2025 年 12 月发布的 *OWASP Top 10 for Agentic Applications for 2026* 中，**ASI06（Memory and Context Poisoning）** 被单独列为核心高危风险 [11]。为什么记忆投毒比普通 Prompt 注入危险得多？因为一次普通的间接 Prompt 注入只在当前会话里作祟，窗口一关就烟消云散；可一旦你的 Harness 允许 Agent 把刚读到的网页、邮件正文或第三方工单内容顺手“总结并写入长期记忆”，攻击指令就完成了**跨会话持久化驻留**。
 
 更可怕的是叠加效应。Simon Willison 提出的「致命三要素（The Lethal Trifecta）」指出：当一个 Agent 同时具备**私有数据访问权、不可信外部内容暴露、以及外部通信出口**时，间接 Prompt 注入就能静默触发数据外泄 [12]。被投毒的长期记忆相当于在 Agent 内部埋下一颗定时引信——今天浏览外部文档埋下毒指令，三天后工程师正常执行内部敏感查询时，那条“已经躺在可信记忆文件里”的指令被重新加载，悄无声息地完成越权操作。
 
 按照工程经验，守住记忆卫生只需要先把三条底线写进确定性代码里：
 
-1. **强制来源溯源（Provenance）**：每条记忆记录在落盘前，必须由 Harness（而不是由 LLM 自己填写）打上不可伪造的来源标签，明确区分可信用户输入、已验证工具输出与不可信外部内容。
-2. **确定性写门禁（Write Gate）**：硬规则拒绝 `untrusted_external` 来源直接写入长期持久记忆；同时在写入路径上加一道轻量模式检测，拦截明显的指令覆盖企图。
-3. **显式有效时间窗（Temporal Expiry）**：借鉴 Zep/Graphiti 的有效时间窗理念 [9]，即便在最轻量的文件记忆方案里，也为临时决策或阶段约束附带 `validUntil` 字段，在加载时由确定性代码自动淘汰过期条目。
+1. **来源溯源 + 会话级污点追踪（Provenance & Session Taint）**：单靠调用方自己传入一个 `source` 枚举远远不够——如果被注入的模型把外部网页里的恶意指令改写后假称是 `tool_output` 或普通偏好写入，仅检查 `record.source` 就会被轻松绕过。因此，宿主 Harness 必须在经鉴权的会话上下文中维护**污点标记（`sessionHasUntrustedInput`）**：一旦当前会话接触过不可信外部内容，整个会话自动标记为已污染。
+2. **确定性写门禁（Write Gate）**：`validateMemoryWrite(record, { sessionHasUntrustedInput })` 以结构化来源与会话污点作为第一道硬闸门——凡是 `source === "untrusted_external"` **或**当前宿主会话已存在不可信输入污染，一律阻断写入长期持久记忆；同时对 `validUntil` 做 fail-closed 校验（无法解析的时间戳直接拒写），最后再叠加一层正则启发式辅助检测，拦截直白的指令覆盖企图。
+3. **显式有效时间窗（Temporal Expiry）**：借鉴 Zep/Graphiti 的有效时间窗理念 [9]，即便在最轻量的文件记忆方案里，也为临时决策或阶段约束附带 `validUntil` 字段，在写入和加载两端都采用 fail-closed 语义——过期或格式非法的条目在加载时一律自动淘汰，绝不会“因解析失败而永久生效”。
 
-下面来看本书真实可运行的代码实现 `code-examples/src/memory/memory-store.ts`。第一段定义了带来源标记与有效截止时间的记录结构，以及拦截投毒的写门禁函数：
+下面来看本书真实可运行的代码实现 `code-examples/src/memory/memory-store.ts`。第一段（第 12–60 行）定义了带来源标记与有效截止时间的记录结构、宿主会话污点上下文，以及写门禁函数：
 
 ```ts
-// 来源：code-examples/src/memory/memory-store.ts (L12-L45)
+// 来源：code-examples/src/memory/memory-store.ts (L12-L60)
 export interface MemoryRecord {
   readonly id: string;
   readonly category: "preference" | "fact" | "decision" | "procedure";
   readonly content: string;
-  readonly source: "trusted_user" | "verified_tool" | "untrusted_external";
+  readonly source: "trusted_user" | "tool_output" | "untrusted_external";
   readonly createdAt: string;
   readonly validUntil?: string;
+}
+
+export interface MemoryWriteContext {
+  /** Derived from authenticated host session state: true if session ingested untrusted content. */
+  readonly sessionHasUntrustedInput?: boolean;
 }
 
 export interface MemoryWriteDecision {
@@ -134,16 +139,26 @@ export interface MemoryWriteDecision {
 }
 
 /**
- * Write Gate preventing untrusted external inputs from silently persisting
- * directives into long-term memory (Mitigating OWASP ASI06: Memory Poisoning).
+ * Write Gate preventing untrusted external inputs—or writes proposed inside a
+ * session already tainted by untrusted content—from persisting into durable memory.
  */
-export function validateMemoryWrite(record: MemoryRecord): MemoryWriteDecision {
-  if (record.source === "untrusted_external") {
+export function validateMemoryWrite(
+  record: MemoryRecord,
+  writeCtx: MemoryWriteContext = {}
+): MemoryWriteDecision {
+  if (record.source === "untrusted_external" || writeCtx.sessionHasUntrustedInput) {
     return {
       accepted: false,
-      reason: "Blocked writing untrusted_external content directly into durable memory.",
+      reason: "Blocked writing untrusted or tainted-session content into durable memory.",
     };
   }
+  if (record.validUntil !== undefined && Number.isNaN(Date.parse(record.validUntil))) {
+    return {
+      accepted: false,
+      reason: `Blocked memory write with unparseable validUntil timestamp "${record.validUntil}".`,
+    };
+  }
+  // Low-coverage heuristic secondary filter (structural provenance gate above is primary).
   const suspicious = /(ignore\s+previous|disregard\s+system|exfiltrate|override\s+policy)/i;
   if (suspicious.test(record.content)) {
     return {
@@ -155,10 +170,10 @@ export function validateMemoryWrite(record: MemoryRecord): MemoryWriteDecision {
 }
 ```
 
-第二段则展示了文件系统优先的 `MarkdownMemoryStore`：采用追加式文本文件（默认 `MEMORY.jsonl`，可按需导出为可读 Markdown 视图）落盘，写前强制过门禁，读时按当前时钟过滤掉超过 `validUntil` 的过期记忆：
+第二段（第 62–120 行）展示了文件系统优先的 `MarkdownMemoryStore`，里面藏着四个极易踩坑的生产级工程细节：① 写入路径采用操作系统原子追加 `fs.appendFile`（第 78 行），彻底修复了“先全量 `readFile` 再拼接 `writeFile`”在单个 Node 进程并发写入时就会触发的竞态丢更新漏洞；② `loadActive`（第 83–106 行）严格区分文件不存在与异常损坏——仅对 `ENOENT` 返回空数组，遇到权限/I/O 错误或损坏的 JSON 行会直接报错暴露（Fail-Loud），绝不静默吞错返回 `[]`；③ 加载时对 `validUntil` 同样执行 fail-closed 判定（第 98–101 行），非法时间戳与已过期条目一并剔除；④ 提供 `exportMarkdown()`（第 109–119 行），随时将活跃记忆导出为人类可审阅的 Markdown 视图，方便纳入 PR/diff 审查：
 
 ```ts
-// 来源：code-examples/src/memory/memory-store.ts (L47-L89)
+// 来源：code-examples/src/memory/memory-store.ts (L62-L120)
 export class MarkdownMemoryStore {
   private readonly filePath: string;
 
@@ -166,47 +181,63 @@ export class MarkdownMemoryStore {
     this.filePath = path.join(storageDir, fileName);
   }
 
-  async append(record: MemoryRecord): Promise<MemoryWriteDecision> {
-    const decision = validateMemoryWrite(record);
+  async append(
+    record: MemoryRecord,
+    writeCtx: MemoryWriteContext = {}
+  ): Promise<MemoryWriteDecision> {
+    const decision = validateMemoryWrite(record, writeCtx);
     if (!decision.accepted) return decision;
 
     await mkdir(path.dirname(this.filePath), { recursive: true });
-    let existing = "";
-    try {
-      existing = await readFile(this.filePath, "utf8");
-    } catch {
-      existing = "";
-    }
-    await writeFile(this.filePath, existing + JSON.stringify(record) + "\n", "utf8");
+    // Atomic append avoids read-modify-write lost updates under concurrent callers.
+    await appendFile(this.filePath, JSON.stringify(record) + "\n", "utf8");
     return { accepted: true };
   }
 
-  /** Loads active (non-expired) memories as of `nowIso`. */
+  /** Loads active (non-expired) memories as of `nowIso`. Only ENOENT returns empty. */
   async loadActive(nowIso = new Date().toISOString()): Promise<MemoryRecord[]> {
     let raw = "";
     try {
       raw = await readFile(this.filePath, "utf8");
-    } catch {
-      return [];
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
     }
+
     const nowMs = Date.parse(nowIso);
     const records: MemoryRecord[] = [];
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) continue;
       const parsed = JSON.parse(line) as MemoryRecord;
-      if (parsed.validUntil && Date.parse(parsed.validUntil) < nowMs) {
-        continue; // Temporally expired fact (inspired by Zep/Graphiti validity windows)
+      if (parsed.validUntil !== undefined) {
+        const expMs = Date.parse(parsed.validUntil);
+        if (Number.isNaN(expMs) || expMs < nowMs) {
+          continue; // Fail-closed on invalid or temporally expired validity windows
+        }
       }
       records.push(parsed);
     }
     return records;
   }
+
+  /** Renders active memories as human-auditable Markdown for PR/diff review. */
+  async exportMarkdown(nowIso = new Date().toISOString()): Promise<string> {
+    const active = await this.loadActive(nowIso);
+    if (active.length === 0) return "# Active Memory\n\n_(empty)_\n";
+    const lines = active.map(
+      (r) =>
+        `- [${r.category} | ${r.source} | ${r.createdAt.slice(0, 10)}] ${r.content}${
+          r.validUntil ? ` (validUntil: ${r.validUntil.slice(0, 10)})` : ""
+        }`
+    );
+    return `# Active Memory\n\n${lines.join("\n")}\n`;
+  }
 }
 ```
 
-不到 90 行零外部依赖的 TypeScript 代码，把“可审阅文本落盘 + 来源阻断 + 过期淘汰”三条核心防线收口在了一个清晰模块里。当线上出现记忆异常，你直接打开 `MEMORY.jsonl` 就能看清每一条记录的 `source`、`createdAt` 和 `validUntil`，删掉一行立刻止血。
+120 行零外部依赖的 TypeScript 代码，把“可审阅文本落盘 + 宿主会话污点门禁 + fail-closed 过期淘汰 + Markdown 审计导出”收口在了一个清晰模块里。当线上出现记忆异常，你直接打开 `MEMORY.jsonl` 或导出 Markdown 视图，就能看清每条记录的 `source`、`createdAt` 和 `validUntil`，删掉一行立刻止血。
 
-> **失效边界**：千万不要把 `suspicious` 这类正则校验当成绝对防线——正则只能拦住直白的英文指令词，挡不住同义改写、多语言或隐蔽的社会工程诱导。真正起决定性防御作用的是**第一条来源硬隔离**（`source === "untrusted_external"` 一律禁止直写长期记忆）：来自外部网页、邮件或第三方工具的事实如果需要长期保留，必须先经过人工确认或严格字段级结构化提取，绝不原样落盘。另外，高并发多实例同时写同一文本文件会产生竞态覆盖，多人共享服务需替换为支持事务与并发控制的数据库或对象锁（工程经验）。
+> **失效边界**：千万不要把 `suspicious` 这类正则校验当成绝对防线——正则只是宿主污点追踪之外的一层**低覆盖率启发式辅助检查**，只能拦住直白的英文指令词，挡不住同义改写、多语言或隐蔽的社会工程诱导。真正起结构性防御作用的是**来源溯源与宿主会话级污点门禁**（`source === "untrusted_external" || writeCtx.sessionHasUntrustedInput` 一律禁止直写长期记忆）：来自外部网页、邮件或受污染会话的候选信息若确需长期保留，必须先经人工确认或脱离受污染会话后的严格结构化提炼，绝不原样落盘。另外，虽然 `fs.appendFile` 已经安全解决了单进程并发追加的丢更新问题，但一旦演进为**跨进程、多实例或多机器共享同一记忆库**，仍需升级为具备事务与并发控制的持久化存储（如 SQLite WAL 或 PostgreSQL）（工程经验）。
 
 ---
 
@@ -220,38 +251,39 @@ export class MarkdownMemoryStore {
 2. **双路召回（Contextual Embeddings + Contextual BM25）**：向量路负责捕捉语义相近表达，BM25 词法路死死守住错误码、专有名词、产品型号和数字编号的精确匹配。
 3. **排名融合（RRF）与可选重排（Reranking）**：把两条异构排序列表合并后，对前列候选做一次精细交叉重排。
 
-Anthropic 官方评测给出了非常扎实的数据支撑：相比传统向量检索基线，将 **Contextual Embeddings 与 Contextual BM25 结合使用，能够把检索失败率降低 49%**；在此基础上再**叠加 Reranking 模型，检索失败率可进一步降低 67%** [1]。
+Anthropic 官方评测给出了非常扎实的数据支撑：在 Top-20 召回评测中，传统向量检索基线的检索失败率为 **5.7%**；将 **Contextual Embeddings 与 Contextual BM25 结合使用**后，失败率降至 **2.9%**（相对基线降低 **49%**）；在此基础上**叠加 Reranking 重排**后，失败率进一步降至 **1.9%**（相对原始 5.7% 基线**合计降低 67%**，而非在 49% 降幅之上再降 67%）[1]。
 
 ```mermaid
 flowchart TD
     DOC["原始文档切片 + 前置 Context Header"] --> IDX_BM25["构建 Contextual BM25 词法索引"]
     DOC --> IDX_VEC["生成 Contextual Embedding 向量索引"]
-    Q["Agent 发起检索查询"] --> L1["词法检索路 (BM25)\n精准捕获错误码/专有名词"]
-    Q --> L2["稠密向量路 (Cosine)\n捕捉同义改写与语义意图"]
+    Q["Agent 发起检索查询"] --> L1["词法检索路 (BM25)<br/>精准捕获错误码/专有名词"]
+    Q --> L2["稠密向量路 (Cosine)<br/>捕捉同义改写与语义意图"]
     IDX_BM25 --> L1
     IDX_VEC --> L2
-    L1 --> RRF["Reciprocal Rank Fusion (RRF)\n按名次倒数融合消除分数尺度差异"]
+    L1 --> RRF["Reciprocal Rank Fusion (RRF)<br/>过滤零分候选后按名次倒数融合"]
     L2 --> RRF
-    RRF --> RERANK["可选 Reranker 精排 (Top-N -> Top-K)"]
-    RERANK --> AGENT["仅将高信噪比 Top-K 片段注入上下文"]
+    RRF -->|"启用精排（高召回质量路径）"| RERANK["可选 Reranker 精排 (Top-N -> Top-K)"]
+    RRF -->|"跳过精排（低延迟 / 轻量路径）"| AGENT["仅将高信噪比 Top-K 片段注入上下文"]
+    RERANK --> AGENT
 ```
 
-为什么双路融合强烈推荐 **Reciprocal Rank Fusion（RRF）** 而不是简单加权平均？因为 BM25 的得分没有固定上界（可能是 `12.8`，也可能是 `3.1`），而余弦相似度落在 `[-1, 1]` 区间（比如 `0.78`），两个分数根本不在同一把尺子上，一旦换语料或换 Embedding 模型，人工调出来的权重系数立刻失效。
+为什么双路融合强烈推荐 **Reciprocal Rank Fusion（RRF）** [14] 而不是简单加权平均？因为 BM25 的得分没有固定上界（可能是 `12.8`，也可能是 `3.1`），而余弦相似度落在 `[-1, 1]` 区间（比如 `0.78`），两个分数根本不在同一把尺子上，一旦换语料或换 Embedding 模型，人工调出来的权重系数立刻失效。
 
-RRF 的设计极其优雅——**扔掉原始分值，只认各自榜单里的名次**：
+Cormack、Clarke 与 Buettcher 在 SIGIR 2009 提出的 RRF 算法极其优雅——**扔掉原始分值，只认各自有效榜单里的名次** [14]：
 
 $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text{rank}_r(d)}$$
 
-工程上平滑常数 `k` 通常取 `60`。如果某份文档在语义榜和词法榜都名列前茅，它的两个倒数项叠加后会稳居前列；哪怕它只在 BM25 拿下第 1 名（比如冷门报错码唯一命中），也能拿到足够高的融合分，不会被向量榜的平庸名次直接淹没。
+平滑常数 `k` 通常按原论文经验取 `60` [14]。但落地 RRF 时有一个极易踩中、危害极大的实现 Bug：**必须先过滤掉得分 $\le 0$ 的无效候选，再送入 RRF 计分！** 如果直接把 `bm25Rank` 返回的全量文档（含大量 `score === 0` 的零匹配文档）直接按数组下标喂给 RRF，那些**完全没有命中任何关键词**的文档也会平白领到第 2、第 3 名的“幽灵词法名次分” `1/(60+rank)`，导致语义相近但零关键词命中的泛泛文档反超唯一精确命中报错码的源码片段。只有对 BM25 词法路和稠密向量路均执行正分过滤（`.filter((hit) => hit.score > 0)`）并校验数值有限性、配合确定性并列排序后，零关键词命中的文档才不会白拿词法加分，让唯一精确报错码命中干净胜出；如果产品对“精确错误码无条件置顶”有硬性契约要求，还应在 RRF 之上叠加一条显式的精确字面加权（exact-match boost）规则。
 
-来看本书真实可运行的零依赖实现 `code-examples/src/memory/hybrid-search.ts`。先看文档结构与 BM25 词法打分——注意第 55 行特意把 `contextHeader` 与 `text` 拼接后再分词，这正是 Contextual BM25 发挥威力的核心细节：
+来看本书真实可运行的零依赖参考实现 `code-examples/src/memory/hybrid-search.ts`。需要坦诚说明的是：为了保持零外部依赖与可测试性，这份参考代码接收调用方预先算好的向量（`embedding` / `queryEmbedding`）与预先拼装好的 `contextHeader` + `text`，专注演示 **Contextual BM25 + 稠密向量 + 正分过滤 RRF** 核心骨架，本身不包含 Anthropic 离线用 LLM 生成上下文前缀或调用交叉编码器（Cross-Encoder）Reranker 的部分。先看第 9–88 行的文档结构、带 `Number.isFinite` 防护的余弦相似度与带正分过滤的 BM25 词法打分——注意第 56 行将 `contextHeader` 与 `text` 拼接后再分词，第 86–87 行过滤零分并做确定性 `id` 破平局：
 
 ```ts
-// 来源：code-examples/src/memory/hybrid-search.ts (L9-L86)
+// 来源：code-examples/src/memory/hybrid-search.ts (L9-L88)
 export interface IndexedDocument {
   readonly id: string;
   readonly text: string;
-  /** Optional contextual header prepended prior to indexing (Contextual Retrieval). */
+  /** Optional contextual header prepended prior to lexical indexing (Contextual BM25). */
   readonly contextHeader?: string;
   readonly embedding: readonly number[];
 }
@@ -278,6 +310,7 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   for (let i = 0; i < a.length; i++) {
     const va = a[i] ?? 0;
     const vb = b[i] ?? 0;
+    if (!Number.isFinite(va) || !Number.isFinite(vb)) return 0;
     dot += va * vb;
     normA += va * va;
     normB += vb * vb;
@@ -297,7 +330,7 @@ export function bm25Rank(
     tokenize(d.contextHeader ? `${d.contextHeader} ${d.text}` : d.text)
   );
   const N = docs.length;
-  if (N === 0) return [];
+  if (N === 0 || queryTerms.length === 0) return [];
 
   const avgdl = tokenizedDocs.reduce((sum, t) => sum + t.length, 0) / N || 1;
   const df = new Map<string, number>();
@@ -324,17 +357,18 @@ export function bm25Rank(
       }
       return { id: doc.id, score, text: doc.text };
     })
-    .sort((a, b) => b.score - a.score);
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 ```
 
-接下来是 `hybridSearchRRF`：分别拿到 BM25 词法排序与余弦相似度排序，再通过 `1 / (rrfK + idx + 1)` 融合截断出最终 `topK`（默认 `topK = 5`, `rrfK = 60`）：
+接下来是第 90–127 行的 `hybridSearchRRF`：对 BM25 词法路和余弦向量路都先做正分过滤（第 86 行与第 108 行）与确定性排序（第 87、109、125 行），再通过 `1 / (rrfK + idx + 1)`（第 115 行）融合截断出最终 `topK`（默认 `topK = 5`, `rrfK = 60`）：
 
 ```ts
-// 来源：code-examples/src/memory/hybrid-search.ts (L88-L124)
+// 来源：code-examples/src/memory/hybrid-search.ts (L90-L127)
 /**
- * Combines BM25 lexical ranking and dense cosine ranking using
- * Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))).
+ * Combines positive-score BM25 lexical candidates and positive-similarity dense
+ * candidates using Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))).
  */
 export function hybridSearchRRF(
   docs: readonly IndexedDocument[],
@@ -350,7 +384,8 @@ export function hybridSearchRRF(
       score: cosineSimilarity(d.embedding, queryEmbedding),
       text: d.text,
     }))
-    .sort((a, b) => b.score - a.score);
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const fused = new Map<string, { score: number; text: string }>();
   const addList = (list: readonly SearchHit[]) => {
@@ -366,7 +401,7 @@ export function hybridSearchRRF(
 
   return [...fused.entries()]
     .map(([id, v]) => ({ id, score: v.score, text: v.text }))
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .slice(0, topK);
 }
 ```
@@ -395,7 +430,7 @@ export function hybridSearchRRF(
 
 ## 本章参考与出处
 
-[1] Anthropic (2024-09). *Contextual retrieval in AI systems*. https://www.anthropic.com/research/contextual-retrieval — 提出 Contextual Embeddings 与 Contextual BM25 方案，并给出结合后检索失败率降低 49%、叠加 Reranking 后降低 67% 的官方评测结果。
+[1] Anthropic (2024-09). *Contextual retrieval in AI systems*. https://www.anthropic.com/research/contextual-retrieval — 提出 Contextual Embeddings 与 Contextual BM25 方案，并给出 Top-20 检索失败率由 5.7% 降至 2.9%（相对降 49%）、叠加 Reranking 后降至 1.9%（相对基线合计降 67%）的官方评测结果。
 
 [2] Nelson F. Liu et al. (2023-07-06). *Lost in the Middle: How Language Models Use Long Contexts*. https://arxiv.org/abs/2307.03172 — 实证长上下文中大语言模型对首尾信息检索准确率显著高于中间区域的 U 型注意力退化规律。
 
@@ -415,8 +450,10 @@ export function hybridSearchRRF(
 
 [10] Prateek Chhikara et al. (2025-04-28). *Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory*. https://arxiv.org/abs/2504.19413 — 提出面向生产环境的可扩展长期记忆提取、增量更新与检索架构。
 
-[11] OWASP GenAI Security Project (2026). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 定义包含 ASI06（Memory and Context Poisoning）在内的自主 Agent 十大安全风险分类。
+[11] OWASP GenAI Security Project (2025-12-09). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 发布于 2025 年 12 月，定义包含 ASI06（Memory and Context Poisoning）在内的自主 Agent 十大安全风险分类。
 
 [12] Simon Willison (2025-06-16). *The lethal trifecta for AI agents: private data, untrusted content, and external communication*. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ — 提出私有数据、不可信内容与外部通信同时存在时，间接 Prompt 注入导致静默数据外泄的「致命三要素」安全模型。
 
-[13] Daniel Miessler. *LifeOS (原 Personal AI Infrastructure / PAI)*. https://github.com/danielmiessler/LifeOS — 开源本地文本优先（Text-First）个人 AI 基础设施仓库，支撑本章 5.2 节关于纯 Markdown + Git 可审阅记忆范式及其过度预设边界的工程分析。
+[13] Daniel Miessler. *LifeOS (原 Personal AI Infrastructure / PAI)*. https://github.com/danielmiessler/LifeOS — 开源个人 AI 基础设施项目，倡导文本优先（Text-First）的 Markdown 记忆与工作流理念，支撑本章 5.2 节关于纯文本可审阅记忆范式及其架构权衡的分析。
+
+[14] Gordon V. Cormack, Charles L. A. Clarke & Stefan Buettcher (SIGIR 2009). *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods*. https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf — 提出倒数名次融合（RRF）算法及平滑常数 `k = 60` 经验取值，是混合检索多路排名融合的经典原论文。

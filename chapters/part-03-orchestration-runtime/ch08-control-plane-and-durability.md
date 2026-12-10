@@ -81,10 +81,10 @@ flowchart TD
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–154 行）的真实代码：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–162 行）的真实代码：
 
 ```ts
-// 来源: code-examples/src/runtime/event-store.ts (L13–L154)
+// 来源: code-examples/src/runtime/event-store.ts (L13–L162)
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -118,22 +118,25 @@ export class JsonlEventStore {
     sessionId: string,
     raw: string
   ): { readonly envelopes: StoredEnvelope[]; readonly validLines: string[]; readonly hadTornTail: boolean } {
-    const hasTrailingNewline = raw.endsWith("\n");
-    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    // Preserve exact newline termination: every index < rawLines.length - 1 ended with \n;
+    // ONLY index === rawLines.length - 1 is an unterminated trailing fragment.
+    const rawLines = raw.split(/\r?\n/);
     const envelopes: StoredEnvelope[] = [];
     const validLines: string[] = [];
     let hadTornTail = false;
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i]!;
+      const isUnterminatedTail = i === rawLines.length - 1;
+      if (line.trim().length === 0) continue;
       try {
         const parsed = JSON.parse(line) as StoredEnvelope;
         envelopes.push(parsed);
         validLines.push(line);
       } catch (parseErr) {
         // Tolerate ONLY an unterminated partial last line from an abrupt crash.
-        // A newline-terminated invalid record is corruption and MUST fail loudly.
-        if (i === lines.length - 1 && !hasTrailingNewline) {
+        // Any newline-terminated invalid record (even if followed by spaces) MUST fail loudly.
+        if (isUnterminatedTail) {
           hadTornTail = true;
           break;
         }
@@ -156,14 +159,19 @@ export class JsonlEventStore {
     }
 
     // Verified backward-compatible fallback for legacy `base64url` logs:
-    // accept ONLY if records inside belong to exact `sessionId` (blocks case-insensitive cross-reads).
+    // verify EVERY record's `event.sessionId` so mixed-ownership files are never migrated.
     try {
       const legacyRaw = await readFile(this.legacyFileFor(sessionId), "utf8");
       const parsed = this.parseRawLog(sessionId, legacyRaw);
-      if (parsed.envelopes.length > 0 && parsed.envelopes[0]!.event.sessionId === sessionId) {
-        return { raw: legacyRaw, fromLegacy: true };
+      if (parsed.envelopes.length === 0) return null;
+      const ownCount = parsed.envelopes.filter((env) => env.event.sessionId === sessionId).length;
+      if (ownCount === 0) return null;
+      if (ownCount !== parsed.envelopes.length) {
+        throw new Error(
+          `Mixed-session legacy event log detected for "${sessionId}"; refusing automatic migration.`
+        );
       }
-      return null;
+      return { raw: legacyRaw, fromLegacy: true };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
@@ -231,8 +239,8 @@ export class JsonlEventStore {
 
 这段 150 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
 
-- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–35 行）采用无损小写 **`hex` 编码**（`Buffer.from(sessionId, "utf8").toString("hex")`）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 `readVerifiedRaw()`（第 75–96 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会严格校验记录内的 `event.sessionId === sessionId`，绝不在大小写不敏感卷上跨会话误读。进程重启后首次调用 `append()`（第 128–147 行）时，会先执行 `recoverSession()`（第 114–126 行）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
-- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 149–153 行）与 `parseRawLog()`（第 42–73 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**仅容忍文件末尾且未以 `\n` 结尾**的骤停截断半行——一旦遇到**以完整换行符结尾但 JSON 无效**的记录或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
+- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–35 行）采用无损小写 **`hex` 编码**（`Buffer.from(sessionId, "utf8").toString("hex")`）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 同文件 `readVerifiedRaw()`（第 78–104 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会逐条校验全部记录的 `event.sessionId === sessionId`（若混入其他会话记录则 Fail-Closed 报错拒绝迁移），绝不在大小写不敏感卷上跨会话误读。进程重启后首次调用 `append()`（第 136–155 行）时，会先执行 `recoverSession()`（第 122–134 行）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
+- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 157–161 行）与 `parseRawLog()`（第 42–76 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**按原始换行位置严格判定，仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行——一旦遇到**已以换行符结尾但 JSON 无效**的记录（即使其后还跟有尾随空格）或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
 - **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `createAgUiTranslator` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
 - **集群演进边界（架构推断）**：`JsonlEventStore` 适用于单节点演示与本地代理；部署到多副本集群时，必须将其替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），并在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入。
 

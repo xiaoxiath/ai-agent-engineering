@@ -162,14 +162,27 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     assert.equal((await store3.readAll("AbC")).length, 1);
     assert.equal((await store3.readAll("abc")).length, 1);
 
-    // Complete newline-terminated corrupt record MUST throw (never silently dropped)
-    await appendFile(hexFile, '{"corrupt":\n', "utf8");
+    // Complete newline-terminated corrupt record (even if followed by trailing spaces!) MUST throw
+    await appendFile(hexFile, '{"corrupt":\n   ', "utf8");
     const storeCorrupt = new JsonlEventStore(dir);
     await assert.rejects(() => storeCorrupt.readAll("sess.1"), /Corrupt event log/);
     await assert.rejects(
       () => storeCorrupt.append({ type: "run_started", sessionId: "sess.1", timestamp: 4000, model: "sim" }),
       /Corrupt event log/
     );
+
+    // Legacy base64url log with MIXED session ownership MUST fail closed (refuse migration)
+    const mixedSid = "legacy-mixed-1";
+    const mixedB64 = Buffer.from(mixedSid, "utf8").toString("base64url");
+    await writeFile(
+      path.join(dir, `${mixedB64}.events.jsonl`),
+      JSON.stringify({ seq: 1, event: { type: "run_started", sessionId: mixedSid, timestamp: 10, model: "m" } }) +
+        "\n" +
+        JSON.stringify({ seq: 2, event: { type: "run_started", sessionId: "foreign-session", timestamp: 11, model: "m" } }) +
+        "\n",
+      "utf8"
+    );
+    await assert.rejects(() => new JsonlEventStore(dir).readAll(mixedSid), /Mixed-session legacy event log/);
 
     // Legacy base64url checkpoint & event log files migrate cleanly without losing idempotency or seq
     const legacySid = "legacy-upgrade-1";

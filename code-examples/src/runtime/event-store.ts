@@ -43,22 +43,25 @@ export class JsonlEventStore {
     sessionId: string,
     raw: string
   ): { readonly envelopes: StoredEnvelope[]; readonly validLines: string[]; readonly hadTornTail: boolean } {
-    const hasTrailingNewline = raw.endsWith("\n");
-    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    // Preserve exact newline termination: every index < rawLines.length - 1 ended with \n;
+    // ONLY index === rawLines.length - 1 is an unterminated trailing fragment.
+    const rawLines = raw.split(/\r?\n/);
     const envelopes: StoredEnvelope[] = [];
     const validLines: string[] = [];
     let hadTornTail = false;
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i]!;
+      const isUnterminatedTail = i === rawLines.length - 1;
+      if (line.trim().length === 0) continue;
       try {
         const parsed = JSON.parse(line) as StoredEnvelope;
         envelopes.push(parsed);
         validLines.push(line);
       } catch (parseErr) {
         // Tolerate ONLY an unterminated partial last line from an abrupt crash.
-        // A newline-terminated invalid record is corruption and MUST fail loudly.
-        if (i === lines.length - 1 && !hasTrailingNewline) {
+        // Any newline-terminated invalid record (even if followed by spaces) MUST fail loudly.
+        if (isUnterminatedTail) {
           hadTornTail = true;
           break;
         }
@@ -81,14 +84,19 @@ export class JsonlEventStore {
     }
 
     // Verified backward-compatible fallback for legacy `base64url` logs:
-    // accept ONLY if records inside belong to exact `sessionId` (blocks case-insensitive cross-reads).
+    // verify EVERY record's `event.sessionId` so mixed-ownership files are never migrated.
     try {
       const legacyRaw = await readFile(this.legacyFileFor(sessionId), "utf8");
       const parsed = this.parseRawLog(sessionId, legacyRaw);
-      if (parsed.envelopes.length > 0 && parsed.envelopes[0]!.event.sessionId === sessionId) {
-        return { raw: legacyRaw, fromLegacy: true };
+      if (parsed.envelopes.length === 0) return null;
+      const ownCount = parsed.envelopes.filter((env) => env.event.sessionId === sessionId).length;
+      if (ownCount === 0) return null;
+      if (ownCount !== parsed.envelopes.length) {
+        throw new Error(
+          `Mixed-session legacy event log detected for "${sessionId}"; refusing automatic migration.`
+        );
       }
-      return null;
+      return { raw: legacyRaw, fromLegacy: true };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;

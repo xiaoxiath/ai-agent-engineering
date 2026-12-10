@@ -4,11 +4,10 @@
  * Demonstrates the core architectural shifts of MCP 2026-07-28:
  * - Zero sticky sessions (no `Mcp-Session-Id` or stateful initialize handshake required)
  * - Enforces REQUIRED inbound gateway routing headers (`Mcp-Method` on all requests,
- *   `Mcp-Name` on `tools/call`), returning HTTP 400 + JSON-RPC `-32020` (`HeaderMismatch`)
- *   on missing or mismatched headers
- * - Validates per-request protocol version from `MCP-Protocol-Version` header and
- *   `_meta["io.modelcontextprotocol/protocolVersion"]`, returning `-32022`
- *   (`UnsupportedProtocolVersionError`) with `data: { supported, requested }`
+ *   `Mcp-Name` on `tools/call`) AND REQUIRED `MCP-Protocol-Version` header matching
+ *   `_meta["io.modelcontextprotocol/protocolVersion"]` (HTTP 400 + JSON-RPC `-32020` on missing/mismatch)
+ * - Returns HTTP 400 + JSON-RPC `-32022` (`UnsupportedProtocolVersionError`) with
+ *   `data: { supported, requested }` for unsupported protocol versions on non-discovery requests
  * - Implements `server/discover` (`supportedVersions` + `_meta["io.modelcontextprotocol/serverInfo"]`),
  *   `tools/list`, and `tools/call` with strict input validation and JSON-RPC error trapping
  */
@@ -75,7 +74,7 @@ export class StatelessMcpHandler {
       };
     }
 
-    // Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
+    // 1. Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
     const headerMethod = getHeaderCaseInsensitive(requestHeaders, "mcp-method");
     if (!headerMethod || headerMethod !== req.method) {
       return {
@@ -94,7 +93,8 @@ export class StatelessMcpHandler {
       };
     }
 
-    // Validate protocol version from `MCP-Protocol-Version` header and `_meta["io.modelcontextprotocol/protocolVersion"]`
+    // 2. Required `MCP-Protocol-Version` header AND `_meta["io.modelcontextprotocol/protocolVersion"]`
+    //    MUST both be present and identical on every modern 2026-07-28 POST request (-32020 otherwise).
     const headerVersion = getHeaderCaseInsensitive(requestHeaders, "mcp-protocol-version");
     const meta = req.params?._meta as Record<string, unknown> | undefined;
     const metaVersion =
@@ -102,7 +102,7 @@ export class StatelessMcpHandler {
         ? (meta["io.modelcontextprotocol/protocolVersion"] as string)
         : undefined;
 
-    if (headerVersion && metaVersion && headerVersion !== metaVersion) {
+    if (!headerVersion || !metaVersion || headerVersion !== metaVersion) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -111,18 +111,17 @@ export class StatelessMcpHandler {
           id: req.id,
           error: {
             code: -32020,
-            message: `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
+            message:
+              !headerVersion || !metaVersion
+                ? 'Both MCP-Protocol-Version header and params._meta["io.modelcontextprotocol/protocolVersion"] are required.'
+                : `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
           },
         },
       };
     }
 
-    const requestedVersion = metaVersion ?? headerVersion;
-    if (
-      req.method !== "server/discover" &&
-      requestedVersion !== undefined &&
-      requestedVersion !== MCP_PROTOCOL_VERSION
-    ) {
+    // 3. Reject unsupported protocol version on non-discovery requests with -32022 + supported list
+    if (req.method !== "server/discover" && headerVersion !== MCP_PROTOCOL_VERSION) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -134,7 +133,7 @@ export class StatelessMcpHandler {
             message: "Unsupported protocol version",
             data: {
               supported: [MCP_PROTOCOL_VERSION],
-              requested: requestedVersion,
+              requested: headerVersion,
             },
           },
         },
@@ -278,7 +277,7 @@ export class StatelessMcpHandler {
     }
 
     return {
-      status: 200,
+      status: 404,
       headers: responseHeaders,
       body: {
         jsonrpc: "2.0",

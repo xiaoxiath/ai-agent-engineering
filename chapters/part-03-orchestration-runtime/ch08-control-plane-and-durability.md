@@ -81,10 +81,10 @@ flowchart TD
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–140 行）的真实代码：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。下面看 `code-examples/src/runtime/event-store.ts`（第 13–154 行）的真实代码：
 
 ```ts
-// 来源: code-examples/src/runtime/event-store.ts (L13–L140)
+// 来源: code-examples/src/runtime/event-store.ts (L13–L154)
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -109,30 +109,31 @@ export class JsonlEventStore {
     return path.join(this.baseDir, `${encoded}.events.jsonl`);
   }
 
-  /** Recovers last valid seq and atomically trims any torn trailing line before new appends. */
-  private async recoverSession(sessionId: string): Promise<number> {
-    const target = this.fileFor(sessionId);
-    let raw: string;
-    try {
-      raw = await readFile(target, "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-      throw err;
-    }
+  private legacyFileFor(sessionId: string): string {
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.baseDir, `${encoded}.events.jsonl`);
+  }
 
+  private parseRawLog(
+    sessionId: string,
+    raw: string
+  ): { readonly envelopes: StoredEnvelope[]; readonly validLines: string[]; readonly hadTornTail: boolean } {
+    const hasTrailingNewline = raw.endsWith("\n");
     const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const envelopes: StoredEnvelope[] = [];
     const validLines: string[] = [];
-    let lastSeq = 0;
     let hadTornTail = false;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       try {
         const parsed = JSON.parse(line) as StoredEnvelope;
+        envelopes.push(parsed);
         validLines.push(line);
-        lastSeq = parsed.seq;
       } catch (parseErr) {
-        if (i === lines.length - 1) {
+        // Tolerate ONLY an unterminated partial last line from an abrupt crash.
+        // A newline-terminated invalid record is corruption and MUST fail loudly.
+        if (i === lines.length - 1 && !hasTrailingNewline) {
           hadTornTail = true;
           break;
         }
@@ -143,25 +144,60 @@ export class JsonlEventStore {
         );
       }
     }
+    return { envelopes, validLines, hadTornTail };
+  }
 
-    const missingFinalNewline = raw.length > 0 && !raw.endsWith("\n");
-    if (hadTornTail || missingFinalNewline) {
-      const cleaned = validLines.length > 0 ? validLines.join("\n") + "\n" : "";
-      const tmp = `${target}.${randomUUID()}.tmp`;
-      const handle = await open(tmp, "w");
-      try {
-        await handle.writeFile(cleaned, "utf8");
-        await handle.sync();
-      } catch (err) {
-        await handle.close();
-        await unlink(tmp).catch(() => undefined);
-        throw err;
-      }
-      await handle.close();
-      await rename(tmp, target);
+  private async readVerifiedRaw(sessionId: string): Promise<{ readonly raw: string; readonly fromLegacy: boolean } | null> {
+    try {
+      const raw = await readFile(this.fileFor(sessionId), "utf8");
+      return { raw, fromLegacy: false };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
 
-    return lastSeq;
+    // Verified backward-compatible fallback for legacy `base64url` logs:
+    // accept ONLY if records inside belong to exact `sessionId` (blocks case-insensitive cross-reads).
+    try {
+      const legacyRaw = await readFile(this.legacyFileFor(sessionId), "utf8");
+      const parsed = this.parseRawLog(sessionId, legacyRaw);
+      if (parsed.envelopes.length > 0 && parsed.envelopes[0]!.event.sessionId === sessionId) {
+        return { raw: legacyRaw, fromLegacy: true };
+      }
+      return null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  private async atomicWrite(target: string, content: string): Promise<void> {
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    const handle = await open(tmp, "w");
+    try {
+      await handle.writeFile(content, "utf8");
+      await handle.sync();
+    } catch (err) {
+      await handle.close();
+      await unlink(tmp).catch(() => undefined);
+      throw err;
+    }
+    await handle.close();
+    await rename(tmp, target);
+  }
+
+  /** Recovers last valid seq and atomically trims any unterminated torn trailing line before new appends. */
+  private async recoverSession(sessionId: string): Promise<number> {
+    const found = await this.readVerifiedRaw(sessionId);
+    if (!found) return 0;
+
+    const { envelopes, validLines, hadTornTail } = this.parseRawLog(sessionId, found.raw);
+    const missingFinalNewline = found.raw.length > 0 && !found.raw.endsWith("\n");
+    if (found.fromLegacy || hadTornTail || missingFinalNewline) {
+      const cleaned = validLines.length > 0 ? validLines.join("\n") + "\n" : "";
+      await this.atomicWrite(this.fileFor(sessionId), cleaned);
+    }
+
+    return envelopes.length > 0 ? envelopes[envelopes.length - 1]!.seq : 0;
   }
 
   async append(event: AgentEvent): Promise<StoredEnvelope> {
@@ -186,39 +222,17 @@ export class JsonlEventStore {
   }
 
   async readAll(sessionId: string): Promise<StoredEnvelope[]> {
-    let raw: string;
-    try {
-      raw = await readFile(this.fileFor(sessionId), "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw err;
-    }
-
-    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-    const out: StoredEnvelope[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
-      try {
-        out.push(JSON.parse(line) as StoredEnvelope);
-      } catch (parseErr) {
-        // Tolerate only an incomplete torn trailing line from an abrupt crash; fail on mid-log corruption.
-        if (i === lines.length - 1) break;
-        throw new Error(
-          `Corrupt event log for session "${sessionId}" at line ${i + 1}: ${
-            parseErr instanceof Error ? parseErr.message : String(parseErr)
-          }`
-        );
-      }
-    }
-    return out;
+    const found = await this.readVerifiedRaw(sessionId);
+    if (!found) return [];
+    return this.parseRawLog(sessionId, found.raw).envelopes;
   }
 }
 ```
 
-这段 120 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
+这段 150 余行的实现落下了四个生产级硬细节，也划清了日志的能力边界：
 
-- **小写 `hex` 无碰撞文件名 + 崩溃半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–35 行）采用无损小写 **`hex` 编码**（`Buffer.from(sessionId, "utf8").toString("hex")`）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）。进程重启后首次调用 `append()`（第 92–111 行）时，会先执行 `recoverSession()`（第 38–90 行）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过“临时文件 + `handle.sync()` + 原子 `rename`”将崩溃遗留的截断半行（torn trailing line）原子裁切干净并确保文件以 `\n` 结尾，防止新事件直接黏在残缺行尾把后续日志一起污染；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、崩溃截断半行恢复与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
-- **Fail-Closed 读取与崩溃半行容错**：`readAll()`（第 113–139 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，仅容忍文件**末尾最后一行**因宿主机骤停留下的截断半行（torn trailing line），若日志中间行发生 JSON 损坏则立即抛出带行号的明确错误，绝不静默丢事件。
+- **小写 `hex` 无碰撞文件名 + 兼容旧日志迁移 + 未换行半行原子裁切 + 会话级写串行队列**：`fileFor()`（第 32–35 行）采用无损小写 **`hex` 编码**（`Buffer.from(sessionId, "utf8").toString("hex")`）生成日志文件名，不仅杜绝 `a.b` 与 `a_b` 撞文件，更彻底消除了 macOS APFS / Windows 等**大小写不敏感文件系统**上的命名碰撞（若用含大小写字母的 `base64url`，不同 `sessionId` 如 `AbC` 与 `abc` 仍可能在大小写不敏感磁盘上互相覆盖）；同时 `readVerifiedRaw()`（第 75–96 行）在升级迁移场景下支持平滑回读旧 `base64url` 文件，但会严格校验记录内的 `event.sessionId === sessionId`，绝不在大小写不敏感卷上跨会话误读。进程重启后首次调用 `append()`（第 128–147 行）时，会先执行 `recoverSession()`（第 114–126 行）：不仅从磁盘回读最后一条有效事件的 `seq`（避免游标重置为 `[1, 1]` 破坏前端续传），还会**在追加任何新事件之前**，通过 `atomicWrite()`（临时文件 + `handle.sync()` + 原子 `rename`）将旧文件迁移至 `hex` 路径、把崩溃遗留的**未以 `\n` 结尾**的截断半行（torn trailing line）原子裁切干净并补齐末尾换行，防止新事件黏在残缺行尾污染后续日志；同时借助 `writeChains` 保证同一会话并发写入严格串行不交错（上述重启递增 `seq`、未换行半行裁切、完整坏行报错、旧日志迁移与大小写不敏感隔离均已在 `code-examples/tests/sandbox-multiagent-runtime.test.ts` 中通过专项测试验证）。
+- **Fail-Closed 读取与严格损坏判定**：`readAll()`（第 149–153 行）与 `parseRawLog()`（第 42–73 行）仅在文件尚不存在（`ENOENT`）时返回空数组，权限或 I/O 故障直接向上抛出；解析 JSONL 时，**仅容忍文件末尾且未以 `\n` 结尾**的骤停截断半行——一旦遇到**以完整换行符结尾但 JSON 无效**的记录或中间行损坏，无论是 `readAll()` 还是 `recoverSession()` 都会立即抛出带行号的明确错误，绝不静默丢弃损坏记录。
 - **明确日志边界——结构化事件审计与 UI 流重放源**：前端断线重连时只需带着本地最后收到的 `seq` 拉取增量事件即可无缝补齐对话与工具进度，直接喂给 AG-UI 流适配器 [5]（参见第 14 章 `code-examples/src/examples/enterprise-agent-demo.ts` 中 `EventBus` 同时驱动 `JsonlEventStore` 与 `createAgUiTranslator` 的联动）。同时需明确 `JsonlEventStore` 承载的是**结构化事件审计与 UI 流重放**——例如 `model_responded` 事件按设计仅保存 `contentPreview` 预览与 Token `usage`，而不落盘完整的原始 Prompt 与模型回复全文（避免日志膨胀与敏感内容过度留存）；若需做 100% 确定性的离线 LLM 回放排障，应在 Provider 层单独录制脱敏后的完整请求/响应夹具，再喂给 `ScriptedModelProvider`。
 - **集群演进边界（架构推断）**：`JsonlEventStore` 适用于单节点演示与本地代理；部署到多副本集群时，必须将其替换为支持原子自增序号或乐观锁的共享存储（例如 PostgreSQL `events(session_id, seq)` 唯一索引表、Kafka/NATS 日志流，或后文持久引擎自带的 History Store），并在写入前校验 `sessionId` 级独占租约，防止双活 Worker 交错写入。
 
@@ -226,10 +240,10 @@ export class JsonlEventStore {
 
 ### 机制二：检查点挂起与幂等键防重放（`durable-runner.ts`）
 
-解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–114 行）的完整核心实现：
+解决“重启不丢历史”还只走了一半，真正拦住开头那起“180 美元退两次”事故的，是**原子检查点快照与幂等副作用执行器**。下面直接看 `code-examples/src/runtime/durable-runner.ts`（第 11–128 行）的完整核心实现：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L11–L114)
+// 来源: code-examples/src/runtime/durable-runner.ts (L11–L128)
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -257,6 +271,11 @@ export class FileCheckpointStore {
     return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
+  private legacyPathFor(sessionId: string): string {
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.dir, `${encoded}.checkpoint.json`);
+  }
+
   /** Atomic write: write to temp file, flush to disk (`sync`), then atomically rename. */
   async save(cp: SessionCheckpoint): Promise<void> {
     await mkdir(this.dir, { recursive: true });
@@ -277,14 +296,23 @@ export class FileCheckpointStore {
 
   /** Fail-closed load: returns null ONLY on ENOENT; throws on corrupt/unreadable files. */
   async load(sessionId: string): Promise<SessionCheckpoint | null> {
-    let raw: string;
     try {
-      raw = await readFile(this.pathFor(sessionId), "utf8");
+      const raw = await readFile(this.pathFor(sessionId), "utf8");
+      return JSON.parse(raw) as SessionCheckpoint;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+
+    // Verified backward-compatible fallback for legacy `base64url` checkpoints:
+    // accept ONLY if `parsed.sessionId === sessionId` (prevents case-insensitive collisions).
+    try {
+      const legacyRaw = await readFile(this.legacyPathFor(sessionId), "utf8");
+      const parsed = JSON.parse(legacyRaw) as SessionCheckpoint;
+      return parsed.sessionId === sessionId ? parsed : null;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
-    return JSON.parse(raw) as SessionCheckpoint;
   }
 }
 
@@ -557,7 +585,7 @@ stateDiagram-v2
     Rejected --> [*]
 ```
 
-不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 96–105 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 105 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
+不过，老练的分布式系统工程师看到 `durable-runner.ts` 第 110–119 行一定会追问一个尖锐问题：**如果 `effectFn()` 刚刚把钱退给了支付网关，还没来得及执行第 119 行 `await store.save(updated)`，机器就在外部动作完成至本地检查点原子落盘之间断电了怎么办？**
 
 问得好——这正是经典的 **Dual-Write（双写）崩溃窗口**。靠本地账本自己永远无法 100% 消灭外部动作完成至本地检查点原子落盘之间的不确定性，所以生产级资金与发信工具必须遵守一条双保险规矩（**工程经验**）：**控制面采用「本地至少一次执行 + 幂等去重（At-Least-Once + Deduplication）」，同时把同一个不可变业务 `idempotencyKey` 原封不动透传给下游支付/邮件/工单 API 的 `Idempotency-Key` 请求头（或在下游不支持幂等头、请求超时结果未知时，通过交易状态查询接口先对账再决定是否补发）。** 这样即便在双写窗口内宕机，重启重投到达下游时也能由下游同键去重并返回原交易回执，从而实现真正的端到端**「等效一次（Effectively-Once）」**语义。
 

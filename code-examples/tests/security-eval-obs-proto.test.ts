@@ -247,8 +247,13 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
   const mcp = new StatelessMcpHandler("demo-mcp", "1.0.0", [pingTool]);
 
   const discover = await mcp.handlePost(
-    { jsonrpc: "2.0", id: 1, method: "server/discover" },
-    { "Mcp-Method": "server/discover" }
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: { _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION } },
+    },
+    { "MCP-Protocol-Version": MCP_PROTOCOL_VERSION, "Mcp-Method": "server/discover" }
   );
   assert.equal(discover.status, 200);
   assert.equal(discover.headers["mcp-protocol-version"], MCP_PROTOCOL_VERSION);
@@ -266,15 +271,32 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
   assert.equal(missingMethod.status, 400);
   assert.equal((missingMethod.body.error as { code: number }).code, -32020);
 
-  // Mismatched Mcp-Method or missing Mcp-Name on tools/call MUST return -32020
+  // Missing MCP-Protocol-Version header or _meta version MUST return HTTP 400 + JSON-RPC -32020
+  const missingVersion = await mcp.handlePost(
+    { jsonrpc: "2.0", id: 21, method: "tools/list" },
+    { "Mcp-Method": "tools/list" }
+  );
+  assert.equal(missingVersion.status, 400);
+  assert.equal((missingVersion.body.error as { code: number }).code, -32020);
+
+  // Missing Mcp-Name on tools/call MUST return -32020
   const missingToolName = await mcp.handlePost(
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ping", arguments: {} } },
-    { "Mcp-Method": "tools/call" }
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "ping",
+        arguments: {},
+        _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION },
+      },
+    },
+    { "MCP-Protocol-Version": MCP_PROTOCOL_VERSION, "Mcp-Method": "tools/call" }
   );
   assert.equal(missingToolName.status, 400);
   assert.equal((missingToolName.body.error as { code: number }).code, -32020);
 
-  // Unsupported _meta["io.modelcontextprotocol/protocolVersion"] MUST return -32022 with supported list
+  // Matching but unsupported protocol version MUST return HTTP 400 + JSON-RPC -32022 with supported list
   const badVersion = await mcp.handlePost(
     {
       jsonrpc: "2.0",
@@ -282,7 +304,7 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
       method: "tools/list",
       params: { _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } },
     },
-    { "Mcp-Method": "tools/list" }
+    { "MCP-Protocol-Version": "1900-01-01", "Mcp-Method": "tools/list" }
   );
   assert.equal(badVersion.status, 400);
   assert.equal((badVersion.body.error as { code: number }).code, -32022);
@@ -356,4 +378,14 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
       assert.equal(interruptedEnd[0].outcome.interrupts[0]?.toolCallId, "c-refund");
     }
   }
+
+  // Non-completed failure stop reasons MUST emit RUN_ERROR rather than outcome: success
+  const failedEnd = translateToAgUiEvents({
+    type: "run_finished",
+    sessionId: "th-1",
+    timestamp: 104,
+    stopReason: "budget_exceeded",
+    steps: 3,
+  });
+  assert.equal(failedEnd[0]?.type, "RUN_ERROR");
 });

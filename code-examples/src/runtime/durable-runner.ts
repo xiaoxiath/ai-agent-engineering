@@ -35,6 +35,11 @@ export class FileCheckpointStore {
     return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
+  private legacyPathFor(sessionId: string): string {
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.dir, `${encoded}.checkpoint.json`);
+  }
+
   /** Atomic write: write to temp file, flush to disk (`sync`), then atomically rename. */
   async save(cp: SessionCheckpoint): Promise<void> {
     await mkdir(this.dir, { recursive: true });
@@ -55,14 +60,23 @@ export class FileCheckpointStore {
 
   /** Fail-closed load: returns null ONLY on ENOENT; throws on corrupt/unreadable files. */
   async load(sessionId: string): Promise<SessionCheckpoint | null> {
-    let raw: string;
     try {
-      raw = await readFile(this.pathFor(sessionId), "utf8");
+      const raw = await readFile(this.pathFor(sessionId), "utf8");
+      return JSON.parse(raw) as SessionCheckpoint;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+
+    // Verified backward-compatible fallback for legacy `base64url` checkpoints:
+    // accept ONLY if `parsed.sessionId === sessionId` (prevents case-insensitive collisions).
+    try {
+      const legacyRaw = await readFile(this.legacyPathFor(sessionId), "utf8");
+      const parsed = JSON.parse(legacyRaw) as SessionCheckpoint;
+      return parsed.sessionId === sessionId ? parsed : null;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
-    return JSON.parse(raw) as SessionCheckpoint;
   }
 }
 

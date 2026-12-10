@@ -307,10 +307,10 @@ Phase 1 订阅 `EventBus`，一边把所有原始事件追加写入 JSONL 审计
     const allStoredEvents = await eventStoreB.readAll(sessionId);
 ```
 
-支撑上述可靠性的底层实现同样简洁透明。其一是 `code-examples/src/runtime/durable-runner.ts`：其中 `FileCheckpointStore.pathFor`（lines 33-36）使用小写 `hex` 编码生成检查点文件名（杜绝大小写不敏感文件系统上的碰撞风险），`save`（lines 39-54）采用临时文件写入 + `handle.sync()` 刷盘 + `rename()` 原子替换，`load`（lines 57-66）仅在 `ENOENT` 时返回 `null`、遇到损坏 JSON 直接抛错 Fail-Closed；而 `executeIdempotentEffect`（lines 76-114）按**会话粒度（`sessionId`）**串行化并发检查点更新，先从磁盘重读最新检查点再决定执行或重放：
+支撑上述可靠性的底层实现同样简洁透明。其一是 `code-examples/src/runtime/durable-runner.ts`：其中 `FileCheckpointStore.pathFor`（lines 33-36）使用小写 `hex` 编码生成检查点文件名（杜绝大小写不敏感文件系统上的碰撞风险，并在 `load` 中提供经 `sessionId` 严格校验的旧 `base64url` 升级回读兼容），`save`（lines 44-59）采用临时文件写入 + `handle.sync()` 刷盘 + `rename()` 原子替换，`load`（lines 62-80）仅在 `ENOENT` 时返回 `null`、遇到损坏 JSON 直接抛错 Fail-Closed；而 `executeIdempotentEffect`（lines 90-128）按**会话粒度（`sessionId`）**串行化并发检查点更新，先从磁盘重读最新检查点再决定执行或重放：
 
 ```ts
-// 摘自 code-examples/src/runtime/durable-runner.ts (lines 76-114)
+// 摘自 code-examples/src/runtime/durable-runner.ts (lines 90-128)
 export async function executeIdempotentEffect(
   store: FileCheckpointStore,
   fallbackCheckpoint: SessionCheckpoint,
@@ -352,10 +352,10 @@ export async function executeIdempotentEffect(
 }
 ```
 
-其二是 `code-examples/src/protocols/ag-ui-stream.ts` 的事件适配逻辑：`run_started` 自动补发基线 `STATE_SNAPSHOT`（让前端 JSON Patch 有锚点可依），`tool_call_completed` 拆分为 `TOOL_CALL_END` + `TOOL_CALL_RESULT`（附 `messageId`），`tool_call_blocked` 严格区分人工审批与硬策略拒绝（lines 116-154），并且有状态的 `createAgUiTranslator`（lines 203-216）会记住触发审批的 `toolCallId`，让 Phase 1 暂停时的 `RUN_FINISHED`（lines 155-171）发出符合 AG-UI 1.0 规范的 `outcome: { type: "interrupt", interrupts: [...] }`：
+其二是 `code-examples/src/protocols/ag-ui-stream.ts` 的事件适配逻辑：`run_started` 自动补发基线 `STATE_SNAPSHOT`（让前端 JSON Patch 有锚点可依），`tool_call_completed` 拆分为 `TOOL_CALL_END` + `TOOL_CALL_RESULT`（附 `messageId`），`tool_call_blocked` 严格区分人工审批与硬策略拒绝（lines 122-160），并且有状态的 `createAgUiTranslator`（lines 219-232）会记住触发审批的 `toolCallId`，让 Phase 1 暂停时的 `RUN_FINISHED`（lines 161-177）发出符合 AG-UI 1.0 规范的 `outcome: { type: "interrupt", interrupts: [...] }`（异常失败则发出 `RUN_ERROR`）：
 
 ```ts
-// 摘自 code-examples/src/protocols/ag-ui-stream.ts (lines 116-154)
+// 摘自 code-examples/src/protocols/ag-ui-stream.ts (lines 122-160)
     case "tool_call_blocked":
       if (event.requiresApproval) {
         return [

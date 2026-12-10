@@ -2,12 +2,12 @@
  * Append-Only JSONL Event Store for Event Auditing & Crash-Safe Replay (Ch08).
  *
  * Guarantees:
- * - Lossless lowercase hex filenames (immune to case-insensitive macOS/Windows collisions)
+ * - Lossless lowercase hex filenames (immune to case-insensitive macOS/Windows collisions),
+ *   with verified `sessionId`-checked fallback migration for legacy `base64url` logs
  * - Lazy sequence recovery from existing disk log across process restarts
- * - Truncates an incomplete torn trailing line atomically before appending after crash recovery
+ * - Trims ONLY an unterminated torn trailing line (`!raw.endsWith("\n")`) atomically before
+ *   new appends; throws loudly on any complete newline-terminated corrupt record
  * - Per-session serialized writes (no interleaved sequence numbers)
- * - Fail-closed reads: only ENOENT returns empty; tolerates at most a partial
- *   torn trailing line from an abrupt crash while surfacing mid-file corruption
  */
 
 import { randomUUID } from "node:crypto";
@@ -34,30 +34,31 @@ export class JsonlEventStore {
     return path.join(this.baseDir, `${encoded}.events.jsonl`);
   }
 
-  /** Recovers last valid seq and atomically trims any torn trailing line before new appends. */
-  private async recoverSession(sessionId: string): Promise<number> {
-    const target = this.fileFor(sessionId);
-    let raw: string;
-    try {
-      raw = await readFile(target, "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-      throw err;
-    }
+  private legacyFileFor(sessionId: string): string {
+    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    return path.join(this.baseDir, `${encoded}.events.jsonl`);
+  }
 
+  private parseRawLog(
+    sessionId: string,
+    raw: string
+  ): { readonly envelopes: StoredEnvelope[]; readonly validLines: string[]; readonly hadTornTail: boolean } {
+    const hasTrailingNewline = raw.endsWith("\n");
     const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const envelopes: StoredEnvelope[] = [];
     const validLines: string[] = [];
-    let lastSeq = 0;
     let hadTornTail = false;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       try {
         const parsed = JSON.parse(line) as StoredEnvelope;
+        envelopes.push(parsed);
         validLines.push(line);
-        lastSeq = parsed.seq;
       } catch (parseErr) {
-        if (i === lines.length - 1) {
+        // Tolerate ONLY an unterminated partial last line from an abrupt crash.
+        // A newline-terminated invalid record is corruption and MUST fail loudly.
+        if (i === lines.length - 1 && !hasTrailingNewline) {
           hadTornTail = true;
           break;
         }
@@ -68,25 +69,60 @@ export class JsonlEventStore {
         );
       }
     }
+    return { envelopes, validLines, hadTornTail };
+  }
 
-    const missingFinalNewline = raw.length > 0 && !raw.endsWith("\n");
-    if (hadTornTail || missingFinalNewline) {
-      const cleaned = validLines.length > 0 ? validLines.join("\n") + "\n" : "";
-      const tmp = `${target}.${randomUUID()}.tmp`;
-      const handle = await open(tmp, "w");
-      try {
-        await handle.writeFile(cleaned, "utf8");
-        await handle.sync();
-      } catch (err) {
-        await handle.close();
-        await unlink(tmp).catch(() => undefined);
-        throw err;
-      }
-      await handle.close();
-      await rename(tmp, target);
+  private async readVerifiedRaw(sessionId: string): Promise<{ readonly raw: string; readonly fromLegacy: boolean } | null> {
+    try {
+      const raw = await readFile(this.fileFor(sessionId), "utf8");
+      return { raw, fromLegacy: false };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
 
-    return lastSeq;
+    // Verified backward-compatible fallback for legacy `base64url` logs:
+    // accept ONLY if records inside belong to exact `sessionId` (blocks case-insensitive cross-reads).
+    try {
+      const legacyRaw = await readFile(this.legacyFileFor(sessionId), "utf8");
+      const parsed = this.parseRawLog(sessionId, legacyRaw);
+      if (parsed.envelopes.length > 0 && parsed.envelopes[0]!.event.sessionId === sessionId) {
+        return { raw: legacyRaw, fromLegacy: true };
+      }
+      return null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  private async atomicWrite(target: string, content: string): Promise<void> {
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    const handle = await open(tmp, "w");
+    try {
+      await handle.writeFile(content, "utf8");
+      await handle.sync();
+    } catch (err) {
+      await handle.close();
+      await unlink(tmp).catch(() => undefined);
+      throw err;
+    }
+    await handle.close();
+    await rename(tmp, target);
+  }
+
+  /** Recovers last valid seq and atomically trims any unterminated torn trailing line before new appends. */
+  private async recoverSession(sessionId: string): Promise<number> {
+    const found = await this.readVerifiedRaw(sessionId);
+    if (!found) return 0;
+
+    const { envelopes, validLines, hadTornTail } = this.parseRawLog(sessionId, found.raw);
+    const missingFinalNewline = found.raw.length > 0 && !found.raw.endsWith("\n");
+    if (found.fromLegacy || hadTornTail || missingFinalNewline) {
+      const cleaned = validLines.length > 0 ? validLines.join("\n") + "\n" : "";
+      await this.atomicWrite(this.fileFor(sessionId), cleaned);
+    }
+
+    return envelopes.length > 0 ? envelopes[envelopes.length - 1]!.seq : 0;
   }
 
   async append(event: AgentEvent): Promise<StoredEnvelope> {
@@ -111,30 +147,8 @@ export class JsonlEventStore {
   }
 
   async readAll(sessionId: string): Promise<StoredEnvelope[]> {
-    let raw: string;
-    try {
-      raw = await readFile(this.fileFor(sessionId), "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw err;
-    }
-
-    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-    const out: StoredEnvelope[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i]!;
-      try {
-        out.push(JSON.parse(line) as StoredEnvelope);
-      } catch (parseErr) {
-        // Tolerate only an incomplete torn trailing line from an abrupt crash; fail on mid-log corruption.
-        if (i === lines.length - 1) break;
-        throw new Error(
-          `Corrupt event log for session "${sessionId}" at line ${i + 1}: ${
-            parseErr instanceof Error ? parseErr.message : String(parseErr)
-          }`
-        );
-      }
-    }
-    return out;
+    const found = await this.readVerifiedRaw(sessionId);
+    if (!found) return [];
+    return this.parseRawLog(sessionId, found.raw).envelopes;
   }
 }

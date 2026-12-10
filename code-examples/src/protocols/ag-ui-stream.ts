@@ -73,6 +73,12 @@ export type AgUiEvent =
       readonly outcome: AgUiRunFinishedOutcome;
       readonly result?: Record<string, unknown>;
       readonly timestamp: number;
+    }
+  | {
+      readonly type: "RUN_ERROR";
+      readonly message: string;
+      readonly code: string;
+      readonly timestamp: number;
     };
 
 export function translateToAgUiEvents(
@@ -180,13 +186,23 @@ export function translateToAgUiEvents(
           },
         ];
       }
+      if (event.stopReason === "completed") {
+        return [
+          {
+            type: "RUN_FINISHED",
+            threadId: event.sessionId,
+            runId,
+            outcome: { type: "success" },
+            result: { stopReason: event.stopReason, steps: event.steps },
+            timestamp: event.timestamp,
+          },
+        ];
+      }
       return [
         {
-          type: "RUN_FINISHED",
-          threadId: event.sessionId,
-          runId,
-          outcome: { type: "success" },
-          result: { stopReason: event.stopReason, steps: event.steps },
+          type: "RUN_ERROR",
+          message: `Run terminated with stopReason="${event.stopReason}" after ${event.steps} steps.`,
+          code: event.stopReason,
           timestamp: event.timestamp,
         },
       ];

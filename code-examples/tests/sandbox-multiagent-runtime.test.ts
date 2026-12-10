@@ -162,6 +162,43 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     assert.equal((await store3.readAll("AbC")).length, 1);
     assert.equal((await store3.readAll("abc")).length, 1);
 
+    // Complete newline-terminated corrupt record MUST throw (never silently dropped)
+    await appendFile(hexFile, '{"corrupt":\n', "utf8");
+    const storeCorrupt = new JsonlEventStore(dir);
+    await assert.rejects(() => storeCorrupt.readAll("sess.1"), /Corrupt event log/);
+    await assert.rejects(
+      () => storeCorrupt.append({ type: "run_started", sessionId: "sess.1", timestamp: 4000, model: "sim" }),
+      /Corrupt event log/
+    );
+
+    // Legacy base64url checkpoint & event log files migrate cleanly without losing idempotency or seq
+    const legacySid = "legacy-upgrade-1";
+    const legacyB64 = Buffer.from(legacySid, "utf8").toString("base64url");
+    await writeFile(
+      path.join(dir, `${legacyB64}.events.jsonl`),
+      JSON.stringify({ seq: 5, event: { type: "run_started", sessionId: legacySid, timestamp: 10, model: "m" } }) + "\n",
+      "utf8"
+    );
+    const storeMigrate = new JsonlEventStore(dir);
+    const nextEnv = await storeMigrate.append({ type: "run_finished", sessionId: legacySid, timestamp: 20, stopReason: "completed", steps: 1 });
+    assert.equal(nextEnv.seq, 6);
+    assert.deepEqual((await storeMigrate.readAll(legacySid)).map((e) => e.seq), [5, 6]);
+
+    await writeFile(
+      path.join(dir, `${legacyB64}.checkpoint.json`),
+      JSON.stringify({
+        sessionId: legacySid,
+        status: "running",
+        messages: [],
+        completedEffects: { "refund-req:LEGACY": { output: "cached-legacy" } },
+        updatedAt: "2026-12-10T00:00:00Z",
+      }),
+      "utf8"
+    );
+    const cpMigrate = new FileCheckpointStore(dir);
+    const loadedLegacy = await cpMigrate.load(legacySid);
+    assert.equal(loadedLegacy?.completedEffects["refund-req:LEGACY"]?.output, "cached-legacy");
+
     const cpStoreA = new FileCheckpointStore(dir);
     const cp: SessionCheckpoint = {
       sessionId: "sess.1",

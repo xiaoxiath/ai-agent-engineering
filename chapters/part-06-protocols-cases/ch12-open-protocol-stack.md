@@ -47,7 +47,7 @@ MCP（Model Context Protocol）是四层协议中落地最广的一层，负责�
 
 **MCP `2026-07-28` 规范** [2] 对云端传输层动了一次彻底的外科手术，确立了**默认无状态（Stateless by Default）的 Streamable HTTP** 模型：
 1. **默认无需 `Mcp-Session-Id` 与有状态 `initialize` 握手**：每一次 HTTP POST 请求都是完整自洽的无状态调用，可以由负载均衡器自由调度到任意健康副本，零粘性路由依赖，天然适配 Serverless 与弹性伸缩 [2]。
-2. **每请求声明协议版本（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：协议版本随每次请求在 `MCP-Protocol-Version` 请求头和/或 `params._meta["io.modelcontextprotocol/protocolVersion"]` 中显式声明，服务端无需靠内存维持连接握手状态。若请求头与 `_meta` 同时存在但版本不一致，返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；若请求的协议版本不被服务端支持（非 `server/discover` 请求），则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
+2. **每请求强制双通道版本声明（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：在现代无状态模式下，每次 POST 请求都**必须同时携带** `MCP-Protocol-Version` HTTP 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 且两者完全一致——任一缺失或两者不一致均返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
 3. **必填入站路由请求头 `Mcp-Method` 与 `Mcp-Name`**：由**客户端在发起 HTTP 请求时写入请求头**——其中 **`Mcp-Method` 在所有请求中均为必填（REQUIRED）**，**`Mcp-Name` 在 `tools/call` 请求中为必填（REQUIRED）**，使前置 L7 API 网关、WAF、限流器与观测代理在**请求转发至 MCP Server 之前**就能免解析 JSON Body，直接针对 `tools/call` 里的特定高危工具施加精细路由、配额与审计策略；与此同时，**MCP Server 收到请求后必须校验这些必填请求头是否完整且与 JSON-RPC Body 一致**，一旦发现**缺失或伪造不匹配**，立即返回 HTTP `400` 与标准 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`）[2]。
 4. **新增 `server/discover` 发现端点**：取代过去混杂在连接建立阶段的能力协商，客户端可按需无状态探测服务端的 `supportedVersions`、`capabilities` 与 `_meta["io.modelcontextprotocol/serverInfo"]` 等发现元数据 [2]。
 
@@ -68,10 +68,10 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ### 代码剖析：实现无状态 Streamable HTTP MCP 处理器
 
-查看本书配套代码 `code-examples/src/protocols/mcp-stateless-http.ts`（L46–L290；同文件 L19–L44 定义 `MCP_PROTOCOL_VERSION = "2026-07-28"`、请求/响应接口与大小写无关读头辅助函数 `getHeaderCaseInsensitive`）。需要诚实说明定位：**这是一个零外部依赖的进程内分发器（in-process dispatcher）**，目的是把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者；真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 来承载底层 HTTP 传输、流式响应与 OAuth 集成：
+查看本书配套代码 `code-examples/src/protocols/mcp-stateless-http.ts`（L45–L289；同文件 L18–L43 定义 `MCP_PROTOCOL_VERSION = "2026-07-28"`、请求/响应接口与大小写无关读头辅助函数 `getHeaderCaseInsensitive`）。需要诚实说明定位：**这是一个零外部依赖的进程内分发器（in-process dispatcher）**，目的是把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者；真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 来承载底层 HTTP 传输、流式响应与 OAuth 集成：
 
 ```ts
-// 文件路径：code-examples/src/protocols/mcp-stateless-http.ts（L46–L290）
+// 文件路径：code-examples/src/protocols/mcp-stateless-http.ts（L45–L289）
 export class StatelessMcpHandler {
   private readonly serverName: string;
   private readonly serverVersion: string;
@@ -104,7 +104,7 @@ export class StatelessMcpHandler {
       };
     }
 
-    // Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
+    // 1. Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
     const headerMethod = getHeaderCaseInsensitive(requestHeaders, "mcp-method");
     if (!headerMethod || headerMethod !== req.method) {
       return {
@@ -123,7 +123,8 @@ export class StatelessMcpHandler {
       };
     }
 
-    // Validate protocol version from `MCP-Protocol-Version` header and `_meta["io.modelcontextprotocol/protocolVersion"]`
+    // 2. Required `MCP-Protocol-Version` header AND `_meta["io.modelcontextprotocol/protocolVersion"]`
+    //    MUST both be present and identical on every modern 2026-07-28 POST request (-32020 otherwise).
     const headerVersion = getHeaderCaseInsensitive(requestHeaders, "mcp-protocol-version");
     const meta = req.params?._meta as Record<string, unknown> | undefined;
     const metaVersion =
@@ -131,7 +132,7 @@ export class StatelessMcpHandler {
         ? (meta["io.modelcontextprotocol/protocolVersion"] as string)
         : undefined;
 
-    if (headerVersion && metaVersion && headerVersion !== metaVersion) {
+    if (!headerVersion || !metaVersion || headerVersion !== metaVersion) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -140,18 +141,17 @@ export class StatelessMcpHandler {
           id: req.id,
           error: {
             code: -32020,
-            message: `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
+            message:
+              !headerVersion || !metaVersion
+                ? 'Both MCP-Protocol-Version header and params._meta["io.modelcontextprotocol/protocolVersion"] are required.'
+                : `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
           },
         },
       };
     }
 
-    const requestedVersion = metaVersion ?? headerVersion;
-    if (
-      req.method !== "server/discover" &&
-      requestedVersion !== undefined &&
-      requestedVersion !== MCP_PROTOCOL_VERSION
-    ) {
+    // 3. Reject unsupported protocol version on non-discovery requests with -32022 + supported list
+    if (req.method !== "server/discover" && headerVersion !== MCP_PROTOCOL_VERSION) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -163,7 +163,7 @@ export class StatelessMcpHandler {
             message: "Unsupported protocol version",
             data: {
               supported: [MCP_PROTOCOL_VERSION],
-              requested: requestedVersion,
+              requested: headerVersion,
             },
           },
         },
@@ -307,7 +307,7 @@ export class StatelessMcpHandler {
     }
 
     return {
-      status: 200,
+      status: 404,
       headers: responseHeaders,
       body: {
         jsonrpc: "2.0",
@@ -320,11 +320,11 @@ export class StatelessMcpHandler {
 ```
 
 留意五处与生产运维和安全直接相关的设计细节：
-- **零连接状态（L46–L55、L144–L165）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
-- **必填入站路由头校验，堵死网关绕过（L57–L64、L78–L95、L183–L200）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L260–L275）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
-- **每请求双通道版本校验与标准错误码 `-32022`（L97–L142）**：同时读取 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——若两者同时给出却不一致，同样以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若解析出的请求版本不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L277–L292）。
-- **保护调用方 KV Cache（L167–L180）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L169），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
-- **参数校验与干净的 JSON-RPC 错误捕获（L202–L288）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`（未支持方法返回 `-32601`），不再返回容易混淆网关告警的 HTTP 404；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
+- **零连接状态（L45–L54、L143–L164）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
+- **必填入站路由头校验，堵死网关绕过（L56–L63、L77–L94、L182–L199）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L264–L296）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
+- **每请求必填双通道版本校验与标准错误码 `-32022`（L96–L141）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 `code-examples/tests/security-eval-obs-proto.test.ts`，L298–L313）。
+- **保护调用方 KV Cache（L166–L179）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L168），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
+- **参数校验与规范的 JSON-RPC 错误捕获（L201–L287）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，不再对未知工具误返 HTTP 404；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
 
 > **失效边界：什么时候不该强行把工具做成远程 MCP？**
 > 如果某个工具只给当前单个 Agent 进程内部使用，且需要微秒级高频访问本地内存数据结构或文件句柄（例如编码 Agent 的本地正则检索、AST 解析），硬套一层 HTTP + JSON-RPC MCP 服务端只会平白增加序列化开销、网络超时与运维进程数。MCP 的真正价值在于**跨进程、跨团队、跨权限域的工具复用**。
@@ -393,7 +393,7 @@ sequenceDiagram
 直接看 `code-examples/src/protocols/ag-ui-stream.ts`（L16–L220）的完整实现。先划清边界：**这里实现的是对齐 AG-UI 1.0 核心事件契约的最小化子集**，因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射与 SSE 帧编码：
 
 ```ts
-// 文件路径：code-examples/src/protocols/ag-ui-stream.ts（L16–L220）
+// 文件路径：code-examples/src/protocols/ag-ui-stream.ts（L16–L236）
 export interface AgUiInterrupt {
   readonly id: string;
   readonly reason: string;
@@ -453,6 +453,12 @@ export type AgUiEvent =
       readonly runId: string;
       readonly outcome: AgUiRunFinishedOutcome;
       readonly result?: Record<string, unknown>;
+      readonly timestamp: number;
+    }
+  | {
+      readonly type: "RUN_ERROR";
+      readonly message: string;
+      readonly code: string;
       readonly timestamp: number;
     };
 
@@ -561,13 +567,23 @@ export function translateToAgUiEvents(
           },
         ];
       }
+      if (event.stopReason === "completed") {
+        return [
+          {
+            type: "RUN_FINISHED",
+            threadId: event.sessionId,
+            runId,
+            outcome: { type: "success" },
+            result: { stopReason: event.stopReason, steps: event.steps },
+            timestamp: event.timestamp,
+          },
+        ];
+      }
       return [
         {
-          type: "RUN_FINISHED",
-          threadId: event.sessionId,
-          runId,
-          outcome: { type: "success" },
-          result: { stopReason: event.stopReason, steps: event.steps },
+          type: "RUN_ERROR",
+          message: `Run terminated with stopReason="${event.stopReason}" after ${event.steps} steps.`,
+          code: event.stopReason,
           timestamp: event.timestamp,
         },
       ];
@@ -602,10 +618,10 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 ```
 
 留意这段适配器中五项对齐 AG-UI 1.0 规范的关键设计与生产补全要点：
-1. **完整生命周期字段与事件成对闭合（L29–L34、L41–L59、L69–L76、L104–L115）**：`RUN_STARTED` 与 `RUN_FINISHED` 均携带必填 **`runId`**；工具返回时，一条内部 `tool_call_completed` 翻译为 **`TOOL_CALL_END`**（关闭调用）加 **`TOOL_CALL_RESULT`**（携带必填 **`messageId`** 与 `role: "tool"`，不再夹带非标准的 `isError` 字段）。
-2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L84–L92）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
-3. **审批卡片与硬拒绝彻底分流（L116–L154）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L320–L333 验证）。
-4. **AG-UI 1.0 `RunFinishedOutcome` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L76、L155–L216）**：AG-UI 1.0 要求 `RUN_FINISHED` 必须显式携带结构化 **`outcome`** 以区分运行终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**，否则前端会误以为任务已正常结束而收起审批界面）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在真正完成时输出 `outcome: { type: "success" }` 并附带 `result: { stopReason, steps }`。因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，让翻译器记住触发挂起的审批调用上下文，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L335–L358 验证）。
+1. **完整生命周期字段与事件成对闭合（L29–L34、L41–L59、L69–L82、L110–L121）**：`RUN_STARTED` 与 `RUN_FINISHED` 均携带必填 **`runId`**；工具返回时，一条内部 `tool_call_completed` 翻译为 **`TOOL_CALL_END`**（关闭调用）加 **`TOOL_CALL_RESULT`**（携带必填 **`messageId`** 与 `role: "tool"`，不再夹带非标准的 `isError` 字段）。
+2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L90–L98）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
+3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L341–L354 验证）。
+4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，让翻译器记住触发挂起的审批调用上下文，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 `code-examples/tests/security-eval-obs-proto.test.ts`，L356–L390 验证）。
 5. **最小化子集的生产补全**：真实生产环境部署 AG-UI 1.0 时，除上述子集外，还应补充配对的 `STEP_FINISHED`（与流式文本 `TEXT_MESSAGE_*` 事件）、在用户提交审批后显式下发 `STATE_DELTA` 将 `/pendingApproval` 清空为 `null`，并实现客户端到宿主的审批 HTTP POST 接口以及基于游标（如 `Last-Event-ID`）的断线重连重放。
 
 > **失效边界**：对于无 UI 界面的后台定时巡检、Webhook 自动工单分拣或离线批处理 Agent，引入 AG-UI 毫无收益，直接把事件写进 OTel Trace 与 `JsonlEventStore` 即可。

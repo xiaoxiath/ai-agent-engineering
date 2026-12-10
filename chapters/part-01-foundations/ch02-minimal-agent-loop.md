@@ -233,6 +233,14 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | **LangGraph** [14] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
 | **自建薄 Harness**（本书 `runAgentLoop`） | ~480 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` 组合管道 | 需要 100% 掌控前缀缓存、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–12 章覆盖） |
 
+> **一线手记（Keith）**
+>
+> 做 Agent 工具层时，最容易陷入一种两头不讨好的拉扯：同一项工程任务，如果底层只给几个通用原语，弱一点的模型很容易在多步拼接里填错参数、绕远路；反过来，如果你把业务流程全焊死成一个“大而全”的复合工具，等下个月换上更强的前沿模型，这套硬封装反而会捆住它的手脚，连灵活变通的缝隙都没了。
+>
+> 我现在的拆法非常干脆：**底层原子工具层必须像乐高底板一样稳定、中立、极简，把业务聚合留给按模型强弱可插拔的上层 Skill，把权限与风控留在外层的阻塞式 Hook。** 具体来说，底层只维护少数正交、不会随业务天天变的原子能力（比如编码场景里的 `read` / `write` / `edit` / `bash`）；面向较弱模型或高合规重复流程，再按需挂载语义聚拢、确定性高的封装 Skill 或工作流模板（详见 [第 4 章](../part-02-context-tools-execution/ch04-tools-aci-and-skills.md)），让强模型既可以直接自由组合原子工具，也能在需要标准流程时按需加载技能。
+>
+> 同理，千万别急着把权限弹窗、审批单或租户白名单写死进核心循环。像开源极简 Harness `earendil-works/pi@cb45898` 就刻意**完全不内置权限弹窗**，而是只留出阻塞式工具拦截钩子，让外层 Control Plane（例如 `pingdotgg/t3code@42444929`）用扩展 Hook 干净接管审批交互（见 [第 9 章](../part-04-security-trust/ch09-security-and-least-agency.md) 与 [附录 B](../../appendix/appendix-b-references.md)）。核心循环越中立、Hook 缝隙越清晰，同一套内核就越容易在个人终端、CI 后台和企业审批流之间零改写复用。
+
 ---
 
 ## 2.5 生产常见失效模式与反模式
@@ -245,6 +253,21 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 4. **每次请求动态打乱工具顺序或原地篡改历史消息**：把实时时间戳拼进系统提示词头部，或用无序集合动态生成 `tools` 列表，会静默击穿模型服务商的 Prompt Caching，让缓存命中率跌向零、首 Token 延迟与输入费用同步飙升。
 
 最后一条反模式正好把我们带到了下一章的核心战场：**如何把上下文当成最稀缺的工程资源来管理——守住 KV Cache 稳定前缀，并在长程对话爆窗前优雅完成两级压缩。**
+
+> **2026 生态版本快照**
+>
+> - **跨代不变的内核定律**：显式步数上界与协同取消（`AbortSignal`）、精准区分截断/异常/正常完成的多态 `StopReason`、可恢复语义错喂回 vs 边界/系统错熔断的两层分流、多调用批次 Phase A 预鉴权 + Phase B 实时复检、拒绝优先短路的 Hook 管道，以及只读深拷贝快照的 `EventBus`——这些都是控制循环的底层工程不变量。
+> - **2026 生态工具与接口快照**：2.4 节对比表中的 Claude Agent SDK、OpenAI Agents SDK（含 `Guardrails` 与可序列化 `RunState` 审批恢复）、LangGraph（`Checkpointer` + `interrupt()`）、OpenTelemetry GenAI 语义约定、AG-UI 协议及 Pi 阻塞式 `tool_call` 扩展机制，均反映 2026 年底主流 SDK 的能力版图（完整索引见 [附录 B](../../appendix/appendix-b-references.md)）；各框架 API 演进极快，选型时请重点核对控制权边界而非背诵具体方法名。
+
+---
+
+## 动手练习
+
+以下练习均可在 `code-examples/` 目录下零 API 费用离线完成，每完成一项请运行 `npm test` 核对验收结果：
+
+1. **编写并挂载脱敏 `postToolUse` 钩子**：查阅 [hooks.ts](../../code-examples/src/core/hooks.ts)（`L38–L82`）与 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L309–L319`、`L437–L465`），理解为何被 `preToolUse` 拒绝的调用会直接跳过 `postToolUse`。利用 `composeHooks` 编写一个自定义 `postToolUse` 钩子，将工具输出中匹配 `sk-[A-Za-z0-9]+` 或 `SSN=[0-9-]+` 的敏感片段替换为 `[REDACTED]`；在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增测试，分别验证：（a）工具正常返回敏感字符串时，落入 `messages` 的最终 `tool` 消息已完成脱敏；（b）工具调用在 Phase A 被 `preToolUse` 拒绝时，该 `postToolUse` 钩子的调用计数严格为 `0`。**验收目标**：执行 `npm test` 全绿。
+2. **验证 `finishReason: "length"` 截断保护与 `beforeModelCall` 精确中止原因**：打开 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L158–L166`、`L211–L228`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L79–L130`）。先定位已有的 `finishReason: "length"` 断言，再补充两条回归用例：（a）模拟第 1 步调用工具成功、第 2 步模型返回带半截文本但 `finishReason: "length"` 的响应，断言 `stopReason === "truncated"` 且 `finalOutput` 保留截断原文供上层续写或告警；（b）通过 `composeHooks` 挂载 `beforeModelCall`，分别返回 `{ abortReason: "quota hit", stopReason: "budget_exceeded" }` 与 `{ abortReason: "policy freeze" }`（省略 `stopReason`），断言循环分别精确产出 `"budget_exceeded"` 与 `"hook_aborted"`。**验收目标**：执行 `npm test` 全绿。
+3. **追踪两阶段批处理预鉴权（`phase: "precheck"` vs `"execute"`）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L246–L365`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L132–L240`）。在测试中写一个包裹 `createPolicyHook` 的侦听型 `preToolUse` 钩子，把每次调用的 `(toolCall.name, phase)` 记入数组，并分别跑通两类 2-call 批次：（a）`[local_write, refund]` 触发挂起审批，断言 `stopReason === "interrupted_for_approval"`、`writeCount === 0`，且整个记录数组里从未出现过 `"execute"` 阶段（证明一次性审批凭证绝不会在预检阶段被白白消耗）；（b）在带 `untrusted_external` 来源的消息后运行 `[read_crm, http_post]`，断言 `http_post` 在 Phase B 的 `phase === "execute"` 实时复检中被阻断，外部请求执行计数为 `0`。**验收目标**：执行 `npm test` 全绿。
 
 ---
 

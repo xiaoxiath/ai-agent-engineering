@@ -43,6 +43,16 @@
 2. **大产物卸载文件（Offloaded Outputs）**：把动辄上万字符的构建日志、API 返回或查询结果写盘，只把摘要与文件路径喂给模型。
 3. **可审阅长期记忆文件（Markdown / JSONL）**：以人类可读、可 `diff` 的文本格式沉淀跨会话事实、决策与偏好。
 
+> **一线手记（Keith）**
+>
+> 如果有人问我：“给自己搭一个每天真能用起来的个人工程助理，最少要写多少行框架代码？”我的答案是 **0 行**——一个普通本地目录、本地 `git init`、几份约定清楚的 Markdown，直接挂进日常编码 Agent 工作台就能跑。真正决定这套系统两周后是“越用越顺手”还是“长满过期垃圾”的，只有四条土规矩：
+> 1. **只记“判断与取舍”，绝不抄外部流水，绝不存会过期的派生值**：早年我图省事把日历日程、邮件往来同步抄进本地 Markdown，结果对方一改会议时间，本地副本立刻过期，Agent 拿着昨天的旧黄历乱提醒；往文件里写“离截止还剩 3 天”更蠢，睡一觉就成假数据。现在外部实时态一律按需只读现查，本地只记拍板原因、偏好和原始日期。
+> 2. **事实显式标 `[explicit·YYYY-MM]` 与 `[inferred·YYYY-MM]`**：大模型有个极隐蔽的毛病——上周它从日志里自己猜出一条习惯写进记忆，下周读回来就当成你亲口颁布的圣旨。拆成“亲口确认”和“模型推断”两类时间戳标签后，定期巡检时一眼就能把跑偏的猜测揪出来删掉。
+> 3. **`🔒` 隐私文件独立隔离，且个人记忆仓严禁绑定公开 `git remote`**：把敏感私人记录收进带 `🔒` 标记的独立文件，只有本机当前会话被你点名时才读，禁止透传给任何无关子 Agent、外部工具或办公 IM 通知（定时巡检撞到隐私事项只发中性暗号）；版本回溯完全靠本地 `git log`，绝不配公开远端仓，也绝不把明文 Key/Token 落盘。
+> 4. **踩一次坑往 `AGENTS.md` 追一行「纠偏记录」，再用 `CLAUDE.md` 一行 `@AGENTS.md` 实现跨工具零锁定**：不写动辄上千行的状态机钩子；Agent 只要犯一次傻（比如闲聊时乱调工具、把同一条待办抄进两份文件），我就把教训压成一句话追加进 `AGENTS.md` 末尾。换不同厂商的编码 Agent 时，同目录下放一个只有一行 `@AGENTS.md` 的 `CLAUDE.md`，全部行为契约和本地记忆零成本平滑迁移。
+>
+> 这套开箱即用的最小目录骨架已完整收录在本书配套模板 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md) 中，复制到本地即可开跑。
+
 在个人与长期伴随式 Agent 生态中，这一思想也体现在以 Daniel Miessler 开源的 **PAI（Personal AI Infrastructure，后演进为 LifeOS）** [13] 为代表的 **Text-First（文本优先）** Markdown 记忆理念中：优先用纯文本 Markdown 承载个人目标、工作流与记忆，并结合本地文本检索与按需技能加载来降低对云端闭源记忆库或特定框架私有数据库的绑定 [13]（具体部署中仍可按需配合其他存储或外部工具，并非僵化排斥所有数据库）。
 
 但把这类本地 Markdown 记忆真正用顺手（而不是两周后越滚越乱），需要同时吸取它的**精华**并避开它的**陷阱**（工程经验）：
@@ -196,7 +206,19 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 一条简单实用的**分层落地路线**（工程经验）：所有新项目从 **L1（文件系统外存 + 带写门禁和 `validUntil` 的纯文本记忆）** 起步，跑通真实评测集后，只针对确实因为“找不到跨文档语义资料”而失败的用例接入 **L2（Contextual Hybrid Search）**，只针对确实因为“跨会话长期状态冲突”而失手的业务引入 **L3（时序记忆引擎）**。
 
+> **2026 生态版本快照**
+>
+> 记忆与检索生态在 2026 年已明显告别“万事皆纯向量 RAG”的单轨时代，分层格局清晰：本地与代码侧以 AAIF 托管的 `AGENTS.md` / `SKILL.md` 与纯文本可审阅记忆为默认基线（呼应 Manus 2025-07 与 Anthropic 2025 上下文工程实践）；大规模跨文档语料以 **Contextual Retrieval（BM25 + 向量 + RRF `k=60` + Rerank，Top-20 失败率由 5.7% 降至 1.9%）** 为标配；跨会话演进记忆分化为 **MemGPT/Letta**（OS 分页）、**Zep/Graphiti**（双时态图谱）与 **Mem0**（增量提取层）三条路线；安全侧以 **OWASP Top 10 for Agentic Applications for 2026（2025-12-09）** 的 **ASI06（Memory and Context Poisoning）** 作为写门禁与会话污点追踪的硬准绳。完整论文与标准索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
 文件系统的确给了 Agent 一块廉价、清晰又好调试的“外存硬盘”。可一旦你进一步允许 Agent 在这块磁盘上跑 Shell 命令、执行 Python 脚本、安装依赖包，局面就瞬间变了——它不再只是翻阅档案的图书管理员，而成了你服务器上的不可信代码执行者。下一章，我们直面这个生产级生死线：**执行沙箱与环境隔离**。
+
+---
+
+## 动手练习
+
+1. **补齐记忆写门禁的“非法时间窗与自然过期”双端回归测试**：阅读 [memory-store.ts](../../code-examples/src/memory/memory-store.ts) 中的 `validateMemoryWrite`（L35–L60）与 `MarkdownMemoryStore.loadActive`（L83–L106），在 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts) 中追加两条断言：（a）传入格式非法的 `validUntil: "next-friday"`，确认写入阶段即被 fail-closed 拒绝；（b）同时写入一条已过期条目与一条仍有效条目，验证 `loadActive("2026-12-10T00:00:00Z")` 与 `exportMarkdown` 只保留未过期记录。在 `code-examples/` 下执行 `npm test` 确认全部通过。
+2. **复现 RRF “幽灵词法名次”陷阱并改进中文分词**：打开 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts)，先临时注释掉 `bm25Rank` 第 86 行的 `.filter((hit) => hit.score > 0)`，运行 `npm test` 观察 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L181–L203）中精确错误码 `40P01` 如何被零词法命中的泛泛文档反超（确认现象后立即还原）。接着针对 `tokenize`（L23–L29）在无空格中文长句上的词法盲区，尝试为中文字符序列补充 bigram 切分并写一条包含中文报错描述与错误码的混合召回对比测试。
+3. **10 分钟搭起你的 0 代码本地优先助理**：以 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md) 所在的模板目录为起点，复制到一个独立的本机私密目录并执行 `git init`（**切勿配置公开 `git remote`**），检查同目录 `CLAUDE.md` 的一行 `@AGENTS.md` 引用是否生效。填好 `NOW.md`（限 30 行内）与 `knowledge/profile.md`，用你常用的编码 Agent 跑两轮会话：第一轮测试纯概念问答时它是否克制不乱调外部查询工具，第二轮让它沉淀一条偏好并核查它是否正确标注了 `[explicit·YYYY-MM]` 或 `[inferred·YYYY-MM]`——一旦跑偏，立刻在 `AGENTS.md` 末尾追加一行纠偏记录。
 
 ---
 

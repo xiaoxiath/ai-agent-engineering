@@ -189,6 +189,15 @@ function canonicalJsonStringify(value: unknown): string {
 
 最后一条细节极容易被忽视：审批卡片上**不要只展示模型自己写的操作理由**（被劫持的模型最擅长写冠冕堂皇的假理由），必须由确定性代码直接把即将执行的 `toolCall.name` 与结构化 `arguments` 渲染给审批人核对，从界面层堵死 ASI09 的社会工程学诱导（工程经验）。
 
+> **一线手记（Keith）：把 AI 当下属带——「状态 × 风险」分级授权、公私隔离暗号与信任边界铁律**
+>
+> 写策略引擎最容易走两个极端：要么嫌麻烦全放开，要么怕背锅每步都弹窗。真正用顺手之后你会发现，给工作消息 Copilot 划权，本质上和带一个聪明但刚入职的新同事一模一样——**不是一刀切“全自动”或“全请示”，而是按「人在不在场（状态）× 动作后果（风险）」切出清晰边界**：
+>
+> - **人在线时，事事请示当参谋**：只要人在工位上，AI 绝不替我直接敲回车发消息，而是起草 **A / B 两份不同立场的提案**（把判断和语气摊开让我选），我点头才真正发出。
+> - **开会 / 专注 / 休假时，只放行低风险事实类**：人不在场时，像“查一下当前进度告诉对方”“把现成的接口文档链接指路过去”这类纯事实回复可以自动发出；但凡涉及**改需求范围、定技术方案、对外给排期承诺，或者发言目标落在外部群**，一律原地挂起等人工审批——宁可晚半小时回，也绝不让模型替我签字画押。
+> - **公私隔离暗号，绝不借办公通道漏私事**：我的定时巡检既盯工作待办也盯个人提醒。一旦命中带 `🔒` 标记的私人事项，发往办公 IM 的通知**绝不吐露半个字详情**，只发一条毫无敏感上下文的中性暗号，提醒我切回本机个人会话查看。把“触发提醒”和“展示内容”物理拆开，哪怕正在会议室投屏也不会社死或泄密。
+> - **信任边界铁律**：工作区里**任何可能被外部内容污染的文本**——不管是爬回来的网页、外部群聊天记录、客户工单还是第三方仓库里的 README——永远只配被当成“数据”，**绝不允许反向晋升为系统指令权限**。只要这条线守死了，外部注入再会装老板口吻，也跨不过外层策略引擎的门槛。
+
 在真实开源控制面架构实践（例如 T3 Code `pingdotgg/t3code@42444929` 对接极简 Harness Pi 的权限边界设计 [11][12]）中，还有三条极易被忽略的落地细节值得直接借鉴：
 
 1. **长脚本审批防「尾部藏毒」**：如果审批系统只取命令前几百字做“同类命令始终允许”的缓存键，攻击者只要把恶意 `rm -rf` 或数据外传命令藏在 5,000 字脚本末尾就能轻松绕过审批。对超长命令/参数必须把完整内容的 `sha256` 摘要纳入审批签名键（正如上文 `fingerprintToolInvocation` 所做），绝不对截断前缀做永久白名单 [11]。
@@ -202,6 +211,21 @@ function canonicalJsonStringify(value: unknown): string {
 > 2. **粗粒度污点的过度污染（Over-tainting）**：`detectLethalTrifectaExposure` 采用会话级追踪——一旦会话同时接触过私有数据与不可信外部内容，后续所有外发都会被拦截（哪怕与私有数据无关）。轻量场景可把读取外部网页下放给独立上下文的只读 Subagent（第 7 章），高敏场景则需升级到 9.3 节的 CaMeL 级字段血缘追踪；
 > 3. **纯文本摘要仍可夹带二次注入**：即便由只读 Subagent 提炼外部内容再交回主会话，只要返回的是无约束自由文本，其中依然可能残留精心构造的间接注入指令，必要时仍须配合严格 Schema 抽取与业务阈值校验；
 > 4. **正交副作用标志优于单一枚举**：教学代码为了清晰把 `sideEffect` 建模为单一枚举，但在生产策略引擎里，“外部网络外泄（exfiltration）”与“动作不可逆（irreversible）”常常同时成立（例如发送对外邮件或调用第三方支付 Webhook），更稳健的做法是将二者拆为**正交布尔标志**分别独立求值。
+
+---
+
+> **2026 生态版本快照**
+>
+> - **穿越周期的底层原理**：注意力机制缺乏硬件级代码/数据隔离、在架构上斩断“致命三要素”、控制流与数据流分离、Fail-Closed 策略引擎、密码学绑定参数的一次性审批、工具契约完整性指纹与最小代理权，都是面向自主代理的长期安全不变量。
+> - **2026 年末生态锚点**：本章引用的威胁分类、基准成绩与协议条款锚定于 2026 年末公开版本——包括 OWASP Top 10 for Agentic Applications for 2026（ASI01–ASI10）、OWASP MCP Top 10（2025 版）、MCP `2026-07-28` 可选 OAuth 2.1 授权约束（RFC 9207 `iss` 校验与 RFC 8707 受众绑定）、CaMeL（`arXiv:2503.18813v2`）在 AgentDojo 97 题上的 77% vs 84% 实测，以及 `pingdotgg/t3code@42444929` 的权限边界实践。落地安全合同时请核对最新协议修订，完整一手出处见 [附录 B](../../appendix/appendix-b-references.md)。
+
+---
+
+## 动手练习
+
+1. **复现“致命三要素”跨压缩拦截与审批指纹防篡改**：进入 `code-examples/` 运行 `npm test`，精读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L18–L109）。再对照 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（L90–L168）补充两条边界测试：① 会话经上下文压缩后仅保留带 `taintedPrivateData: true` 的摘要消息与一条 `provenance: "untrusted_external"` 文本，验证 `createPolicyHook` 仍硬拒 `external_network` 调用；② 保持同一 `callId`，仅修改嵌套参数里的自有 `"__proto__"` 键或超长脚本参数的最后 1 个字符，验证旧 `ApprovalGrant` 立即失效退回 `ask_human`。
+2. **手工制造 MCP Rug Pull 并演练指纹轮换**：参照 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L111–L139），使用 [tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts) 的 `ToolPinRegistry` 对某个远端 `serverId` 钉扎 3 个工具；接着依次注入四种篡改——修改 `description` 隐藏窃密指令、把 `sideEffect` 从 `irreversible` 静默降级为 `read_only`、下线其中一个已固定工具、以及不带 `{ reapprove: true }` 重调 `pinAll()`——验证 `verify()` 全部返回 `ok: false` 并准确报告违规项。
+3. **把「状态 × 风险」授权矩阵与正交副作用标志写进策略引擎**：扩展 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 的 `PolicyRuleConfig` 与判定逻辑，把单一 `sideEffect` 升级为正交布尔标志（例如同时标记 `externalNetwork: true` 与 `irreversible: true`），并接入调用方的 `userPresence`（`online` / `away`）与 `channelScope`（`internal` / `external`）上下文，实现“在线一律请示、离开时仅放行内部低风险事实回复、外部群或需求变更一律挂起”，最后在 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts) 中补齐对应单测。
 
 ---
 

@@ -1,0 +1,38 @@
+-- Production Reference Schema for Ch08:
+-- Event Sourcing + Atomic Checkpoints + Idempotent Side Effects + Lease Epoch Fencing.
+
+CREATE TABLE IF NOT EXISTS agent_events (
+  session_id   TEXT        NOT NULL,
+  seq          BIGINT      NOT NULL,
+  event_type   TEXT        NOT NULL,
+  payload      JSONB       NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (session_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS agent_checkpoints (
+  session_id        TEXT        PRIMARY KEY,
+  status            TEXT        NOT NULL CHECK (status IN ('running', 'waiting_human_approval', 'completed', 'failed')),
+  lease_owner       TEXT,
+  lease_epoch       BIGINT      NOT NULL DEFAULT 0,
+  lease_expires_at  TIMESTAMPTZ,
+  messages          JSONB       NOT NULL,
+  pending_tool_call JSONB,
+  pending_reason    TEXT,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Monotonic Lease Fencing: a worker MUST pass its claimed `lease_epoch` in the WHERE clause
+-- on every checkpoint/terminal update so an expired zombie worker can never overwrite a newer owner.
+CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_lease
+  ON agent_checkpoints (status, lease_expires_at)
+  WHERE status = 'running';
+
+CREATE TABLE IF NOT EXISTS idempotent_effects (
+  session_id      TEXT        NOT NULL,
+  idempotency_key TEXT        NOT NULL,
+  request_hash    TEXT        NOT NULL,
+  result_payload  JSONB       NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (session_id, idempotency_key)
+);

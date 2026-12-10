@@ -82,6 +82,17 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 **三层解耦的失效边界**：如果你只是写一个给自己本地跑一次的数据清洗小脚本，强行搭建完整的 Control Plane（事件库、队列、多租户网关）属于典型的过度设计。**架构推断**：正确做法是**先用极轻的类型接口把三层边界立稳**，早期只运行 Model + 最小 Harness，等出现长时挂起审批、多人并发或多端复用需求时，再往 Control Plane 逐块挂载模块，而不必重构内核。
 
+纸上画三层容易流于口号，拿 2026 年两个极具代表性的 MIT 开源项目并排对照，边界会瞬间变得具体可感（源码级剖析见 [第 8 章](../part-03-orchestration-runtime/ch08-control-plane-and-durability.md) 8.5 节与 [第 9 章](../part-04-security-trust/ch09-security-and-least-agency.md) 9.5 节，仓库与提交索引见 [附录 B](../../appendix/appendix-b-references.md)）：
+
+| 对照维度 | 单会话极简 Harness：`earendil-works/pi@cb45898` | 多会话生产 Control Plane：`pingdotgg/t3code@42444929` |
+|---|---|---|
+| **架构定位** | 贴近模型的极薄执行内核，专注跑好单条会话循环 | 面向多任务与人类协作的桌面/服务端控制面，统一驱动异构底层 CLI |
+| **内核复杂度与工具面** | 6 文件核心循环，默认仅暴露 4 个正交原子工具（`read` / `write` / `edit` / `bash`） | 不重写推理循环，按适配器协议对接不同 Agent 运行时 |
+| **状态持久化与隔离** | 仅追加的树形 **DAG JSONL**（`id` + `parentId`），分叉与压缩只追加不覆写 | **SQLite Event Sourcing + Transactional Outbox** 分离记账与副作用；**Git Worktree 隔离**并发工作区 |
+| **权限治理与扩展方式** | **刻意零内置权限弹窗**，仅暴露阻塞式扩展钩子，把策略裁决让渡给外层 | **零侵入注入一段 TypeScript Extension** 即可接管 Pi 的审批与拦截，无需改动 Pi 一行源码 |
+
+这套开源双层对照恰恰把本节的中心意思钉实了：**Harness 把单会话循环与扩展缝隙做得越薄越正交，上层 Control Plane 接管多会话治理、并发隔离与审批弹窗的成本就越低。**
+
 ---
 
 ## 1.4 Bitter Lesson 与「薄 Harness」哲学
@@ -111,6 +122,18 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 这里必须显式划清**薄 Harness 哲学的失效边界**：**「薄」绝不等于「放任不管」，更不等于把安全寄托在更聪明的模型上。**
 
 Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指出：当一个 Agent 同时具备**私有数据访问权、不可信外部内容暴露、外部通信出口**这三个条件时，攻击者可以通过间接 Prompt 注入诱导模型静默外泄机密 [17]。2025 年底发布的 *OWASP Top 10 for Agentic Applications for 2026* 同样把目标劫持（ASI01）到失控代理（ASI10）列为系统性风险 [18]。不管下一代模型推理分数涨多高，只要它还在同一段上下文里混读指令与外部数据，权限拦截、数据污点策略和沙箱隔离就必须由确定性的 Harness 代码死死守住，绝不能省略。
+
+> **一线手记（Keith）**
+>
+> 很多人读完 `Freehand` 论文，第一反应是问我：既然模型厂做 RL 训练清一色偏爱极简 Bash-only 容器，那我们平时写代码为什么还是离不开重型交互工作台？
+>
+> 我在日常高强度混用多款 Coding Agent 后才想透，这根本不是路线冲突，而是**两类复杂度撞在了一起**。模型厂在容器里训的是推理与探索能力，所以一切替模型做决定的「坏复杂度」——几千字保姆式 SOP、硬编码步骤状态机、替模型猜意图的胶水代码——越少越好，给一个干净的终端和清晰报错就够模型自己跑通。但轮到工程师在真实项目里交付时，真正离不开的是服务于人和组织的「好复杂度」：一眼看清改动的 Diff 审阅、互不踩脚的 Git Worktree 隔离、不可逆操作前的零信任审批弹窗，以及出事后查得清的审计轨迹。**「外重内轻」不是折中话术，而是把这两层彻底劈开**：对模型的认知约束做减法，对人和组织的交互治理做加法。
+>
+> 另一条在带 Agent 干活时吃够苦头才立下的规矩，叫**「六级证据阶梯」**：
+>
+> `本地改了 ≠ 提交了 ≠ CI 绿了 ≠ 构建成功了 ≠ 预览能开了 ≠ 真机 / 真实用户可用`
+>
+> Agent 最爱犯的毛病不是不干活，而是改完本地两行代码、跑过一条自己写的单测，就信心满满地向你汇报“问题已彻底修复”。我在项目里把这六级写进硬验收纪律：**绝不用前阶段的局部绿灯替代后阶段的真实证据**——没过 CI 不算合入，构建产物没起起来不算可部署，没在真实入口验证过就不算交付闭环。说到底，薄 Harness 不是放任模型口头报喜，而是用更硬的外部验证阶梯替它兜底。
 
 ---
 
@@ -206,6 +229,21 @@ export type StopReason =
 | **协议与端到端实战** | 第 12–14 章 | 无状态 MCP、AG-UI 流式协议、Coding Agent 与企业级退款 Agent 闭环 | `src/protocols/`, `src/examples/` |
 
 地基已经打好，下一章我们直接掀开引擎盖，拆解 `runAgentLoop` 这套四百余行核心循环的每一颗螺丝。
+
+> **2026 生态版本快照**
+>
+> - **跨代不变的架构原则**：Workflow 与 Agent 的控制流分界、Model / Harness / Control Plane 三层契约解耦、Guides + Sensors 控制论模型、「外重内轻」的复杂度拆分、致命三要素的确定性拦截，以及「六级证据阶梯」终态验证——模型再迭代几代，这些工程底座依然成立。
+> - **2026 年底的生态与基准快照**：`Freehand`（2026-12 v2）相对第一方重 Harness 的 +5.1% 均值提升与 45% 降本数据、Anthropic Prompt Caching 的 0.1×/1.25×/2× 计费倍率、MIT 开源对照样本 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`，以及 MCP `2026-07-28` / ACP / AG-UI 与 OWASP Agentic Top 10（2026 版）均锚定于 2026 年生态状态；具体版本与一手出处统一维护在 [附录 B](../../appendix/appendix-b-references.md)，落地选型时请按最新官方文档复核费率与协议变更。
+
+---
+
+## 动手练习
+
+以下练习全部锚定本书零依赖配套工程，请在 `code-examples/` 目录下以 `npm test` 验证每一步改动（先保证原始测试套件全绿，再开始动手）：
+
+1. **验证非正常终态绝不误判为 `completed`**：打开 [types.ts](../../code-examples/src/core/types.ts)（`L101–L121`）对照 `ModelResponse.finishReason` 与九态 `StopReason` 契约，再到 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L212–L228`）查看无工具调用分支的终态分流逻辑。随后在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中仿照 `finishReason: "length"` 的用例（`L79–L92`），新增一条返回 `finishReason: "content_filter"` 的 `ScriptedModelProvider` 断言，验证结果必为 `stopReason === "error"` 且 `errorMessage` 包含 `content_filter`。**验收目标**：运行 `npm test`，全部测试（含新增用例）通过。
+2. **锁定入口 Guides 前馈约束（重名拒绝 + 码点排序 + 延迟隔离）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L79–L91`），确认初始化阶段如何校验工具名唯一性、按码点排序并过滤 `deferred: true`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增一条离线单测：（a）传入两个同名 `RegisteredTool`，用 `assert.rejects` 断言抛出 `Duplicate tool registration`；（b）按 `[zeta, alpha]` 乱序注册两个普通工具和一个 `deferred: true` 的工具，通过 `provider.recordedRequests[0].tools` 断言实际发往模型的工具名严格为 `["alpha", "zeta"]`。**验收目标**：运行 `npm test` 全绿，体会如何用确定性单测零成本守住前馈契约。
+3. **亲手走一遍「证据阶梯」差异**：对照 [types.ts](../../code-examples/src/core/types.ts)（`L17–L29`）的归一化 `TokenUsage` 契约，在本地临时改动 `AgentRunResult` 里的一个字段名（例如把 `totalUsage` 的某个属性改名），依次执行 `npm run typecheck` → `npm run build` → `npm test`，观察每一级究竟捕获了哪类错误；接着故意只修改一处运行时逻辑（例如把 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) `L215` 的 `"truncated"` 临时改为 `"completed"`），观察 `npm run typecheck` 和 `npm run build` 如何“一路绿灯”却在 `npm test` 处立刻翻红。**验收目标**：还原所有临时改动后重新执行 `npm test` 恢复全绿，亲手验证为什么“编译过了”远不等于“行为正确”。
 
 ---
 

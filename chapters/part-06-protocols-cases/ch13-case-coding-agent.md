@@ -200,6 +200,18 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 | **同步结对轨道** | IDE / CLI 经由 **ACP**（stdio JSON-RPC 2.0）[17] 实时流式交互 | 本地 **Git Worktree**（[worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts)）+ `LocalRestrictedSandbox`（[sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts)） | 实时 Diff 预览、审批弹窗与本地编译/单测验证，通过后提交本地 Commit 或 PR |
 | **异步后台轨道** | Issue、CI 失败或线上告警 Webhook 触发后台任务队列 | 云端 **Firecracker MicroVM**（E2B [14][18]）或弹性容器 / VM 沙箱（Daytona [19]） | 独立运行编译、架构 Lint、隐藏单测与 Diff 策略扫描；未通过则回传日志继续修复，通过后提交附复现命令与测试证据的 PR 交人工 Review 合并 |
 
+> **一线手记（Keith）**
+>
+> **开源工业双层对照（Pi × T3 Code）与交互/视觉类 Coding Agent 的循环外真实感知**
+>
+> 要看懂“单会话内核极简、外层控制面厚实”这句话不是空喊口号，我常拿开源社区里的两份真实代码放在一起对照：
+> - **内核层的极致做减法（`earendil-works/pi@cb45898`）**：单会话核心只默认给 4 个正交工具，会话历史与分支直接压成树形 JSONL——既不叠床架屋造复杂状态机，也不替模型硬编码多余套路。内核越薄，上下文污染越少，底层模型一换代收益立竿见影。
+> - **外层控制面的工程硬功夫（`pingdotgg/t3code@42444929`）**：一旦从单终端升维到同时管十路并行 Coding Agent 的桌面控制面，把系统干趴下的根本不是大模型，而是 I/O 与背压。它把高频滚屏的终端输出彻底旁路数据库，不让刷屏日志把本地库写爆；给消费不过来的慢客户端挂上 `8 MiB` 级背压熔断预算，防止一个卡顿窗口拖垮整台桌面端；做代码变更快照时，改用隐藏 Git Ref 打影分身，完全不污染开发者自己的暂存区和工作树。内核轻、外骨骼硬，两层各干各的活，系统才跑得快又稳。
+>
+> 另一类我在线上反复见过翻车的盲区，出现在把 Coding Agent 从纯后端库推向 **Web 交互界面、Canvas 或 H5 应用**的时候。修一个 `discountPrice` 函数，跑通 `node math.test.mjs` 就算铁证如山；但在交互/视觉软件里，单测全绿往往是最危险的“假绿”——业务逻辑函数 100% 通过，切到真实浏览器里却首屏黑屏、按钮点击事件压根没接线，或者 Canvas 坐标系偏移把整块画面画出了可视区。反过来，单靠把几张裸像素截图扔给模型数坐标同样不可靠，轻微渲染差异就足以诱导模型“脑补通过”。
+>
+> 真正能兜底的循环外硬门禁，必须把三路信号捆成一组可复现的验证契约：**运行时语义状态**（DOM/应用状态快照 + 控制台与网络错误零容忍）、**结构化控件树**（关键元素可见、可交互、触发后状态按契约跃迁），再叠加**关键帧截图与可复现操作回放**。只有这三层在循环外同时过关，才算真正挡住了“单测全绿、首屏黑屏或交互未接线”的验收事故。
+
 ---
 
 ## 13.5 现实瓶颈与生产防坑指南
@@ -236,6 +248,22 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 - **优化目标不同**：容器 RL 依靠自动化单测 Verifiable Reward，优化的是“需求明确、一次性独立交卷”的通过率与 Token 成本；而真实结对编程大量是需求模糊、需要中途打断纠偏、且首要优化**人类审阅成本与安全可控性**的多轮协作。
 - **分布偏移与运行时复用**：如果模型只在单一极简 Bash 分布下表现强劲，直接切入挂载多工具与复杂企业规范的交互界面时容易出现分布偏移（架构推断）。因此在产品工程侧，把同一套运行时内核跨入口统一复用尤为关键——例如 OpenAI 通过 Codex App Server 的双向 JSON-RPC/JSONL 协议，让 CLI、IDE 扩展与桌面端共享同一套 Codex Harness 运行时，避免多端各自拼装导致的行为割裂 [26]。
 - **「外重内轻」与双轨分流**：正如第 1 章确立的原则，对人类审阅与组织安全负责的**交互治理层（Diff、审批、Worktree、ACP、审计）必须重**；而替模型包办思考步骤的**认知枷锁层必须随模型能力升级持续减薄**（呼应 Rich Sutton *The Bitter Lesson* [23]，并与 `Freehand` 揭示的“前沿强模型受益于极简内核、低档位模型仍依赖重引导”形成精准互证 [25]）。更重要的是，**同步结对编程**与**异步云端后台 Agent**（CI 自动修单测、批量迁移、安全补丁提 PR）天然适用不同重量——前者重人机交互与可控性，后者运行在隔离 MicroVM 里无人实时盯盘，恰恰能直接吸收 `Freehand` [25] / `mini-swe-agent` [24] 式的极简高自由度执行内核。每次底层模型大版本升级时，定期拿回归评测集跑消融实验，果断删掉已经沦为负资产的旧提示词补丁。
+
+> **2026 生态版本快照**
+> 本章沉淀的 **Guides + Sensors 闭环**、极简正交 ACI 原语、KV Cache 静态前缀纪律、Git Worktree 与 OS/MicroVM 隔离分层、循环外独立终态验收及“外重内轻”演化律，属于长期稳定的工程方法论；而文中的基准与论文数据（SWE-Bench Pro、Terminal-Bench、`Freehand` `2026-12-09` v2 消融结论）、Anthropic 缓存 `0.1×`/`1.25×` 计费倍率、AAIF 对 `AGENTS.md`/`SKILL.md` 的托管状态，以及 ACP、E2B、Daytona 与 Codex App Server 等产品形态，均为 2026 年时间截面的生态快照。最新基准进展与官方出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
+---
+
+## 动手练习
+
+1. **亲手制造“假绿”漏洞并验证循环外门禁与反作弊 Hook**
+   打开 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 与 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)，尝试修改 `ScriptedModelProvider` 的脚本，构造两种经典作弊路径：（A）根本不修 `math.mjs`，仅调用 `read_file("math.test.mjs")` 让 `"ALL_TESTS_PASSED"` 出现在工具回显里后直接宣布完成；（B）用 `edit_file` 把 `math.test.mjs` 中的断言 `80` 篡改成 `120` 强行过测试。运行 `npm run demo:coding` 观察循环外独立验证在哪一步识破它们，再为 `runAgentLoop` 叠加一条禁止在业务修复任务中修改 `*.test.*` 文件的 `preToolUse` Hook。
+
+2. **压测预算熔断与 KV Cache 失效账单**
+   在 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 中，先把 `SessionCostTracker` 的预算上限从 `0.5` 调低到 `0.008`（低于默认 `$0.011625`），观察执行在哪一轮被 `asBudgetGuardHook()` 拦截并记录 `stopReason`；随后恢复预算，将第 2～4 轮模拟用量里的 `cacheReadTokens` 归零并加回 `inputTokens`（模拟系统提示词里误塞变动时间戳导致缓存击穿），重新运行并核算总费用涨幅，体会为何“前缀稳定性”应当作为硬指标写进自动化回归套件。
+
+3. **扩展确定性测试传感器与死循环超时强杀演练**
+   基于 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 中的 `math.test.mjs` 与 `runTestsTool`，追加 2 条边界断言（例如 `discountPrice(100, 0) === 100` 与异常折扣校验），随后故意在 `math.mjs` 里写入一段死循环代码并缩短 `timeoutMs` 至 `1000` 毫秒。执行演示与 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)，验证 `LocalRestrictedSandbox` 是否能按时强杀子进程组、返回非零退出码而不挂死主进程，并检查生成的 OTel Span 中是否准确标记了该次工具错误。
 
 ---
 

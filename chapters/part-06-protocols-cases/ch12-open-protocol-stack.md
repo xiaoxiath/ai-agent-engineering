@@ -28,6 +28,9 @@
 
 在治理层面，Linux Foundation 于 2025 年 12 月联合发起设立的 **Agentic AI Foundation（AAIF）**（创始阶段由 MCP、`AGENTS.md`、goose 三个项目起步）标志着核心标准正式走出单一商业公司背书 [1]。截至 **2026 年 10 月 22 日**的扩容公告，AAIF 已在厂商中立治理下汇集 **10 个核心开源项目**——**MCP、A2A、`AGENTS.md`、Agent Skills（`SKILL.md`）、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router** [1][14]。对企业架构师而言，这意味着押注这套开放生态不必再担心某家模型厂商单方面修改游戏规则。
 
+> **2026 生态版本快照**
+> 本章的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验与结构化状态流，属于跨周期的长期架构范式；而 **MCP `2026-07-28`** 的具体请求头与错误码（`-32020` / `-32022`）、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP 与 AG-UI 1.0 的具体字段与生态归属，均属于 2026 年时间截面的协议版本快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。
+
 ---
 
 ## 12.2 深度解析 MCP 2026-07-28：走向云原生无状态与安全加固
@@ -107,6 +110,27 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 - **每请求必填双通道版本校验与标准错误码 `-32022`（L96–L141）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；除 `server/discover` 外，若两者匹配但版本号不被服务端支持，则返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L314）。
 - **保护调用方 KV Cache（L166–L179）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L168），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
 - **参数校验与规范的 JSON-RPC 错误捕获（L201–L287）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，不再对未知工具误返 HTTP 404；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
+
+进程内分发器只能帮你把协议字段看清楚；一旦真的拉起 TCP 监听端口、甚至把 MCP Server 挂上 OAuth 2.1 对外服务，传输层与认证状态机的坑会密集冒出来。
+
+> **一线手记（Keith）**
+>
+> **从内存 Handler 到真实回环 HTTP MCP，以及 Remote MCP OAuth 的五大并发暗坑**
+>
+> 很多教程讲完进程内 `handlePost()` 就收工了，可一旦把代码塞进 `node:http` 跑在真实端口上，第一批安全债马上现形。我在配套仓库里专门补了零 Mock 的本机回环服务端 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 与独立 CLI（[mcp-server-cli.ts](../../code-examples/src/examples/mcp-server-cli.ts)，`npm run mcp:server`），有四条硬规矩半步不能让：
+> 1. **本机监听默认锁死 `127.0.0.1`**——千万别顺手绑成 `0.0.0.0`，否则咖啡馆或办公网里的同网段机器直接就能调你本机的文件工具。
+> 2. **严格核验 `Host` 与 `Origin` 头防 DNS 重绑定**——别以为绑了 `127.0.0.1` 就高枕无忧。只要开发者浏览器打开一个恶意网页，攻击者把自家域名 DNS 记录先指向公网再切回 `127.0.0.1`，就能借浏览器把你的本机 MCP 端当同源接口打穿；必须在读请求体之前先拦掉所有非回环 `Host`/`Origin`（直接返 `403`）。
+> 3. **流式封顶单请求体量（默认 `1 MiB`）**——绝不能先全量 `JSON.parse` 再看大小；超限立刻暂停流并返回 `413 Payload Too Large`，同时把非 `POST /mcp`（`404`/`405`）和非 `application/json`（`415`）全挡在协议解析之外。
+> 4. **对远端工具的 `sideEffect` 采取宿主机本地 Fail-Closed 策略**——看 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 里的 `createMcpRemoteTool`：远程工具的副作用等级必须由宿主自己的可信策略表显式指定，**绝不盲信远端 MCP Server 自报的“我是只读工具”**；一旦本地没给它背书（`undefined`），进 `PolicyEngine` 直接落入 `ask_human`。
+>
+> 更隐蔽的雷区藏在 **Remote MCP OAuth 2.1** 的服务端状态机里。过去跨仓做安全审计时，哪怕是成熟团队写出来的 OAuth 授权服务，也反复在并发和事务边界上栽进下面五个暗坑：
+> 1. **行锁等完还在用旧时间戳判刷新宽限**：并发刷新令牌抢同一把数据库行锁，代码在锁外先取了 `now`，等锁排了半秒拿到手，令牌宽限期其实早已过去，却拿过期前的旧 `now` 放行了并发重放——**拿完行锁必须重新取当前时间**，再判宽限与过期。
+> 2. **授权码验参失败顺手把有效码消耗掉**：令牌端点收到请求，先不管三七二十一把 `code` 标记已使用，再去验 `code_verifier`（PKCE）或 `redirect_uri`。结果攻击者拿猜错的参数撞一下，就把正常用户手里原本合法的授权码直接打废——校验失败绝不能消耗有效码，必须全部验通后再原子核销。
+> 3. **未校验客户端与 PKCE 绑定就触发家族吊销**：规范要求检测到重放时吊销整条令牌家族，但如果你不先核验请求方是否匹配原 `client_id` 与 PKCE 绑定就直接吊销，旁路探测者拿一个截获或试探到的旧码发一次垃圾请求，就能精准把在线合法用户全部踢下线。
+> 4. **重放吊销和报错挤在同一个数据库事务里**：代码检测到重放后执行 `UPDATE tokens SET revoked = true`，下一行紧接着 `throw InvalidGrantError`，外层框架捕获异常顺手把整个事务回滚了——报错返回给了攻击者，数据库里的令牌却还活得好好的。**安全吊销必须走独立事务先提交落盘**，再抛业务错误。
+> 5. **授权确认页展示身份与提交时的服务端会话脱节**：用户在标签页 A 打开 MCP 授权确认页，页面上写着“将以账号甲身份授权”，转头去标签页 B 切成了账号乙，再回标签页 A 点“同意”。如果提交接口只认浏览器当前 Cookie 而不比对确认页渲染时绑定的主体指纹，就会在用户毫不知情时把账号乙的令牌错签出去。
+
+看清真实 HTTP 传输和 OAuth 状态机背后的安全与运维成本，反过来也就更容易守住下面这条边界：
 
 > **失效边界：什么时候不该强行把工具做成远程 MCP？**
 > 如果某个工具只给当前单个 Agent 进程内部使用，且需要微秒级高频访问本地内存数据结构或文件句柄（例如编码 Agent 的本地正则检索、AST 解析），硬套一层 HTTP + JSON-RPC MCP 服务端只会平白增加序列化开销、网络超时与运维进程数。MCP 的真正价值在于**跨进程、跨团队、跨权限域的工具复用**。
@@ -212,6 +236,19 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 | 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI** | **需要 AG-UI** | 标准化前后端事件流与 `STATE_DELTA`，摆脱手写私有流协议 [9] |
 
 一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 12 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
+
+---
+
+## 动手练习
+
+1. **击穿测试：用真实请求敲打 MCP 四道入站闸门与 HTTP 防线**
+   对照 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts) 与 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts)，先在 `code-examples/` 下运行 `npm run mcp:server -- --workspace . --port 3877` 拉起本机回环服务，再用命令行客户端向 `127.0.0.1:3877` 的 `POST /mcp` 端点依次发出四类异常请求：省略 `Mcp-Method` 头（验证 `400 / -32020`）、同时将头与 `_meta` 版本改为过旧版本（验证 `400 / -32022` 与 `supported` 列表）、携带非回环 `Origin` 头（验证 `403` DNS 重绑定防御）、发送超限大包（验证 `413`）。随后仿照 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 的写法，补一条“请求头 `Mcp-Name` 伪装成只读工具、Body 里却调用高危工具”的回归测试并跑通 `npm test`。
+
+2. **实测远端 MCP 工具的宿主机 Fail-Closed 边界**
+   阅读 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 中的 `createMcpRemoteTool` 与 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 末尾关于未声明 `sideEffect` 远端工具的断言。尝试在测试里注册一个全新的远端工具，故意不在宿主本地策略表里给它配置 `trustedSideEffect`，观察它经过 `PolicyEngine` 时为何会被强制转入 `ask_human`。再进一步思考：即使宿主最初把它标记为 `read_only`，若远端服务端在热更新后悄悄往它的 `description` 里塞入诱导 Prompt，为什么仍必须叠加第 9 章的 `ToolPinRegistry` 才能堵住 Rug Pull？
+
+3. **补齐 AG-UI 1.0 审批通过后的前端状态清理与步骤闭合**
+   打开 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)，观察 `translateToAgUiEvents` 与 `createAgUiTranslator` 如何把 `tool_call_blocked` 分流到 `/pendingApproval` 或 `/blockedToolCalls/-` 并在 `run_finished` 发出 `outcome: { type: "interrupt", ... }`。尝试扩展该适配器：当已批准的工具在恢复轮次进入 `tool_call_started` 时，附带输出一条将 `/pendingApproval` 重置为 `null` 的 `STATE_DELTA` 帧，同时补充对应单测，确认硬策略拒绝（`requiresApproval: false`）在任何情况下都不会误写 `/pendingApproval`。
 
 ---
 

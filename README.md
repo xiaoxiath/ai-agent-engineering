@@ -18,14 +18,15 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 > 1. **严守出处**：书中涉及的每项论文结论、基准数据、协议规范版本、安全清单与计费倍率均来自可查证的一手公开文献，章末附规范 URL；凡属工程经验与架构推断均显式标明，杜绝拍脑袋数字。
 > 2. **清晰、生动、能学会**：用真实踩坑现场引出原理，讲透因果与失效边界，不堆砌空洞概念。
 > 3. **图解优先 + 36 张出版级高清矢量 SVG 图**：全书配齐 **36 张统一视觉规范的原生矢量 SVG 图**（覆盖架构图、流程图、时序图、状态机图与经济学对比图，统一存放于 `assets/diagrams/`），**100% 原生静态加载、不依赖第三方渲染 iframe**，并采用不透明浅色圆角画布兼顾 GitHub 亮/暗双主题阅读体验。
-> 4. **源码收口 + 全部实测可跑**：正文践行「**图解优先 + 源码收口**」阅读设计——只保留最关键的核心接口与契约摘录，杜绝大段源码墙干扰主线理解；完整可运行的零第三方运行时依赖 TypeScript 参考 Harness 与全部 **21 项离线自动化测试**统一集中在 [code-examples/](code-examples/README.md) 中通过相对链接直达，严格通过 `tsc --noEmit` 与全量回归——覆盖主循环/取消/截断与批前预鉴权、KV Cache 前缀与保污点压缩、`realpath` 防逃逸/`tool_invoke`/PTC、RRF 混合检索与并发记忆、进程组超时沙箱、锚定 `baseSha` 的 `git worktree` Diff、原子检查点与跨实例幂等去重、Fail-Closed 强绑定一次性审批与 MCP 工具指纹固定、防溢出 `pass@k`/`pass^k` 与终态 `stateAssertionGrader`、OTel GenAI 追踪与 Anthropic 用量归一化、MCP `2026-07-28`（`-32020` 路由头校验）与 AG-UI 拒审/审批分离，以及第 13、14 章两个端到端离线闭环演示。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式持久执行集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
+> 4. **源码收口 + 零 Mock 本地实测**：正文践行「**图解优先 + 源码收口**」阅读设计——只保留最关键的核心接口与契约摘录，每章配有「一线手记」「2026 生态版本快照」与绑定实测代码的动手练习；完整可运行的零第三方运行时依赖 TypeScript 参考 Harness、**25 项自动化测试**（含真实 loopback HTTP MCP Server、真实子进程重启持久化与 3 个端到端案例）、开箱即用的 `local-first-assistant/` 本地 Markdown 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本（`infra/docker-compose.yml` + `schema.sql`）统一集中在 [code-examples/](code-examples/README.md) 中，严格通过 `tsc --noEmit` 与全量回归。（注：涉及网络隔离的远端 MicroVM 沙箱、分布式集群与在线真实 LLM 的生产集成仍需按接口对接外部基础设施。）
 
 ---
 
 ## 写作约定与出处说明
 
+- **序言与一线手记**：全书 [序言（Keith）](PREFACE.md) 与各章穿插的「一线手记」均源自作者 2026 年真实工程实测与开源源码精读（已做彻底脱敏）。
 - **开篇“踩坑现场”定位**：各章开篇的故障故事均为浓缩自常见生产故障模式的**教学合成场景**，旨在快速建立问题直觉，并非某单一公司的公开事故报告。
-- **一手出处可查证**：书中所有论文结论、协议规范版本、基准数据与开源项目均附可查证的一手公开链接（汇总见[附录 B](appendix/appendix-b-references.md)）。
+- **一手出处与版本快照解耦**：书中所有论文结论、协议规范版本、基准数据与开源项目均附可查证的一手公开链接（汇总见[附录 B](appendix/appendix-b-references.md)）；时效性强的版本号与计费参数统一收拢进各章「2026 生态版本快照」信息框，与长青工程原则分离。
 - **经验与推断显式标注**：凡属缺乏公开基准支撑的工程经验值、架构权衡或趋势判断，正文均显式标注「工程经验」或「架构推断」，与一手实证数据严格区分。
 
 ---
@@ -47,9 +48,12 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 ## 推荐阅读路线
 
+先读 [序言（Keith）](PREFACE.md) 了解全书四条核心工程信念，再按角色进入：
+
 - **首次构建 Agent 的后端 / 全栈工程师**：第 1–4 章 → 第 6 章 → 第 10 章 → 第 13 章（先跑通可验证的最小单会话闭环）。
 - **准备把 Agent 推上生产环境的架构师**：第 3 章（KV Cache）→ 第 6 章（沙箱）→ 第 8–11 章（持久执行、安全、评测、观测与成本）→ [附录 C 检查清单](appendix/appendix-c-production-checklist.md)。
 - **平台与协议集成团队**：第 4 章（`SKILL.md` / `AGENTS.md` / Code Mode）→ 第 7–8 章（多会话控制面与框架选型）→ 第 12 章（MCP / A2A / ACP / AG-UI 协议栈）。
+- **用极简方式构建个人工程助理的实践者**：[序言](PREFACE.md) → 第 3 / 5 / 9 / 11 章 + 直接试用 [code-examples/templates/local-first-assistant/](code-examples/templates/local-first-assistant/AGENTS.md)。
 
 ---
 
@@ -61,9 +65,11 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 cd code-examples
 npm install
 npm run typecheck       # 严格 TypeScript 类型检查
-npm test                # 编译并运行全部 21 项单元与端到端测试
+npm test                # 编译并运行全部 25 项单元、HTTP MCP 与端到端测试
 npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复示例
 npm run demo:enterprise # 运行第 14 章企业退款 HITL + 幂等恢复示例
+npm run demo:mcp-lab    # 运行零 Mock 本地真实 HTTP MCP 服务端 + 重启恢复 + 暂存区审批实验
+npm run mcp:server      # 启动可被 curl / 客户端直连的本地 127.0.0.1 HTTP MCP 服务端
 ```
 
 详细模块映射与架构说明见 [附录 A：配套 TypeScript 参考工程指南](appendix/appendix-a-reference-harness.md)。

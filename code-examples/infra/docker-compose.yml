@@ -1,0 +1,32 @@
+# Optional Production Persistence Starter (PostgreSQL 17, loopback-only)
+#
+# Use this when graduating from local JSONL/checkpoint files (Ch08) to a real relational
+# backend supporting transactional Event Sourcing, Idempotent Outbox, and Lease Fencing.
+#
+# Quick start:
+#   cd code-examples/infra
+#   docker compose up -d
+#   docker compose exec postgres psql -U agent -d agent_runtime -c "\dt"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: agent_runtime
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${AGENT_PG_PASSWORD:-local_dev_only_change_me}
+    ports:
+      # Bound strictly to loopback so local dev DB is never exposed on LAN.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - agent_pg_data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent -d agent_runtime"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  agent_pg_data:

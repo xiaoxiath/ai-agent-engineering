@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 668" width="1120" height="668" role="img" aria-label="Lethal Trifecta 威胁模型与 CaMeL 架构级防御">
-<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
-<rect x="1" y="1" width="1118" height="666" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
-<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#E11D48" opacity="0.9"/>
-<rect x="32" y="22" width="76" height="24" rx="12" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="1"/>
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569" /></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5" /></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB" /></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669" /></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706" /></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706" /></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48" /></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48" /></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED" /></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED" /></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155" /></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155" /></marker></defs>
+<rect x="1" y="1" width="1118" height="666" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#E11D48" opacity="0.9" />
+<rect x="32" y="22" width="76" height="24" rx="12" fill="#FFE4E6" stroke="#E11D48" stroke-width="1" />
 <text x="70.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#9F1239">图 9-1</text>
 <text x="120" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">Lethal Trifecta 威胁模型与 CaMeL 架构级防御</text>
-<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">左：Simon Willison 致命三要素交汇诱发静默数据外泄；右：CaMeL（DeepMind &amp; ETH Zürich）分离控制流与数据流</text>
-<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
-<rect x="28" y="96" width="468" height="496" rx="12" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
-<rect x="28" y="96" width="468" height="32" rx="12" fill="#FFE4E6"/>
-<rect x="28" y="116" width="468" height="12" fill="#FFE4E6"/>
-<line x1="28" y1="128" x2="496" y2="128" stroke="#FDA4AF" stroke-width="1"/>
-<circle cx="44" cy="112" r="4.5" fill="#E11D48"/>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">左：Simon Willison 致命三要素交汇诱发静默数据外泄；右：CaMeL（DeepMind &amp; ETH Zürich）分离控制流与数据流</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#94A3B8" stroke-width="1" />
+<rect x="28" y="96" width="468" height="496" rx="12" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5" />
+<rect x="28" y="96" width="468" height="32" rx="12" fill="#FFE4E6" />
+<rect x="28" y="116" width="468" height="12" fill="#FFE4E6" />
+<line x1="28" y1="128" x2="496" y2="128" stroke="#E11D48" stroke-width="1" />
+<circle cx="44" cy="112" r="4.5" fill="#E11D48" />
 <text x="56" y="116.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#881337">威胁模型：Lethal Trifecta 致命三要素</text>
-<rect x="428" y="103" width="58" height="18" rx="9" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1"/>
-<text x="457.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#E11D48">静默外泄</text>
-<rect x="44" y="140" width="436" height="320" rx="10" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.2"/>
-<circle cx="262" cy="232" r="96" fill="#3B82F6" fill-opacity="0.16" stroke="#2563EB" stroke-width="2.2"/>
-<circle cx="196" cy="344" r="96" fill="#F59E0B" fill-opacity="0.16" stroke="#D97706" stroke-width="2.2"/>
-<circle cx="328" cy="344" r="96" fill="#8B5CF6" fill-opacity="0.16" stroke="#7C3AED" stroke-width="2.2"/>
+<rect x="428" y="103" width="58" height="18" rx="9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
+<text x="457.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#BE123C">静默外泄</text>
+<rect x="44" y="140" width="436" height="320" rx="10" fill="#FFFFFF" stroke="#E11D48" stroke-width="1.2" />
+<circle cx="262" cy="232" r="96" fill="#3B82F6" fill-opacity="0.16" stroke="#2563EB" stroke-width="2.2" />
+<circle cx="196" cy="344" r="96" fill="#F59E0B" fill-opacity="0.16" stroke="#D97706" stroke-width="2.2" />
+<circle cx="328" cy="344" r="96" fill="#8B5CF6" fill-opacity="0.16" stroke="#7C3AED" stroke-width="2.2" />
 <text x="262" y="180" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#1E3A8A">① 访问私有数据</text>
 <text x="262" y="198" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" fill="#1E40AF">邮件 · 代码库 · DB · 凭据</text>
 <text x="160" y="366" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.2" font-weight="700" fill="#78350F">② 不可信输入</text>
@@ -27,80 +27,80 @@
 <text x="364" y="366" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.2" font-weight="700" fill="#4C1D95">③ 对外通信能力</text>
 <text x="364" y="384" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#5B21B6">发信 · Webhook</text>
 <text x="364" y="399" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#5B21B6">HTTP 外发请求</text>
-<rect x="206" y="284" width="112" height="44" rx="22" fill="#E11D48" stroke="#FFFFFF" stroke-width="2.5" filter="url(#card-shadow)"/>
+<rect x="206" y="284" width="112" height="44" rx="22" fill="#E11D48" stroke="#FFFFFF" stroke-width="2.5" filter="url(#card-shadow)" />
 <text x="262" y="303" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">数据外泄高危区</text>
-<text x="262" y="319" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" fill="#FFE4E6">Lethal Overlap</text>
-<rect x="44" y="474" width="436" height="102" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="45" y="480" width="4" height="90" rx="2" fill="#E11D48"/>
+<text x="262" y="319" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" fill="#FFFFFF">Lethal Overlap</text>
+<rect x="44" y="474" width="436" height="102" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="45" y="480" width="4" height="90" rx="2" fill="#E11D48" />
 <text x="62.0" y="502.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">为何仅靠提示词防护必败？</text>
 <text x="62.0" y="523.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">1. 外部内容潜藏间接 Prompt 注入，进入同一上下文窗口</text>
 <text x="62.0" y="538.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">2. LLM 无法从语义层彻底区分「数据」与「指令」</text>
 <text x="62.0" y="554.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">3. 三要素同时具备时，单次注入即可静默窃取并外发私密数据</text>
-<rect x="407" y="482" width="65" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<rect x="407" y="482" width="65" height="18" rx="9" fill="#F1F5F9" stroke="#94A3B8" stroke-width="0.9" />
 <text x="439.5" y="494.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">架构级漏洞</text>
-<rect x="520" y="96" width="572" height="496" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
-<rect x="520" y="96" width="572" height="32" rx="12" fill="#D1FAE5"/>
-<rect x="520" y="116" width="572" height="12" fill="#D1FAE5"/>
-<line x1="520" y1="128" x2="1092" y2="128" stroke="#6EE7B7" stroke-width="1"/>
-<circle cx="536" cy="112" r="4.5" fill="#059669"/>
+<rect x="520" y="96" width="572" height="496" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.5" />
+<rect x="520" y="96" width="572" height="32" rx="12" fill="#D1FAE5" />
+<rect x="520" y="116" width="572" height="12" fill="#D1FAE5" />
+<line x1="520" y1="128" x2="1092" y2="128" stroke="#059669" stroke-width="1" />
+<circle cx="536" cy="112" r="4.5" fill="#059669" />
 <text x="548" y="116.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">架构级防御：CaMeL（控制流与数据流硬隔离）</text>
-<rect x="979" y="103" width="103" height="18" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1"/>
-<text x="1030.5" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#059669">DeepMind &amp; ETH</text>
-<rect x="536" y="138" width="540" height="34" rx="8" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1"/>
-<rect x="536" y="138" width="4" height="34" rx="2" fill="#4F46E5"/>
+<rect x="979" y="103" width="103" height="18" rx="9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="1030.5" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#065F46">DeepMind &amp; ETH</text>
+<rect x="536" y="138" width="540" height="34" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1" />
+<rect x="536" y="138" width="4" height="34" rx="2" fill="#4F46E5" />
 <text x="550" y="159.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">AgentDojo 实证：CaMeL 达成 77% 可证明安全完成率（vs 84% 无防御基线）</text>
-<rect x="536" y="184" width="254" height="62" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="537" y="190" width="4" height="50" rx="2" fill="#2563EB"/>
+<rect x="536" y="184" width="254" height="62" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="537" y="190" width="4" height="50" rx="2" fill="#2563EB" />
 <text x="554.0" y="207.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">受信任用户指令</text>
 <text x="554.0" y="228.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">纯用户任务意图，隔绝外部文本</text>
-<rect x="738" y="192" width="44" height="18" rx="9" fill="#DBEAFE" stroke="#93C5FD" stroke-width="0.9"/>
+<rect x="738" y="192" width="44" height="18" rx="9" fill="#DBEAFE" stroke="#3B82F6" stroke-width="0.9" />
 <text x="760.0" y="204.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#1D4ED8">可信源</text>
-<path d="M 663.0 248.0 L 663.0 280.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)"/>
-<rect x="536" y="282" width="254" height="80" rx="10" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="537" y="288" width="4" height="68" rx="2" fill="#4F46E5"/>
+<path d="M 663.0 248.0 L 663.0 280.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)" />
+<rect x="536" y="282" width="254" height="80" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="537" y="288" width="4" height="68" rx="2" fill="#4F46E5" />
 <text x="554.0" y="307.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E1B4B">Privileged LLM</text>
 <text x="554.0" y="328.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">仅见用户指令，永不读不可信数据</text>
 <text x="554.0" y="343.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">生成受限控制流程序（Python 子集）</text>
-<rect x="728" y="290" width="54" height="18" rx="9" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="0.9"/>
+<rect x="728" y="290" width="54" height="18" rx="9" fill="#E0E7FF" stroke="#6366F1" stroke-width="0.9" />
 <text x="755.0" y="302.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#3730A3">特权模型</text>
-<rect x="816" y="184" width="260" height="62" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="817" y="190" width="4" height="50" rx="2" fill="#E11D48"/>
+<rect x="816" y="184" width="260" height="62" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="817" y="190" width="4" height="50" rx="2" fill="#E11D48" />
 <text x="834.0" y="207.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">不可信外部数据</text>
 <text x="834.0" y="228.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">外部邮件 / 网页 / 含注入风险文档</text>
-<rect x="1024" y="192" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="1024" y="192" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="1046.0" y="204.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">不可信</text>
-<path d="M 946.0 248.0 L 946.0 280.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="816" y="282" width="260" height="80" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="817" y="288" width="4" height="68" rx="2" fill="#D97706"/>
+<path d="M 946.0 248.0 L 946.0 280.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="816" y="282" width="260" height="80" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="817" y="288" width="4" height="68" rx="2" fill="#D97706" />
 <text x="834.0" y="307.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">Quarantined LLM</text>
 <text x="834.0" y="328.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">彻底剥夺所有工具调用权限！</text>
 <text x="834.0" y="343.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">仅按固定 Schema 提取结构化字段</text>
-<rect x="1014" y="290" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+<rect x="1014" y="290" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9" />
 <text x="1041.0" y="302.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">隔离模型</text>
-<path d="M 663.0 364.0 L 663.0 418.0" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-indigo)"/>
-<rect x="615.4" y="378.1" width="95.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1"/>
+<path d="M 663.0 364.0 L 663.0 418.0" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-indigo)" />
+<rect x="615.4" y="378.1" width="95.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1" />
 <text x="663.0" y="392.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">受限控制流代码</text>
-<path d="M 946.0 364.0 L 946.0 418.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)"/>
-<rect x="898.4" y="378.1" width="95.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1"/>
+<path d="M 946.0 364.0 L 946.0 418.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)" />
+<rect x="898.4" y="378.1" width="95.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1" />
 <text x="946.0" y="392.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">带污点结构化值</text>
-<rect x="536" y="420" width="540" height="82" rx="10" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="537" y="426" width="4" height="70" rx="2" fill="#7C3AED"/>
+<rect x="536" y="420" width="540" height="82" rx="10" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="537" y="426" width="4" height="70" rx="2" fill="#7C3AED" />
 <text x="554.0" y="446.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#4C1D95">CaMeL 能力解释器（Capability Interpreter + 污点追踪）</text>
 <text x="554.0" y="467.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">执行特权模型生成的程序；为每个变量绑定来源（Provenance）与读/写能力标签</text>
 <text x="554.0" y="482.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">在每次外部工具调用前，按策略静态/动态校验参数污点与合法接收方</text>
-<rect x="1014" y="428" width="54" height="18" rx="9" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="0.9"/>
+<rect x="1014" y="428" width="54" height="18" rx="9" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="0.9" />
 <text x="1041.0" y="440.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#5B21B6">策略核心</text>
-<path d="M 663.0 504.0 L 663.0 526.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
-<path d="M 946.0 504.0 L 946.0 526.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="536" y="528" width="254" height="50" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="537" y="534" width="4" height="38" rx="2" fill="#059669"/>
+<path d="M 663.0 504.0 L 663.0 526.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)" />
+<path d="M 946.0 504.0 L 946.0 526.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="536" y="528" width="254" height="50" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="537" y="534" width="4" height="38" rx="2" fill="#059669" />
 <text x="554.0" y="546.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">满足策略 → 放行执行</text>
 <text x="554.0" y="567.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">来源可信或接收方已获显式授权</text>
-<rect x="816" y="528" width="260" height="50" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="817" y="534" width="4" height="38" rx="2" fill="#E11D48"/>
+<rect x="816" y="528" width="260" height="50" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="817" y="534" width="4" height="38" rx="2" fill="#E11D48" />
 <text x="834.0" y="546.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">未授权外泄 → 硬性阻断</text>
 <text x="834.0" y="567.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">阻断私密/污点数据流向外部出口</text>
-<rect x="28" y="608" width="1064" height="38" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
-<rect x="28" y="608" width="4" height="38" rx="2" fill="#475569"/>
+<rect x="28" y="608" width="1064" height="38" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1" />
+<rect x="28" y="608" width="4" height="38" rx="2" fill="#475569" />
 <text x="42" y="631.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">核心防御转变：从「寄望模型抵抗提示词攻击」转向「架构级切断致命三要素」——不可信文本永远无法改写控制流，污点数据未经能力策略放行绝不离境。</text>
 </svg>

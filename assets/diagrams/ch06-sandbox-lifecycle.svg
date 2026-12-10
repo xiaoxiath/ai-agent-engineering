@@ -1,148 +1,148 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 718" width="1120" height="718" role="img" aria-label="图 6-2 · 沙箱执行、挂起恢复与进程组强杀状态机">
-<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
-<rect x="1" y="1" width="1118" height="716" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
-<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#2563EB" opacity="0.9"/>
-<rect x="32" y="22" width="112" height="24" rx="12" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1"/>
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569" /></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5" /></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB" /></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669" /></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706" /></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706" /></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48" /></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48" /></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED" /></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED" /></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155" /></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155" /></marker></defs>
+<rect x="1" y="1" width="1118" height="716" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#2563EB" opacity="0.9" />
+<rect x="32" y="22" width="112" height="24" rx="12" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
 <text x="88.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">第 6 章 · 状态机</text>
 <text x="156" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">图 6-2 · 沙箱执行、挂起恢复与进程组强杀状态机</text>
-<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">ColdBoot/Snapshot → Running 安全执行护栏 → Pause/Resume 与降级/过期异常分支 → POSIX 进程组 SIGKILL 终止</text>
-<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
-<circle cx="42" cy="194" r="7" fill="#0F172A"/>
-<path d="M 50.0 194.0 L 70.0 194.0" fill="none" stroke="#4F46E5" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-indigo)"/>
-<rect x="72" y="132" width="174" height="124" rx="10" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="73" y="138" width="4" height="112" rx="2" fill="#4F46E5"/>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">ColdBoot/Snapshot → Running 安全执行护栏 → Pause/Resume 与降级/过期异常分支 → POSIX 进程组 SIGKILL 终止</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#94A3B8" stroke-width="1" />
+<circle cx="42" cy="194" r="7" fill="#0F172A" />
+<path d="M 50.0 194.0 L 70.0 194.0" fill="none" stroke="#4F46E5" stroke-width="2.0" stroke-linecap="round" marker-end="url(#arr-indigo)" />
+<rect x="72" y="132" width="174" height="124" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="73" y="138" width="4" height="112" rx="2" fill="#4F46E5" />
 <text x="90.0" y="155.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E1B4B">ColdBoot /</text>
 <text x="90.0" y="172.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E1B4B">Snapshot</text>
 <text x="90.0" y="193.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">分配 MicroVM / gVisor /</text>
 <text x="90.0" y="208.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">容器实例，或挂载干净基础</text>
 <text x="90.0" y="224.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">快照</text>
 <text x="90.0" y="239.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">高风险输入后强制重建</text>
-<rect x="194" y="140" width="44" height="18" rx="9" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="0.9"/>
+<rect x="194" y="140" width="44" height="18" rx="9" fill="#E0E7FF" stroke="#6366F1" stroke-width="0.9" />
 <text x="216.0" y="152.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#3730A3">入口</text>
-<path d="M 246.0 194.0 L 296.0 194.0" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-indigo)"/>
-<rect x="250.0" y="161.1" width="42.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1"/>
+<path d="M 246.0 194.0 L 296.0 194.0" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-indigo)" />
+<rect x="250.0" y="161.1" width="42.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1" />
 <text x="271.0" y="175.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">就绪</text>
-<rect x="298" y="96" width="408" height="198" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
-<rect x="298" y="96" width="408" height="32" rx="12" fill="#D1FAE5"/>
-<rect x="298" y="116" width="408" height="12" fill="#D1FAE5"/>
-<line x1="298" y1="128" x2="706" y2="128" stroke="#6EE7B7" stroke-width="1"/>
-<circle cx="314" cy="112" r="4.5" fill="#059669"/>
+<rect x="298" y="96" width="408" height="198" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.5" />
+<rect x="298" y="96" width="408" height="32" rx="12" fill="#D1FAE5" />
+<rect x="298" y="116" width="408" height="12" fill="#D1FAE5" />
+<line x1="298" y1="128" x2="706" y2="128" stroke="#059669" stroke-width="1" />
+<circle cx="314" cy="112" r="4.5" fill="#059669" />
 <text x="326" y="116.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">Running（受控执行态）</text>
-<rect x="620" y="103" width="76" height="18" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1"/>
-<text x="658.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#059669">shell: false</text>
-<rect x="312" y="138" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
-<rect x="313" y="144" width="4" height="56" rx="2" fill="#059669"/>
+<rect x="620" y="103" width="76" height="18" rx="9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="658.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#065F46">shell: false</text>
+<rect x="312" y="138" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" />
+<rect x="313" y="144" width="4" height="56" rx="2" fill="#059669" />
 <text x="330.0" y="157.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">命令白名单</text>
 <text x="330.0" y="178.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">execve 参数数组，彻底杜绝</text>
 <text x="330.0" y="193.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">Shell 元字符注入</text>
-<rect x="508" y="138" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
-<rect x="509" y="144" width="4" height="56" rx="2" fill="#D97706"/>
+<rect x="508" y="138" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" />
+<rect x="509" y="144" width="4" height="56" rx="2" fill="#D97706" />
 <text x="526.0" y="157.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">脱敏 Env（无 HOME）</text>
 <text x="526.0" y="178.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">仅白名单键，防子进程探测 ~</text>
 <text x="526.0" y="193.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">/.aws 与 ~/.ssh</text>
-<rect x="312" y="216" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
-<rect x="313" y="222" width="4" height="56" rx="2" fill="#2563EB"/>
+<rect x="312" y="216" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" />
+<rect x="313" y="222" width="4" height="56" rx="2" fill="#2563EB" />
 <text x="330.0" y="235.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">realpath 校验 cwd</text>
 <text x="330.0" y="256.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">解析真实路径，防符号链接</text>
 <text x="330.0" y="271.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">与同前缀越界</text>
-<rect x="508" y="216" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
-<rect x="509" y="222" width="4" height="56" rx="2" fill="#7C3AED"/>
-<text x="526.0" y="235.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">StringDecoder(&quot;utf8&quot;)</text>
+<rect x="508" y="216" width="184" height="68" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" />
+<rect x="509" y="222" width="4" height="56" rx="2" fill="#7C3AED" />
+<text x="526.0" y="235.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">StringDecoder("utf8")</text>
 <text x="526.0" y="256.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">防多字节中文跨块乱码 + 输</text>
 <text x="526.0" y="271.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">出字节硬截断</text>
-<path d="M 706.0 194.0 L 822.0 194.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="711.2" y="159.1" width="105.7" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1"/>
+<path d="M 706.0 194.0 L 822.0 194.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="711.2" y="159.1" width="105.7" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
 <text x="764.0" y="173.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">结束/超时/Abort</text>
-<rect x="824" y="96" width="268" height="198" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="825" y="102" width="4" height="186" rx="2" fill="#E11D48"/>
+<rect x="824" y="96" width="268" height="198" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="825" y="102" width="4" height="186" rx="2" fill="#E11D48" />
 <text x="842.0" y="149.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">Terminated（强杀销毁）</text>
 <text x="842.0" y="170.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 超时或 AbortSignal 走统一 killTree()</text>
 <text x="842.0" y="185.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· POSIX detached 进程组：</text>
-<text x="842.0" y="201.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">process.kill(-pid, &quot;SIGKILL&quot;)</text>
+<text x="842.0" y="201.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">process.kill(-pid, "SIGKILL")</text>
 <text x="842.0" y="216.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 立即 destroy stdout/stderr 管道，防孙</text>
 <text x="842.0" y="232.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">子进程卡死</text>
 <text x="842.0" y="247.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 销毁 MicroVM 实例或清理临时工作区</text>
-<rect x="1040" y="104" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="1040" y="104" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="1062.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">终态</text>
-<rect x="28" y="332" width="1064" height="306" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6,4"/>
-<rect x="28" y="332" width="1064" height="32" rx="12" fill="#F1F5F9"/>
-<rect x="28" y="352" width="1064" height="12" fill="#F1F5F9"/>
-<line x1="28" y1="364" x2="1092" y2="364" stroke="#CBD5E1" stroke-width="1"/>
-<circle cx="44" cy="348" r="4.5" fill="#475569"/>
+<rect x="28" y="332" width="1064" height="306" rx="12" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6,4" />
+<rect x="28" y="332" width="1064" height="32" rx="12" fill="#F1F5F9" />
+<rect x="28" y="352" width="1064" height="12" fill="#F1F5F9" />
+<line x1="28" y1="364" x2="1092" y2="364" stroke="#94A3B8" stroke-width="1" />
+<circle cx="44" cy="348" r="4.5" fill="#475569" />
 <text x="56" y="352.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#0F172A">长程挂起与恢复（HITL / 异步等待）</text>
-<rect x="986" y="339" width="96" height="18" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+<rect x="986" y="339" width="96" height="18" rx="9" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1" />
 <text x="1034.0" y="351.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#475569">Pause / Resume</text>
-<polygon points="364,372 432,404 364,436 296,404" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6" filter="url(#card-shadow)"/>
+<polygon points="364,372 432,404 364,436 296,404" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6" filter="url(#card-shadow)" />
 <text x="364" y="400.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#78350F">触发挂起</text>
 <text x="364" y="416.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#78350F">快照落盘?</text>
-<rect x="46" y="368" width="192" height="74" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="47" y="374" width="4" height="62" rx="2" fill="#E11D48"/>
+<rect x="46" y="368" width="192" height="74" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="47" y="374" width="4" height="62" rx="2" fill="#E11D48" />
 <text x="64.0" y="390.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">Pause Failed</text>
 <text x="64.0" y="411.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">快照失败：保持运行或转入重</text>
 <text x="64.0" y="426.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">建 / 销毁</text>
-<rect x="186" y="376" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="186" y="376" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="208.0" y="388.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">异常</text>
-<rect x="260" y="496" width="208" height="88" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="261" y="502" width="4" height="76" rx="2" fill="#2563EB"/>
+<rect x="260" y="496" width="208" height="88" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="261" y="502" width="4" height="76" rx="2" fill="#2563EB" />
 <text x="278.0" y="516.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">Paused</text>
 <text x="278.0" y="533.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">(RAM+Disk)</text>
 <text x="278.0" y="554.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">内存与磁盘冻结落盘，释放算力，</text>
 <text x="278.0" y="570.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">绑定显式保留期 TTL</text>
-<rect x="416" y="504" width="44" height="18" rx="9" fill="#DBEAFE" stroke="#93C5FD" stroke-width="0.9"/>
+<rect x="416" y="504" width="44" height="18" rx="9" fill="#DBEAFE" stroke="#3B82F6" stroke-width="0.9" />
 <text x="438.0" y="516.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#1D4ED8">冻结</text>
-<rect x="566" y="368" width="216" height="76" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="567" y="374" width="4" height="64" rx="2" fill="#059669"/>
+<rect x="566" y="368" width="216" height="76" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="567" y="374" width="4" height="64" rx="2" fill="#059669" />
 <text x="584.0" y="391.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">Resumed · 续跑</text>
 <text x="584.0" y="412.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">恢复内存+磁盘状态或重建运行时后</text>
 <text x="584.0" y="427.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">接续执行</text>
-<rect x="730" y="376" width="44" height="18" rx="9" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="0.9"/>
+<rect x="730" y="376" width="44" height="18" rx="9" fill="#D1FAE5" stroke="#059669" stroke-width="0.9" />
 <text x="752.0" y="388.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#065F46">恢复</text>
-<rect x="566" y="496" width="216" height="88" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="567" y="502" width="4" height="76" rx="2" fill="#D97706"/>
+<rect x="566" y="496" width="216" height="88" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="567" y="502" width="4" height="76" rx="2" fill="#D97706" />
 <text x="584.0" y="516.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">Filesystem-Only</text>
 <text x="584.0" y="533.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">Fallback</text>
 <text x="584.0" y="554.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">底层 RAM 状态不可恢复时，降级</text>
 <text x="584.0" y="570.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">仅恢复文件系统并重建进程</text>
-<rect x="730" y="504" width="44" height="18" rx="9" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+<rect x="730" y="504" width="44" height="18" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9" />
 <text x="752.0" y="516.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">降级</text>
-<rect x="846" y="496" width="228" height="88" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="847" y="502" width="4" height="76" rx="2" fill="#E11D48"/>
+<rect x="846" y="496" width="228" height="88" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="847" y="502" width="4" height="76" rx="2" fill="#E11D48" />
 <text x="864.0" y="525.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">Retention Expired</text>
 <text x="864.0" y="546.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">触达显式保留期上限，自动回收快照</text>
 <text x="864.0" y="561.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">并销毁实例</text>
-<rect x="1022" y="504" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="1022" y="504" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="1044.0" y="516.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">过期</text>
-<path d="M 364.0 294.0 L 364.0 370.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)"/>
-<rect x="379.1" y="305.1" width="69.8" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1"/>
+<path d="M 364.0 294.0 L 364.0 370.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)" />
+<rect x="379.1" y="305.1" width="69.8" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1" />
 <text x="414.0" y="319.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">HITL 等待</text>
-<path d="M 296.0 404.0 L 240.0 404.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="247.0" y="373.1" width="42.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1"/>
+<path d="M 296.0 404.0 L 240.0 404.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="247.0" y="373.1" width="42.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
 <text x="268.0" y="387.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">失败</text>
-<path d="M 142.0 368.0 L 142.0 320.0 Q 142.0 312.0 150.0 312.0 L 316.0 312.0 Q 324.0 312.0 324.0 304.0 L 324.0 296.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,4" marker-end="url(#arr-amber)"/>
-<rect x="195.0" y="301.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1"/>
+<path d="M 142.0 368.0 L 142.0 320.0 Q 142.0 312.0 150.0 312.0 L 316.0 312.0 Q 324.0 312.0 324.0 304.0 L 324.0 296.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,4" marker-end="url(#arr-amber)" />
+<rect x="195.0" y="301.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1" />
 <text x="226.0" y="315.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">保持运行</text>
-<path d="M 364.0 436.0 L 364.0 494.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)"/>
-<rect x="375.0" y="453.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<path d="M 364.0 436.0 L 364.0 494.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)" />
+<rect x="375.0" y="453.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#2563EB" stroke-width="1" />
 <text x="406.0" y="467.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">落盘成功</text>
-<path d="M 468.0 520.0 L 509.0 520.0 Q 517.0 520.0 517.0 512.0 L 517.0 414.0 Q 517.0 406.0 525.0 406.0 L 564.0 406.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)"/>
-<rect x="476.5" y="449.1" width="81.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1"/>
+<path d="M 468.0 520.0 L 509.0 520.0 Q 517.0 520.0 517.0 512.0 L 517.0 414.0 Q 517.0 406.0 525.0 406.0 L 564.0 406.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)" />
+<rect x="476.5" y="449.1" width="81.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
 <text x="517.0" y="463.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">RAM+盘恢复</text>
-<path d="M 468.0 558.0 L 564.0 558.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)"/>
-<rect x="482.1" y="547.1" width="67.8" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1"/>
+<path d="M 468.0 558.0 L 564.0 558.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)" />
+<rect x="482.1" y="547.1" width="67.8" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1" />
 <text x="516.0" y="561.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">RAM 失效</text>
-<path d="M 674.0 496.0 L 674.0 446.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)"/>
-<rect x="687.0" y="459.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1"/>
+<path d="M 674.0 496.0 L 674.0 446.0" fill="none" stroke="#D97706" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-amber)" />
+<rect x="687.0" y="459.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#D97706" stroke-width="1" />
 <text x="718.0" y="473.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">重建进程</text>
-<path d="M 674.0 368.0 L 674.0 296.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
-<rect x="687.0" y="305.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1"/>
+<path d="M 674.0 368.0 L 674.0 296.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)" />
+<rect x="687.0" y="305.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
 <text x="718.0" y="319.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">重入执行</text>
-<path d="M 364.0 584.0 L 364.0 608.0 Q 364.0 616.0 372.0 616.0 L 952.0 616.0 Q 960.0 616.0 960.0 608.0 L 960.0 586.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,4" marker-end="url(#arr-rose)"/>
-<rect x="601.5" y="605.1" width="121.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1"/>
+<path d="M 364.0 584.0 L 364.0 608.0 Q 364.0 616.0 372.0 616.0 L 952.0 616.0 Q 960.0 616.0 960.0 608.0 L 960.0 586.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5,4" marker-end="url(#arr-rose)" />
+<rect x="601.5" y="605.1" width="121.0" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
 <text x="662.0" y="619.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">超过显式保留期 TTL</text>
-<path d="M 960.0 496.0 L 960.0 296.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="918.0" y="393.1" width="84.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1"/>
+<path d="M 960.0 496.0 L 960.0 296.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="918.0" y="393.1" width="84.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
 <text x="960.0" y="407.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">自动回收销毁</text>
-<rect x="28" y="654" width="1064" height="46" rx="8" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1"/>
-<rect x="28" y="654" width="4" height="46" rx="2" fill="#D97706"/>
+<rect x="28" y="654" width="1064" height="46" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1" />
+<rect x="28" y="654" width="4" height="46" rx="2" fill="#D97706" />
 <text x="42" y="681.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">生命周期安全铁律：严禁跨租户或跨权限等级复用持久化沙箱（防 .bashrc / Git Hook 滞留投毒）；超时与 AbortSignal 走同一 killTree() 路径，确保零泄漏回收。</text>
 </svg>

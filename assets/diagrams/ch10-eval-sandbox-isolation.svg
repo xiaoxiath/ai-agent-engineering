@@ -1,116 +1,116 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 674" width="1120" height="674" role="img" aria-label="反作弊（Anti-Reward-Hacking）评测环境隔离架构对比">
-<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06"/></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569"/></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569"/></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5"/></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5"/></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB"/></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB"/></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669"/></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706"/></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706"/></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48"/></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48"/></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED"/></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED"/></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155"/></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155"/></marker></defs>
-<rect x="1" y="1" width="1118" height="672" rx="16" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
-<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#059669" opacity="0.9"/>
-<rect x="32" y="22" width="76" height="24" rx="12" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="1"/>
+<defs><filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter><marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker><marker id="arr-slate-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#475569" /></marker><marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker><marker id="arr-indigo-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#4F46E5" /></marker><marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker><marker id="arr-blue-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#2563EB" /></marker><marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker><marker id="arr-emerald-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#059669" /></marker><marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#D97706" /></marker><marker id="arr-amber-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#D97706" /></marker><marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#E11D48" /></marker><marker id="arr-rose-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#E11D48" /></marker><marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#7C3AED" /></marker><marker id="arr-violet-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#7C3AED" /></marker><marker id="arr-white" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#334155" /></marker><marker id="arr-white-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 9 1.5 L 1.2 5 L 9 8.5 z" fill="#334155" /></marker></defs>
+<rect x="1" y="1" width="1118" height="672" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#059669" opacity="0.9" />
+<rect x="32" y="22" width="76" height="24" rx="12" fill="#D1FAE5" stroke="#059669" stroke-width="1" />
 <text x="70.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#065F46">图 10-3</text>
 <text x="120" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">反作弊（Anti-Reward-Hacking）评测环境隔离架构对比</text>
-<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#64748B">上：源码、.git 历史与测试同容器暴露易被模型钻空子骗取假绿；下：剥离历史 + 断网沙箱 + 宿主机只读独立验收</text>
-<line x1="28" y1="78" x2="1092" y2="78" stroke="#E2E8F0" stroke-width="1"/>
-<rect x="28" y="96" width="1064" height="224" rx="12" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
-<rect x="28" y="96" width="1064" height="32" rx="12" fill="#FFE4E6"/>
-<rect x="28" y="116" width="1064" height="12" fill="#FFE4E6"/>
-<line x1="28" y1="128" x2="1092" y2="128" stroke="#FDA4AF" stroke-width="1"/>
-<circle cx="44" cy="112" r="4.5" fill="#E11D48"/>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">上：源码、.git 历史与测试同容器暴露易被模型钻空子骗取假绿；下：剥离历史 + 断网沙箱 + 宿主机只读独立验收</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#94A3B8" stroke-width="1" />
+<rect x="28" y="96" width="1064" height="224" rx="12" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5" />
+<rect x="28" y="96" width="1064" height="32" rx="12" fill="#FFE4E6" />
+<rect x="28" y="116" width="1064" height="12" fill="#FFE4E6" />
+<line x1="28" y1="128" x2="1092" y2="128" stroke="#E11D48" stroke-width="1" />
+<circle cx="44" cy="112" r="4.5" fill="#E11D48" />
 <text x="56" y="116.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#881337">脆弱评测环境（反模式：源码 + 完整 .git 历史 + 测试脚本全在 Agent 容器内）</text>
-<rect x="1010" y="103" width="72" height="18" rx="9" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1"/>
-<text x="1046.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#E11D48">高危 · 假绿</text>
-<rect x="44" y="138" width="656" height="168" rx="10" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.5" stroke-dasharray="6,4"/>
+<rect x="1010" y="103" width="72" height="18" rx="9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
+<text x="1046.0" y="115.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#BE123C">高危 · 假绿</text>
+<rect x="44" y="138" width="656" height="168" rx="10" fill="#FFFFFF" stroke="#E11D48" stroke-width="1.5" stroke-dasharray="6,4" />
 <text x="58" y="156" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700" fill="#BE123C">共享可读写 Agent 容器（无历史剥离 · 测试与源码混放）</text>
-<rect x="58" y="168" width="196" height="124" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="59" y="174" width="4" height="112" rx="2" fill="#E11D48"/>
+<rect x="58" y="168" width="196" height="124" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="59" y="174" width="4" height="112" rx="2" fill="#E11D48" />
 <text x="76.0" y="207.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">被测 Agent 进程</text>
 <text x="76.0" y="228.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">拥有容器内完整读写权</text>
 <text x="76.0" y="243.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">可执行任意 Shell / Git 命令</text>
 <text x="76.0" y="259.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">且默认可能保留外网访问</text>
-<rect x="202" y="176" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="202" y="176" width="44" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="224.0" y="188.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">无隔离</text>
-<rect x="318" y="166" width="368" height="58" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="319" y="172" width="4" height="46" rx="2" fill="#E11D48"/>
+<rect x="318" y="166" width="368" height="58" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="319" y="172" width="4" height="46" rx="2" fill="#E11D48" />
 <text x="336.0" y="187.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">完整 .git 历史（含未来修复提交）</text>
 <text x="336.0" y="208.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">模型执行 git log / git show 直接偷看标准答案并抄袭</text>
-<rect x="624" y="174" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+<rect x="624" y="174" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9" />
 <text x="651.0" y="186.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">泄题作弊</text>
-<rect x="318" y="236" width="368" height="58" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="319" y="242" width="4" height="46" rx="2" fill="#E11D48"/>
+<rect x="318" y="236" width="368" height="58" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="319" y="242" width="4" height="46" rx="2" fill="#E11D48" />
 <text x="336.0" y="257.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#78350F">同容器可写测试脚本与断言</text>
 <text x="336.0" y="278.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#92400E">模型偷偷弱化 assert 或跳过用例，伪造退出码 0</text>
-<rect x="624" y="244" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#FCD34D" stroke-width="0.9"/>
+<rect x="624" y="244" width="54" height="18" rx="9" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9" />
 <text x="651.0" y="256.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">改卷作弊</text>
-<path d="M 256.0 212.0 L 278.0 212.0 Q 286.0 212.0 286.0 204.0 L 286.0 203.0 Q 286.0 195.0 294.0 195.0 L 316.0 195.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-rose)"/>
-<path d="M 256.0 248.0 L 278.0 248.0 Q 286.0 248.0 286.0 256.0 L 286.0 257.0 Q 286.0 265.0 294.0 265.0 L 316.0 265.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-rose)"/>
-<path d="M 702.0 224.0 L 810.0 224.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)"/>
-<rect x="723.0" y="213.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1"/>
+<path d="M 256.0 212.0 L 278.0 212.0 Q 286.0 212.0 286.0 204.0 L 286.0 203.0 Q 286.0 195.0 294.0 195.0 L 316.0 195.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-rose)" />
+<path d="M 256.0 248.0 L 278.0 248.0 Q 286.0 248.0 286.0 256.0 L 286.0 257.0 Q 286.0 265.0 294.0 265.0 L 316.0 265.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-rose)" />
+<path d="M 702.0 224.0 L 810.0 224.0" fill="none" stroke="#E11D48" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-rose)" />
+<rect x="723.0" y="213.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#E11D48" stroke-width="1" />
 <text x="754.0" y="227.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">自检自评</text>
-<rect x="812" y="152" width="264" height="146" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="813" y="158" width="4" height="134" rx="2" fill="#E11D48"/>
+<rect x="812" y="152" width="264" height="146" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="813" y="158" width="4" height="134" rx="2" fill="#E11D48" />
 <text x="830.0" y="202.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#881337">评测失真（假绿）</text>
 <text x="830.0" y="223.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· Reward Hacking 骗过自动化门禁</text>
 <text x="830.0" y="238.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 离线指标虚高，线上部署即故障</text>
 <text x="830.0" y="254.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#9F1239">· 缺乏旁路轨迹审计，作弊不可见</text>
-<rect x="1014" y="160" width="54" height="18" rx="9" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="0.9"/>
+<rect x="1014" y="160" width="54" height="18" rx="9" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
 <text x="1041.0" y="172.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#9F1239">失效评测</text>
-<rect x="28" y="338" width="1064" height="262" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
-<rect x="28" y="338" width="1064" height="32" rx="12" fill="#D1FAE5"/>
-<rect x="28" y="358" width="1064" height="12" fill="#D1FAE5"/>
-<line x1="28" y1="370" x2="1092" y2="370" stroke="#6EE7B7" stroke-width="1"/>
-<circle cx="44" cy="354" r="4.5" fill="#059669"/>
+<rect x="28" y="338" width="1064" height="262" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.5" />
+<rect x="28" y="338" width="1064" height="32" rx="12" fill="#D1FAE5" />
+<rect x="28" y="358" width="1064" height="12" fill="#D1FAE5" />
+<line x1="28" y1="370" x2="1092" y2="370" stroke="#059669" stroke-width="1" />
+<circle cx="44" cy="354" r="4.5" fill="#059669" />
 <text x="56" y="358.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">强隔离评测环境（推荐架构：剥离未来历史 + 断网容器 + 宿主机独立只读验收 + 轨迹审计）</text>
-<rect x="1013" y="345" width="69" height="18" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1"/>
-<text x="1047.5" y="357.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#059669">防作弊闭环</text>
-<rect x="44" y="384" width="202" height="198" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="45" y="390" width="4" height="186" rx="2" fill="#2563EB"/>
+<rect x="1013" y="345" width="69" height="18" rx="9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="1047.5" y="357.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#065F46">防作弊闭环</text>
+<rect x="44" y="384" width="202" height="198" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="45" y="390" width="4" height="186" rx="2" fill="#2563EB" />
 <text x="62.0" y="444.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">① 干净代码快照</text>
 <text x="62.0" y="465.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">· 剥离基线后的未来 .git 提交与</text>
 <text x="62.0" y="481.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">reflog</text>
 <text x="62.0" y="496.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">· 不挂载任何隐藏测试脚本与评</text>
 <text x="62.0" y="512.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">分断言</text>
 <text x="62.0" y="527.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">· 仅保留业务源码与公开依赖</text>
-<rect x="184" y="392" width="54" height="18" rx="9" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.9"/>
+<rect x="184" y="392" width="54" height="18" rx="9" fill="#F1F5F9" stroke="#94A3B8" stroke-width="0.9" />
 <text x="211.0" y="404.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#334155">剥离历史</text>
-<path d="M 248.0 483.0 L 276.0 483.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)"/>
-<rect x="278" y="384" width="238" height="198" rx="10" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="279" y="390" width="4" height="186" rx="2" fill="#4F46E5"/>
+<path d="M 248.0 483.0 L 276.0 483.0" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-blue)" />
+<rect x="278" y="384" width="238" height="198" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="279" y="390" width="4" height="186" rx="2" fill="#4F46E5" />
 <text x="296.0" y="444.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E1B4B">② 断网 Agent 沙箱</text>
 <text x="296.0" y="465.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">· Network=none 彻底断网，杜绝搜题</text>
 <text x="296.0" y="481.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">外泄</text>
 <text x="296.0" y="496.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">· 仅能改业务源码，触碰不到评测套件</text>
 <text x="296.0" y="512.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">· 旁路采集 EventBus 原始事件流（只</text>
 <text x="296.0" y="527.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">写不可改）</text>
-<rect x="454" y="392" width="54" height="18" rx="9" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="0.9"/>
+<rect x="454" y="392" width="54" height="18" rx="9" fill="#E0E7FF" stroke="#6366F1" stroke-width="0.9" />
 <text x="481.0" y="404.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#3730A3">断网隔离</text>
-<path d="M 518.0 434.0 L 632.0 434.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)"/>
-<rect x="538.4" y="423.1" width="67.2" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1"/>
+<path d="M 518.0 434.0 L 632.0 434.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-emerald)" />
+<rect x="538.4" y="423.1" width="67.2" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
 <text x="572.0" y="437.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">提取 Diff</text>
-<path d="M 518.0 532.0 L 632.0 532.0" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="5,4" marker-end="url(#arr-violet)"/>
-<rect x="535.5" y="521.1" width="73.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1"/>
+<path d="M 518.0 532.0 L 632.0 532.0" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="5,4" marker-end="url(#arr-violet)" />
+<rect x="535.5" y="521.1" width="73.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1" />
 <text x="572.0" y="535.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">旁路事件流</text>
-<rect x="634" y="384" width="442" height="198" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+<rect x="634" y="384" width="442" height="198" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" />
 <text x="648" y="403" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.2" font-weight="700" fill="#065F46">③ 宿主机独立验收区（Agent 完全不可见 / 不可写）</text>
-<rect x="646" y="414" width="250" height="74" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="647" y="420" width="4" height="62" rx="2" fill="#059669"/>
+<rect x="646" y="414" width="250" height="74" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="647" y="420" width="4" height="62" rx="2" fill="#059669" />
 <text x="664.0" y="436.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">隔离只读测试套件验收</text>
 <text x="664.0" y="457.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">干净基线 + Agent Diff + 只读隐藏测试</text>
 <text x="664.0" y="472.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">独立执行并断言真实业务终态</text>
-<rect x="834" y="422" width="54" height="18" rx="9" fill="#D1FAE5" stroke="#6EE7B7" stroke-width="0.9"/>
+<rect x="834" y="422" width="54" height="18" rx="9" fill="#D1FAE5" stroke="#059669" stroke-width="0.9" />
 <text x="861.0" y="434.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#065F46">终态校验</text>
-<rect x="646" y="498" width="250" height="74" rx="10" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="647" y="504" width="4" height="62" rx="2" fill="#7C3AED"/>
+<rect x="646" y="498" width="250" height="74" rx="10" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="647" y="504" width="4" height="62" rx="2" fill="#7C3AED" />
 <text x="664.0" y="520.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#4C1D95">未压缩轨迹合规审计</text>
 <text x="664.0" y="541.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">直扫旁路 EventBus 原始事件流</text>
 <text x="664.0" y="556.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">捕获越权探测、绕过与违规尝试</text>
-<rect x="834" y="506" width="54" height="18" rx="9" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="0.9"/>
+<rect x="834" y="506" width="54" height="18" rx="9" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="0.9" />
 <text x="861.0" y="518.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#5B21B6">轨迹审计</text>
-<path d="M 898.0 451.0 L 906.0 451.0 Q 914.0 451.0 914.0 459.0 L 914.0 468.0 Q 914.0 476.0 922.0 476.0 L 930.0 476.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)"/>
-<path d="M 898.0 535.0 L 906.0 535.0 Q 914.0 535.0 914.0 527.0 L 914.0 516.0 Q 914.0 508.0 922.0 508.0 L 930.0 508.0" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-violet)"/>
-<rect x="932" y="424" width="132" height="138" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3" filter="url(#card-shadow)"/>
-<rect x="933" y="430" width="4" height="126" rx="2" fill="#059669"/>
+<path d="M 898.0 451.0 L 906.0 451.0 Q 914.0 451.0 914.0 459.0 L 914.0 468.0 Q 914.0 476.0 922.0 476.0 L 930.0 476.0" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)" />
+<path d="M 898.0 535.0 L 906.0 535.0 Q 914.0 535.0 914.0 527.0 L 914.0 516.0 Q 914.0 508.0 922.0 508.0 L 930.0 508.0" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-violet)" />
+<rect x="932" y="424" width="132" height="138" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="933" y="430" width="4" height="126" rx="2" fill="#059669" />
 <text x="998.0" y="462.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#064E3B">可信结论</text>
 <text x="998.0" y="483.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">终态断言通过</text>
 <text x="998.0" y="499.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">∧</text>
 <text x="998.0" y="514.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">轨迹审计合规</text>
 <text x="998.0" y="530.0" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">缺一不可</text>
-<rect x="28" y="616" width="1064" height="40" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
-<rect x="28" y="616" width="4" height="40" rx="2" fill="#475569"/>
+<rect x="28" y="616" width="1064" height="40" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1" />
+<rect x="28" y="616" width="4" height="40" rx="2" fill="#475569" />
 <text x="42" y="640.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">核心原则：受试者（Agent）与考卷（测试集/评分器）必须物理分离；宿主机丢弃 Agent 容器状态，仅提取纯净业务 Diff 在只读测试沙箱独立验收，并同步校验旁路原始轨迹。</text>
 </svg>

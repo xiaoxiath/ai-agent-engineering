@@ -128,6 +128,16 @@ Cloudflare 的 *Code Mode* 实践正是这一思路的典型代表：Agent 把�
 
 **深坑四：忽略非恶意资源自爆。** 死循环、Fork 炸弹和海量输出日志同样能把生产集群打挂。必须由**沙箱外部的控制面**强制实施三项硬上限：墙上时钟超时强杀（到点直接 `SIGKILL` 回收整个进程组或销毁 MicroVM）、CPU/内存/磁盘写入配额、以及 `stdout`/`stderr` 最大字节截断上限——既防止宿主机 OOM，也防止 Agent 一次 `cat` 几十兆日志文件直接把模型上下文窗口炸穿。
 
+> **一线手记（Keith）**
+>
+> 评审 Agent 安全架构时，我最怕见到一种自以为很聪明的“两层解耦设计”：**“低权限大脑 + 高权限遥控令牌”的伪隔离陷阱。**
+>
+> 很多个人工作流或企业中台喜欢这么画图：最外层放一个轻量、便宜、看起来几乎没权限的“调度大脑”，天天负责读邮件、抓网页、盯群聊消息；内层藏一台 Full-Access 满血工作台（能改整块磁盘、跑任意 Shell、调内部工具、发对外消息），外层大脑手里捏着一枚能给内层派活的遥控令牌（API Key / RPC / Webhook）。画完架构图，团队往往长舒一口气：“外层没写权限，内层不直接碰脏网页，两边隔开了，稳！”
+>
+> 换到攻击者视角再看一眼，背后立刻发凉：**全系统每天吞吐最脏外部输入（陌生邮件、第三方页面、不可信群消息）的恰恰是外层大脑，而它手里偏偏攥着一根能命令满血工作台干活的遥控器！** 这根本不是进程隔离，而是亲手替间接 Prompt 注入架起了一座**混淆代理人（Confused Deputy）提权跳板**。攻击者压根不用去碰内层防火墙，只要在外部网页或邮件里塞一段精心包装的指令，诱导外层大脑按合法格式给内层派个活，底层 Full-Access 工作台就会老老实实替他翻目录、跑命令、传数据。
+>
+> 真正的安全边界绝不能靠“弱鸡前端 + 满血后端 + 信任遥控器”演双簧，必须硬邦邦地落回三条铁律：**默认只读**（凡接触外部不可信内容的链路，下游绝不授发全权派活令牌，只暴露最小只读视图）；**写操作显式审批与参数强绑定**（副作用动作脱离受污染上下文，由确定性控制面弹窗给人类核验具体目标参数并签发单次授权）；**操作系统 / MicroVM 硬边界 + 无密钥沙箱**（代码执行放进独立内核或强隔离沙箱，真实凭证留在外侧 TLS 终结出站代理里——哪怕整条遥控链被打穿，攻击者照样摸不到金库钥匙）。
+
 ---
 
 ## 6.5 工程落地：用 `SandboxProvider` 解耦本地开发与生产 MicroVM
@@ -189,6 +199,18 @@ export interface LocalSandboxPolicy {
 > **失效边界**：再次重申，`LocalRestrictedSandbox` 的 `isolationLevel` 是 `"process_restricted"`——它的定位是**本地受控环境的受信命令包装器与自动化测试替身，而非 OS 文件系统监狱**。因为它依然运行在宿主机 OS UID 权限之下，无法阻挡白名单命令通过参数（如 `cat /etc/hosts`）或子命令钩子（如 `git -c`、`npm run`）访问宿主资源。只要你的产品面向多租户用户，或允许 Agent 执行不可信输入驱动的任意脚本，上线时就必须将 `SandboxProvider` 背后的实现替换为基于 Firecracker MicroVM、gVisor 或强 OS 沙箱的隔离运行时，并叠加 6.4 节的 TLS 终结型出站代理凭证注入与 Default-Deny 网络策略。
 
 至此，第二部分从上下文、工具、记忆文件系统到执行沙箱，已经把单个 Agent 运转所需的“感知、记忆与手脚”全部装配完毕。当单个 Agent 面临跨越数小时的长程流程、多角色协作分工与进程崩溃恢复时，一套简单的**有界 Agent 循环**就不够用了——下一部分，我们将进入编排架构与持久化运行时的核心深水区。
+
+> **2026 生态版本快照**
+>
+> 2026 年生产级 Agent 沙箱已稳定收敛为三条通用隔离主线加一条正交轻量分支：**Firecracker MicroVM**（独立 Guest Linux 内核，代表开源运行时 **E2B** 提供带保留期约束的 Pause/Resume）、**gVisor** 用户态内核（代表平台 **Modal Sandboxes**，对弹性 GPU 与无 KVM 云机友好）、**多层级研发工作空间**（**Daytona** 默认亚 90ms OCI/Linux 容器 + 按需硬件虚拟化 **VM Sandboxes**），以及专攻短生命周期 JS/TS/Wasm 编排的 **V8 Isolates**（Cloudflare Code Mode）。安全基准对齐 **OWASP Top 10 for Agentic Applications for 2026（2025-12-09）** 的 **ASI05（Unexpected Code Execution）**，零密钥沙箱 + TLS 终结 Egress Proxy + Default-Deny 网络成为多租户底线。完整参考与版本索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
+---
+
+## 动手练习
+
+1. **压测 `AbortSignal` 级联强杀与多字节 UTF-8 截断防乱码**：阅读 [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts) 的进程组强杀 `killTree()`（L117–L132）与 `StringDecoder("utf8")` 分片截断逻辑（L157–L168），在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中新增两条回归用例：（a）用 `AbortController` 启动一个会派生孙子进程的 Node 脚本，在 `150ms` 主动触发 `abort()`，验证 `aborted === true`、`timedOut === false` 且总耗时低于 `2000ms`；（b）让子进程循环输出中文字符直到超出 `maxOutputBytes: 256`，验证 `truncated === true` 且 `stdout` 末尾不含 `\uFFFD` 乱码替换字符。运行 `cd code-examples && npm test` 确认通过。
+2. **用 `isolationLevel` 焊死生产准入护栏**：参考 [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts) 的 `SandboxProvider` 契约（L35–L38），编写一个启动期校验函数 `assertMinimumIsolation(provider, requiredLevel)`（规定 `microvm > gvisor > process_restricted`），当工具声明需要执行不可信代码时，只要传入 `LocalRestrictedSandbox` 就直接抛出明确的配置阻断错误；再在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中构造一个 `isolationLevel: "microvm"` 的测试替身，分别验证拦截与放行路径。
+3. **亲手实测 `LocalRestrictedSandbox` 的真实失效边界**：在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 的临时目录环境中，给 `LocalRestrictedSandbox` 放行 `process.execPath`，对比两项实测：第一，试图传入 `cwd: ".."` 时会被 `realpath` 立刻阻断；第二，但若脚本参数里直接读工作区外的另一个临时测试文件，宿主机当前 UID 仍能读出内容。基于这次实测，为你当前负责的系统写出一页“本地开发包装 → 本地 Landlock/Seatbelt → 生产 gVisor/MicroVM + TLS 终结出站代理”的切换门禁清单。
 
 ---
 

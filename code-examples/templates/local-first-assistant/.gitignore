@@ -1,0 +1,10 @@
+# Local-First Privacy Guardrails
+# IMPORTANT: Do NOT add a public git remote to your personal memory repository.
+
+.DS_Store
+*.tmp
+.env
+.env.*
+daily/
+knowledge/private-*.md
+!knowledge/private-notes.example.md

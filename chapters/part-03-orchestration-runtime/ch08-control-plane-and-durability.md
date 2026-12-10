@@ -222,7 +222,32 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
    - **旁路数据库 + 背压熔断**：当多个并发 Agent 疯狂吐出构建日志与 Markdown Token 时，实时终端输出流应**彻底旁路关系型数据库**，在内存里做短窗口合并（Coalescing）并对慢客户端设置硬字节上限熔断，防止单个卡顿的前端把整个控制面拖到 OOM [14]。
    - **控制面与数据面分离**：若提供手机/Web 远程控制本地开发机上的 Agent，应把控制发现面与加密数据通道（如 WireGuard / Tailscale 或按需隧道）解耦，避免让中心转发服务器替所有用户中转海量终端输出与代码 Diff 流量 [14]。
 
+> **一线手记（Keith）：凌晨 3 点无人值守切流的 5 道确定性保险与租约围栏**
+>
+> 真正考验 Control Plane 功力的，不是白天盯着终端跑 Demo，而是你敢不敢把一项自动变更任务排在凌晨 3 点定时执行、然后关灯去睡觉。踩过几次半夜告警后，我给自己立了五条死规矩，全是不靠模型“自觉”的确定性保险：
+>
+> 1. **切开“接单”“跑完”与“真生效”**：异步接口回一个 HTTP `202` 只代表队列接单了，不代表落盘成功，更不代表线上流量切过去了。控制面必须把内部任务状态（`accepted / running / succeeded / failed / blocked`）与外部业务 `live` 状态彻底劈开——执行器喊一句“成功”不算数，只有独立健康探针回读线上路由真生效，才允许推进到 `live`。
+> 2. **用单调 `lease_epoch` 租约围栏挡死僵尸 Worker**：分布式定时任务最阴险的故障不是进程挂了，而是老 Worker 卡死（GC 停顿或网络抖动）导致租约超时、新 Worker 接管重跑之后，老进程突然缓过气来继续往库里盖终态。解决办法很硬核也很朴素——在检查点表里挂一个单调递增的 **`lease_epoch`**，每次抢占租约原子加一，Worker 每次落盘检查点或写终态都必须在 `WHERE session_id = $1 AND lease_epoch = $expected_epoch` 里做 CAS 校验，影响行数为 `0` 就立刻自杀退出。配套生产参考建表脚本可直接参考 [schema.sql](../../code-examples/infra/schema.sql) 与环回启动配置 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)。
+> 3. **宿主超时绝不等于远端动作撤回**：Node.js 里 `AbortController` 触发超时，只是把宿主这边的等待句柄剪断了，已经发出去的底层指令（比如无头浏览器的 CDP 点击提交，或已经落到网关的写请求）并不会跟着时光倒流。超时分支必须显式确认底层资源释放、先查远端状态再决定是否幂等补偿，绝不能当无事发生。
+> 4. **给半夜自动切流上齐前置保险**：切流前先打一份加密冷备快照（留好一键回退路）；所有关联子进程收口进单一进程组，清理时整组回收不留孤儿；任何高风险自动动作默认 **`fail-closed`**——拿不准、探针超时或前置校验缺数据，宁可挂在 `blocked` 等天亮人来点确认，绝不硬着头皮切流。
+> 5. **崩溃副作用先分类再重排**：这一点和上文 `pingdotgg/t3code@42444929` 在 Transactional Outbox 里做的崩溃分类不谋而合——像活跃子进程流、浏览器会话句柄这类 **`PROCESS_BOUND`** 副作用，宿主机一旦崩掉就直接作废丢弃；只有严格满足幂等契约的 **`REPLAY_SAFE`** 任务，才在进程重启后重新入队投递 [14]。把这两类切干净，重启时才不会冒出一堆没人认领的幽灵操作。
+
 到这里，我们已经把 Agent 的“大脑循环（第 1–4 章）”“记忆与沙箱（第 5–6 章）”以及“多 Agent 隔离与持久控制面（第 7–8 章）”彻底组装成形。但如果放任这样一个具备持久化执行力和外部写权限的 Agent 直接面对真实互联网数据，一封夹带恶意指令的客户邮件就可能让它悄悄把内部机密发往黑客服务器。接下来进入第四篇，我们直面生产落地的底线命题——安全、最小代理权与信任边界。
+
+---
+
+> **2026 生态版本快照**
+>
+> - **穿越周期的底层原理**：乘性失败率、追加写事件日志、原子刷盘检查点（临时文件 + `fsync` + `rename`）、端到端不可变业务幂等键、单调 `lease_epoch` 租约围栏、Provider-First 回滚顺序，以及 `PROCESS_BOUND` / `REPLAY_SAFE` 副作用分流，都属于分布式系统的基础物理规律，不随编排框架更迭而失效。
+> - **2026 年末生态锚点**：本章选型对照与源码案例锚定于 2026 年末的公开版本——包括 Temporal Python SDK 公测的 `temporalio-langgraph` 插件、Restate 单二进制 Rust Virtual Objects、DBOS（`dbos-transact-ts` / `dbos-transact`）、Cloudflare Workflows、LangGraph Checkpointers、MCP `2026-07-28` 无状态 Streamable HTTP 与异步任务扩展、AG-UI 1.0，以及 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`。选型落地前请对照各项目最新发版说明，全书权威出处统一索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
+---
+
+## 动手练习
+
+1. **真实跨 OS 子进程重启与断尾截断演练**：进入 `code-examples/` 运行 `npm test`，重点阅读并单跑 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)（L177–L240）里用独立 Node.js 子进程落盘检查点与前两条事件、再由父进程重启续写第 3 条事件（验证 `seq` 严格递增为 `[1, 2, 3]`）的真实跨进程用例。随后基于 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 手动向生成的 `v2.<hex>.events.jsonl` 末尾分别写入“不带 `\n` 的半截 JSON”和“带 `\n` 的损坏 JSON”，调用 `append()` 与 `readAll()`，亲眼验证“未换行断尾自动原子裁切、完整坏行 Fail-Closed 报错”的边界。
+2. **亲手复现双写崩溃窗口与端到端幂等**：基于 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 的 `executeIdempotentEffect()` 写一个小型测试夹具——模拟支付网关已扣款记账，但在 `store.save(updated)` 落盘前人为抛出断电异常；接着新建一个 `FileCheckpointStore` 实例重跑同一请求，对比“下游不做幂等去重”与“透传不可变业务 `requestId` 由下游同键去重”两种做法下的真实扣款次数，切身体会 At-Least-Once 如何收束为端到端 Effectively-Once。
+3. **在本地 PostgreSQL 上实测 `lease_epoch` 租约围栏**：按 [docker-compose.yml](../../code-examples/infra/docker-compose.yml) 启动仅监听 `127.0.0.1:5432` 的 PostgreSQL 17 容器（自动执行 [schema.sql](../../code-examples/infra/schema.sql) 初始化 `agent_events`、`agent_checkpoints` 与 `idempotent_effects` 三张表）。开两个 `psql` 终端分别扮演 Worker A（拿到 `lease_epoch = 1`）与租约过期后接管的 Worker B（CAS 递增为 `lease_epoch = 2`），验证当僵尸 Worker A 带着 `WHERE session_id = 's-demo' AND lease_epoch = 1` 试图回写终态时，数据库返回 `UPDATE 0`，彻底保住 Worker B 的新状态。
 
 ---
 

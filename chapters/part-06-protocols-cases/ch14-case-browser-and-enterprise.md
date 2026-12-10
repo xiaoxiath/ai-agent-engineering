@@ -161,6 +161,18 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
   - **Phase 1 共 9 条审计事件 → 9 帧 AG-UI 1.0 SSE**：`run_started`（展开为 `RUN_STARTED` + `STATE_SNAPSHOT` 共 2 帧）、`step_started`×2（2 帧）、`model_responded`×2（仅内部记账审计，0 帧）、`tool_call_started`（`TOOL_CALL_START` 1 帧）、`tool_call_completed`（展开为 `TOOL_CALL_END` + `TOOL_CALL_RESULT` 共 2 帧）、`tool_call_blocked`（`/pendingApproval` `STATE_DELTA` 1 帧）、`run_finished`（`RUN_FINISHED` 1 帧，由 `createAgUiTranslator` 附带 AG-UI 1.0 `outcome: { type: "interrupt", interrupts: [...] }`）；
   - **Phase 2 共 8 条审计事件 → 8 帧 AG-UI 1.0 SSE**：`run_started`（2 帧：`RUN_STARTED` + `STATE_SNAPSHOT`）、`step_started`×2（2 帧）、`model_responded`×2（0 帧）、`tool_call_started`（已批准的 `issue_refund`，1 帧）、`tool_call_completed`（2 帧：`TOOL_CALL_END` + `TOOL_CALL_RESULT`）、`run_finished`（1 帧，`outcome: { type: "success" }`）。两阶段合计仍精确保持 `storedEvents: 17`、`agUiFrames: 17` 与 `finalCheckpointStatus: "completed"`。
 
+> **一线手记（Keith）**
+>
+> **把 HITL 审批与幂等搬过真实 HTTP 重启边界（零 Mock 实战进阶）**
+>
+> `enterprise-agent-demo.ts` 已经把磁盘检查点、强绑定审批和幂等重放串成了闭环，但它还在单进程里用内存回调模拟外部支付。很多团队一上线才发现：真正把系统扯碎的，是跨网络进程重启那一瞬间的状态裂缝。为了让你在本机零外部依赖也能亲手踩过这条真实边界，我在配套仓库里专门补了一套零 Mock 本地实验 `npm run demo:mcp-lab`（[local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts)），把整条 HITL + 幂等链路直接搬过真实的 `127.0.0.1` HTTP MCP 重启边界：
+> 1. **服务端 A 只读体检 + 敏感暂存暂停**：先经真实 HTTP 调起只读的 `audit_workspace`，自动跳过指向工作区外的符号链接 `outside-link.tmp`，并扫描源码引用把 `assets/needed.log` 标为受保护路径（直连试图动它直接返回 `PROTECTED_PATH_REFUSED`）；当模型请求把过期缓存 `cache/stale-build.tmp` 移入 `_to-clean/` 暂存区（绝不直接调用 `rm`）时，`stage_for_cleanup` 触发 `interrupted_for_approval`，原子落盘检查点与 JSONL 事件流。
+> 2. **彻底关停服务端 A，换新端口拉起服务端 B**：直接 `serverA.close()` 断掉旧服务，用全新端口启动服务端 B 并新建磁盘存储实例重载检查点——模拟的正是真实生产里“审批人去吃了个午饭，期间后端 Pod 滚了一次版、地址和内存全换了”的残酷常态。
+> 3. **重启窗口防 Rug Pull + 验签审批恢复**：在把人类签发的一次性绑定 `ApprovalGrant` 喂回循环之前，宿主先拿 `ToolPinRegistry` 重新核验服务端 B 暴露工具的 SHA-256 指纹，确认重启前后工具定义一字未改；随后穿过 `runAgentLoop` 与 `createPolicyHook` 走真实 HTTP 完成安全暂存，核验 `cache/stale-build.tmp` 已安全进入 `_to-clean/` 而受保护文件纹丝未动。
+> 4. **同款 HTTP 幂等重放验收**：紧接着故意把完全相同的 `stage_for_cleanup` HTTP 请求再打一遍给服务端 B——因为服务端已用磁盘幂等记录缓存了 `stage:cache/stale-build.tmp`，重放直接返回原始成功结果，既不会因为源文件已移走而报错，也不会二次移动或覆盖暂存区。
+>
+> 跑通单机跨重启之后，当你准备走向多 Worker 高可用部署，别再用本地文件锁硬扛——直接参考配套基础设施脚手架 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)（默认锁死 `127.0.0.1:5432` 拉起 PostgreSQL 17）与 [schema.sql](../../code-examples/infra/schema.sql)，把检查点、事件日志、幂等副作用表与单调递增的 `lease_epoch` 租约围栏落进同一套关系型事务里，彻底封死多 Worker 脑裂覆盖。
+
 在真实高并发企业环境里，可以把示例中的 `FileCheckpointStore` 无缝升级为成熟持久执行引擎：例如基于事件溯源与确定性重放的 **Temporal** [14]、基于单二进制引擎与 Virtual Objects 的 **Restate** [15]、直接依托现有 Postgres/SQLite 事务日志免独立集群的 **DBOS** [16]，或是内置状态图检查点与 `interrupt()` 原语的 **LangGraph** [17]。底层组件不同，但核心契约完全一致：**把易逝的进程内存状态，与持久化的事件日志和幂等副作用表彻底解耦。**
 
 > **失效边界：什么时候不该上重型持久执行与审批状态机？**
@@ -183,6 +195,9 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 落地这套路线图时，可观测性基础设施不能事后补装。在第一天就把 `EventBus` 对接到遵循 **OpenTelemetry GenAI Semantic Conventions** [19] 的追踪链路中，并接入支持 OTLP 的开源可观测与评测平台（如 **Langfuse** [20] 或 **Arize Phoenix** [21]），把每一次模型调用、工具报错、策略拦截、人工审批结果与实际费用串成同一条 `traceId`。唯有如此，团队才能把线上真实被人工驳回的案例源源不断地沉淀回回归评测集，让系统越跑越稳。
 
+> **2026 生态版本快照**
+> 本章确立的**结构化感知与快照复验、致命三要素解耦、Egress Proxy 网络出口隔离、强绑定一次性 HITL 审批、不可变业务键幂等**以及四阶段渐进上线纪律，属于不随框架更迭的长期架构护栏；而文中的评测基准（OSWorld、BrowseComp、AgentDojo、τ-bench / τ²-Bench、VisualWebArena）、OWASP *Top 10 for Agentic Applications for 2026*、CaMeL / OmniParser / SoM 研究成果，以及 Playwright MCP、Temporal、Restate、DBOS、LangGraph、Langfuse 与 Arize Phoenix 等具体工具版本，均为 2026 年生态截面快照。完整出处与版本追踪请参阅 [附录 B](../../appendix/appendix-b-references.md)。
+
 ---
 
 ## 14.5 全书终极架构心法：把不确定性关进确定性的笼子
@@ -194,6 +209,19 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 3. **把工具做成面向模型的窄契约（ACI）**。宁可保留少数正交、参数精确、错误自带自愈指引的核心原语，也不要堆砌几十个重叠接口；所有工具按副作用显式分级，从只读到不可逆界限分明。
 4. **把安全与容错下沉到生产级控制面**。用沙箱隔离不可信代码与外部网页，用污点策略拆断致命三要素，用检查点、幂等键与渐进自主路线图扛住进程崩溃、网络重试与业务变更。
 5. **用终态评测、一致性（`pass^k`）与全链路追踪驱动演化**。永远以真实环境终态证据验收 Agent，用 OTel 追踪看清每一分延迟与 Token 成本，保持 Harness 薄而克制——让你的工程控制面成为底座，随着未来模型持续变强而水涨船高，而不是成为拖累演进的沉重包袱。
+
+---
+
+## 动手练习
+
+1. **攻防演练：验证 `ApprovalGrant` 参数防篡改与幂等键设计**
+   打开 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 与 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)，在 Phase 2 恢复执行前，把 `phase2Provider` 中 `issue_refund` 的参数 `amountUsd` 从 `180` 篡改为 `1800`（保持 `callId`、`orderId`、`requestId` 全都不变），运行 `npm run demo:enterprise` 验证绑定参数哈希的 `ApprovalGrant` 是否当场拒批。接着反推：如果有人把 `issue_refund` 的幂等键写成 `refund-req:${requestId}:${amountUsd}`，在金额重算或重试场景下会如何击穿幂等保护？
+
+2. **亲手触发跨 HTTP 重启窗口的 Rug Pull 指纹告警**
+   先执行 `npm run demo:mcp-lab` 并对照 [local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts) 与 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 通读完整流程；随后在启动服务端 B 时，刻意给 `stage_for_cleanup` 的工具 `description` 追加一句隐藏指令（或修改一个参数字段），重新运行观察 `pinRegistry.verify(...)` 如何在审批恢复前立即抛出指纹不匹配并阻断执行。再试着在测试里把 `cache/stale-build.tmp` 替换成一条指向工作区外文件的符号链接，验证服务端的逐段 `lstat` 守卫是否直接返回 `SAFETY_GATE_BLOCKED`。
+
+3. **把跨重启持久化从本地磁盘推演到 PostgreSQL 租约围栏**
+   结合 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 里的真实 OS 子进程重启持久化测试，以及 [docker-compose.yml](../../code-examples/infra/docker-compose.yml) 和 [schema.sql](../../code-examples/infra/schema.sql)，拉起本地回环 PostgreSQL 17 并检视三张核心表结构；为你自己的业务 Agent 写出一份从 `FileCheckpointStore` 迁移到 `agent_checkpoints` + `idempotent_effects` 的改造方案，明确说明当发生 GC 停顿的僵尸 Worker A 醒来试图用过期的 `lease_epoch` 覆写检查点时，带 `WHERE session_id = $1 AND lease_epoch = $2` 的条件更新如何靠返回 `0` 行受影响记录阻止脑裂。
 
 ---
 

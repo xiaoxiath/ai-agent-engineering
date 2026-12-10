@@ -213,7 +213,29 @@ export function normalizeAnthropicUsage(raw: {
 3. **验证根因与最小修复**：确认属于工具报错信息缺乏可操作指引、上下文前缀被破坏，还是预算/步数护栏缺失后，在 Harness 代码或工具契约层完成最小化修复。
 4. **回灌回归评测集**：按照 Anthropic 评测方法论 [9]，将这次真实生产失败轨迹脱敏后沉淀为一条永久的回归评测用例（Regression Eval），纳入 CI 门禁——确保同一个昂贵的坑，全团队这辈子只踩一次。
 
+> **一线手记（Keith）：高频心跳账单陷阱、异常静默哨兵，以及“429 排障先于改 Prompt”**
+>
+> 生产跑久了你会发现，烧穿预算和拉垮成功率的元凶，很多时候根本不是模型不够聪明，而是两个最容易被忽略的运维习惯：
+>
+> - **拆掉高频常驻心跳，改用异常静默哨兵**：很多后台助理默认配一个“每 5 分钟巡检一次”的常驻心跳，听着轻巧，按 30 天一算就是 **8,640 次**空转调用——既白烧按量账单，又悄悄把包月额度吃干抹净，结果白天真要干活时先撞上限额墙。我现在一律改成**事件驱动触发**，或者用 **`freshSession: true` 定时哨兵**（每次起干净上下文，不滚雪球）：**一切正常时彻底静默，绝不发“目前无异常”的废话刷屏**；更进一步，如果某条哨兵连续 **5 次**推送都无人互动，系统会主动问我“要不要降频或直接关掉”，把无效成本和注意力噪音一起掐死在源头。
+> - **线上指标波动，先查 429 与路由，最后才碰全局 Prompt**：一旦成本飙升或成功率骤降，最危险的膝跳反射就是立刻去改全局 System Prompt。真实排障顺序必须反过来——**先查队列与配额（尤其是 TPM `429` 限流）、模型路由和重试降级链，最后才动 Prompt**。我在真实观测里多次见过这种假象：全局失败率突然飙高，大伙差点把好好的提示词推倒重写，结果按渠道一拆才发现，纯粹是**某单一外部渠道触发了 `429` 限流**把整体均值拖下了水；此时盲目改 Prompt 只会越改越乱。同样地，复盘缓存命中率和 Token 账单时，千万别拿一个全局平均值糊弄自己——必须把**首轮（冷启动 / 写缓存）与续轮（缓存读复用）**拆开，再把 **P75 / P80 / P95** 分位摊在桌面上，异常藏在哪里一眼就能看穿。
+
 把可观测性、成本核算和评测回归串成这条闭环之后，Agent 就不再是一个“上线后只能祈祷它别发疯”的黑盒，而是一套可计量、可追责、可预测单位经济效益的工程系统。下一章，我们将把视野从单个 Agent 控制面内部拉向外部生态，拆解 2026 年已经分明成型的四层开放协议栈。
+
+---
+
+> **2026 生态版本快照**
+>
+> - **穿越周期的底层原理**：无缓存多轮对话的 $O(T^2)$ 输入膨胀、以静态前缀稳定性和只追加历史保住 KV Cache 命中率、EventBus 观测解耦、默认隐私（Privacy by Default）、预算熔断（回合后结算 vs 呼叫前预留），以及“先查限流路由再改 Prompt + 拆分首轮/续轮与 P75/P80/P95”的排障秩序，都是长期成立的工程经济学与运维准则。
+> - **2026 年末生态锚点**：本章引用的缓存计费倍率与规范状态锚定于 2026 年末公开文档——包括 Anthropic Prompt Caching 计费倍率（读 `0.1×`、5 分钟写 `1.25×`、1 小时写 `2.0×`）、OpenAI 自动前缀缓存、OpenTelemetry GenAI 语义规范（当前仍处 `development` 稳定度，含 2026 年 12 月合入的 `gen_ai.agent.invocation.root`），以及 Langfuse / Arize Phoenix 的 OTLP 接入支持。具体单价、缓存 TTL 与 OTel 属性稳定度会随版本演进，上线核算前请核对当期官方价目表与规范，完整出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
+---
+
+## 动手练习
+
+1. **实测 OTel GenAI 语义对齐与多会话并发隔离**：进入 `code-examples/` 运行 `npm test`，细读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）。接着基于 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 编写一条并发用例：在共享 `EventBus` 上交错发射根会话（`isRoot: true`）与嵌套子会话（`isRoot: false`）的事件，验证两者 `traceId` 与 `inflightTools` 互不串扰、子会话不写入 `gen_ai.agent.invocation.root`、`captureContent: false` 时 `agent.output.preview` 与工具参数严格为 `undefined`，且当会话以 `doom_loop` 结束时根 Span 自动标红为 `status: "error"`。
+2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距；再故意绕过 `normalizeAnthropicUsage()` 直接把 Anthropic 原生 `input_tokens` 传给 `record()`，观察 `uncachedInputTokens` 与费用如何失真；最后动手把 `asBudgetGuardHook()`（L105–L117）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
+3. **补齐首轮/续轮拆分与单一渠道 429 排障切片**：消费 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 产出的 `GenAiSpan[]` 与 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的单轮费用记录，写一段统计脚本把 `agent.step === 1`（首轮）与 `agent.step > 1`（续轮）切开，分别输出费用、缓存命中率与耗时的 **P75 / P80 / P95**；再人为往其中一个模拟外部渠道注入 15% 的 `429` 限流慢重试样本，观察全局均值如何掩盖真相，以及按渠道 + 分位切片后如何秒级定位根因。
 
 ---
 

@@ -214,7 +214,41 @@ export interface SubagentDispatcherConfig {
 
 无论最终选了哪一套工具，请始终警惕一个信号：**当你为了改一段系统提示词或排查一次上下文截断，不得不翻阅框架三层继承源码时，说明抽象层已经站到你的对立面去了。**
 
+---
+
+## 7.4 实战协议：多模型异构对抗评审（Triad Adversarial Review）
+
+7.2 节的 Generator-Verifier 原语看起来很美，但上线后团队很快会撞上一堵隐蔽的墙：**同模型自审失灵。** 让同一个前沿模型写完代码，再新开一个对话窗口让它“扮演严格架构师审查一遍”，表面上隔开了上下文，底层却共享同一套训练分布、偏好与盲区——更糟的是，模型对符合自身行文习惯的代码自带“礼貌迎合（sycophancy）”，动不动吐出两段“整体设计很清晰，建议补充少量注释”的温吞好评，把最致命的并发竞态、安全旁路与边界碰撞原封不动放进主干。
+
+破局的办法不是把审查提示词写得更凶，而是把“单模型自检”升级为**跨模型家族的异构对抗评审（Triad Adversarial Review）**——刻意把不同训练谱系的前沿模型摆上同一张盲审桌，用彼此不同的推理侧重去捅穿对方的盲区。下面这套四步协议无需重型框架，任何团队今天就能直接抄走复用：
+
+1. **并行只读盲审（Parallel Read-Only Blind Review）**：将待审 Diff、关联源码与核心安全/一致性不变量并行分发给三款异构前沿模型（例如 **Gemini + Claude + Codex**）。所有评审者一律只读、绝不改代码，且**彼此完全看不见其他评审者的输出**，从机制上掐死“第一位发言者锚定全场”的从众惯性。
+2. **严苛证据契约（零客套输出协议）**：在评审任务书里写死四要素硬格式——每条问题必须同时给出 **`file:line` 精确锚点 + 可复现反例输入（reproducible counterexample）+ 严重级别（P0 / P1 / P2）+ 最小修复补丁思路**。禁止客套夸奖，也拒收“这里可能存在性能隐患”之类给不出反例的空话；拿不出具体反例的担忧，一律降级不阻断主干。
+3. **窄化分歧表决（Narrowed `A/B + 一句话理由`）**：对于确定性 Bug，有反例就直接修；但遇到“该选兼容旧格式还是强制破坏性升级”这类架构权衡，**严禁放任三个模型互发五轮长文辩论烧 Token**。由主协调者把分歧收敛成一个干净的二选一命题，要求各方严格按 **`A / B + 一句话硬理由`** 限时投票，一轮定音。
+4. **定点复审至全票 `APPROVED`，叠加 `NO-GO` 一票否决**：修完实证缺陷后，只把修复补丁和新增回归测试交给评审组做窄范围复审（Scoped Re-check），直到全部评审者给出 `APPROVED`。这里有一条绝不能松口的治理底线：**任何一名异构评审者给出的带实证 `NO-GO` 否决，优先级高于一切既定交付指令——哪怕人类此前已经预授权“审完直接合并发布”，只要存在未闭环的 P0/P1 可复现反例，就必须硬刹车修复并重新过审。**
+
+### 来自本书仓库的真实战报：两颗被异构评审挖出的深水暗雷
+
+这套协议不是纸上谈兵——**你此刻正在读的这本书及其配套 `code-examples/` 仓库，在 v2 封版评审阶段就完整跑过一轮 Triad 对抗评审**。单模型自查跑了多遍全绿灯的代码，一进异构盲审就被拆出两处极具杀伤力的真实漏洞，如今全都变成了仓库里的永久回归测试：
+
+- **Claude 揪出的 PTC 程序内「致命三要素」旁路**：初版 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 在运行单段 PTC 脚本时，每次内部工具调用都会把启动时传入的静态 `opts.messages` 原样交给 `preToolUse`。因为 PTC 刻意不让工具原始结果进入模型上下文，如果攻击者在**同一段脚本里**先调 `read_crm` 再把返回值塞进 `send_email`，策略引擎根本不知道这个脚本刚刚读过私有数据，整道致命三要素防线瞬间形同虚设！收到反例后，我们在 `runProgram` 里补上了零载荷影子历史 `workingMessages`（不泄漏原始数据字节、只同步工具名与污点来源），并把 `read_crm` → `send_email` 固化为 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L283–L336，`ptc-trifecta`）的永久回归测试。
+- **Codex 揪出的跨编码文件名精确碰撞与 MCP 路由头边界漏洞**：在评审 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 从旧版 `base64url` 文件名向大小写不敏感磁盘安全的 `hex` 文件名平滑迁移时，Codex 直接甩出了一对让人拍桌的精确数学反例——`base64url("wO4") === hex("Ѐ") === "d080"`：如果不给新格式加上与 `base64url` 字符集数学互斥的命名空间前缀，两个风马牛不相及的会话就会在磁盘上撞进同一个 `.events.jsonl` 文件！同一轮盲审中，Codex 还抓出了混合归属旧日志误迁移风险，以及 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts) 中 `Mcp-Method`、`Mcp-Name`、`MCP-Protocol-Version` 与 `_meta` 协议头一致性的多处边界漏洞。我们随即用 `v2.<hex>` 前缀和全量 `event.sessionId` 归属核验封死碰撞，并将 `wO4` vs `Ѐ` 碰撞与协议头边界全部写进了 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts)（L179–L201）和 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)。
+
+这套协议同样有清晰的**投入边界**：异构对抗评审消耗三倍评审算力，专治**安全策略、持久化存储、并发锁与协议解析**这类“漏一个就通宵救火”的关键 10% 代码；平时改个按钮文案或补几条注释别杀鸡用牛刀。
+
+> **2026 生态版本快照**
+>
+> 截至 2026 年底，Multi-Agent 工程已从早期炫技拓扑收敛为四条硬原语：**强耦合写入守单线程主干**（Cognition 2025-06）、**只读上下文隔离 Subagent**（Anthropic 2025 研究系统较单 Opus 4 提升 90.2%，消耗约普通聊天 15× Token）、**`git worktree` 并行写隔离**（需叠加第 6 章沙箱防护共享 `.git`）与**独立验证器 / 异构对抗评审**。选型侧形成薄 Harness（含 Vercel AI SDK）、单生态托管 SDK（Claude Agent SDK / OpenAI Agents SDK 含 `RunState` 审批恢复）、显式状态图/类型框架（LangGraph / Mastra / Pydantic AI）与跨组织 **A2A** 互操作（Google ADK 原生集成）四条清晰赛道。完整文献与规范索引见 [附录 B](../../appendix/appendix-b-references.md)。
+
 多 Agent 解决的是“单窗口注意力稀释”和“并行吞吐”，但它解决不了一个更底层的问题：当整个进程在执行到一半时崩溃重启、或者需要休眠 12 小时等待人工批复，内存里所有的消息历史、子任务状态与外部扣款记录该怎么办？下一章，我们从单会话执行循环跨进真正的生产级骨架——Control Plane 与持久执行。
+
+---
+
+## 动手练习
+
+1. **验证只读 Subagent 的污点不可洗白与预取消短路**：阅读 [subagent-runner.ts](../../code-examples/src/multi-agent/subagent-runner.ts) 中 `parentTainted` 的输入与回传污点传播（L92、L109–L119）以及预取消分支（L66–L77），在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中新增两条回归断言：（a）开启 `parentTainted: true`，确认即便子 Agent 未调用任何外部工具，返回的 `SubagentReport.provenance` 仍必须保持 `"untrusted_external"`；（b）传入一个已经 `abort()` 的 `AbortSignal`，确认所有子任务直接返回 `stopReason: "aborted"` 且 `provider.recordedRequests.length === 0`。运行 `cd code-examples && npm test` 验证。
+2. **演练 Worktree 的无碰撞 Slug 与共享 `.git` 安全边界**：打开 [worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 查看 `makeUniqueSlug`（L34–L41）与双独立 `try/catch` 清理（L93–L106），在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中新增测试：并发调用 `coord.create("worker 1")` 与 `coord.create("worker-1")`，断言二者的 `branchName` 与 `worktreePath` 互不碰撞、各自改动后 `diff()` 互不串扰且 `cleanup()` 都能干净回收。顺手读取其中一个 worktree 根目录的 `.git` 文件内容，亲眼确认它指向父仓库 `.git/worktrees/`，体会为什么 Worktree 只是编辑隔间而非安全沙箱。
+3. **在真实 PR 上跑通一次轻量 Triad 异构对抗评审**：挑选你手头最近一个涉及鉴权、状态持久化或并发控制的代码变更，按 7.4 节的四步协议执行一次盲审——把只读 Diff 与 3 条核心不变量并行发给两到三款不同家族的模型，硬性要求输出 `file:line + 可复现反例 + 严重级别 + 最小修复`（拒收无反例客套点评），将挖出的最高优先级真实缺陷补成一条永久回归单测，并对照记录单模型自检为什么漏掉了它。
 
 ---
 

@@ -89,6 +89,17 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 3. **`prefixHash` 是本地内容漂移检测器，真命中必须看服务端回执**：`prefixHash` 用 `"\0"` 分隔符把 `systemPrompt` 与序列化后的 `sortedTools` 一并做 SHA-256 指纹，供 `PrefixStabilityGuard` 在本地第一时间捕获“有人不小心塞进了时间戳或重排了工具”这类内容漂移并在单元测试或监控里拉红。但务必清醒：**本地 `cacheStable: true` 只说明发出去的内容没变，并不等同于服务端一定命中了缓存**（还受最小 Token 门槛、断点位置、TTL 过期与路由槽位影响）。真实缓存命中率必须以模型服务端返回的 `cacheReadTokens` 用量遥测为准——尤其要注意，本书 [types.ts](../../code-examples/src/core/types.ts)（`L17–L29`）将 `TokenUsage.inputTokens` 统一归一化为**含缓存读写的总输入 Token**（对齐 OpenAI `prompt_tokens` 与 OpenTelemetry GenAI 规范），而 Anthropic 原生 API 返回的 `input_tokens` **不含** `cache_read_input_tokens` 与 `cache_creation_input_tokens`，在 Provider 适配器里必须三者相加后再填入 `inputTokens`，否则缓存命中率与账单统计都会严重失真。
 4. **CJK 感知的本地启发式估算与生产预算边界**：中文字符在主流 BPE 分词器中往往远密于英文，简单按“字符数 / 3.5”会严重低估中文上下文体积。`estimateTokens`（`L22–L40`）将常见 CJK 及全角标点区间保守按约 **1 Token/字**计、其余拉丁字符与代码按约 **3.5 字符/Token**计，再给每条消息加上 6 Token 的角色封装开销。它明确定位为**发起调用前的零开销本地启发式估算**；在生产预算控制中，还必须把系统提示词、工具 Schema 体积以及输出 Token 预留（`maxTokens`）一并纳入总预算，或直接调用模型厂商提供的服务端 Token 计数接口（如 Anthropic `count_tokens`）做精确校验。
 
+> **一线手记（Keith）**
+>
+> 我自己在本地跑零框架个人工程助理时，最痛的一次教训不是模型推理太弱，而是我一开始太“勤快”——把工作偏好、历史方案、长期决策和每天的流水笔记一股脑全塞进启动上下文。头两天它表现得无所不知，用到第二周就开始明显“串台失智”：拿着十天前已经否掉的旧方案一本正经往下推导，还把过期两周的待办当成今天要交的承诺，同时每次新会话起步就要吃掉一两万输入 Token，前缀还天天随流水变动把缓存打碎。
+>
+> 后来我狠下心给上下文立了三条硬预算，把整个本地工作区劈成三层（完整脱敏模板见 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md)）：
+> - **启动必读层（仅 3 个文件，严控在约 3.5K Token 内）**：每次新开会话只预读 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md)（静态守则与纠偏日志）、[NOW.md](../../code-examples/templates/local-first-assistant/NOW.md)（当周活跃焦点，做完即删）和 [knowledge/profile.md](../../code-examples/templates/local-first-assistant/knowledge/profile.md)（长期稳定的沟通与工程偏好）。
+> - **按需主题层（`memory/`）**：项目背景、历史架构取舍这类专题文档绝不默认预读，只有聊到对应主题时才由模型现读。
+> - **永不预读检索层（`daily/`）**：按日归档的原始记录永远不进启动窗口，真要回查某件事，直接让模型用 `grep` 按关键词精准捞取。
+>
+> 这套笨办法跑下来立竿见影：启动体积小而稳，多轮对话几乎全程稳吃 KV Cache 前缀命中；更关键的是，没有了过时流水在上下文中段制造干扰，Context Rot 带来的“串台失忆”几乎彻底消失了。
+
 ---
 
 ## 3.3 两级上下文压缩与外部卸载：在不丢信息的前提下瘦身
@@ -181,6 +192,21 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
    上下文压缩只负责管好一次运行里的“工作内存”。如果你的系统试图把用户过去三个月的所有历史对话全部拼接到前缀里充当“记忆”，既会让缓存失效频繁，又会因为新旧事实冲突引发严重 Context Rot。跨会话的事实演进、时效淘汰与按需检索，应当交由独立的持久化记忆与混合检索层处理（详见第 5 章）。
 
 上下文管住了“放进窗口的东西越少越精、前缀越稳越省”，但还有一个巨大的上下文消耗大户尚未拆解：**工具本身**。当一个企业 Agent 要对接上百个内部接口与领域规范时，如果直接把全部工具 Schema 和操作手册塞进静态前缀，前缀再稳定也会先一步把窗口压垮。下一章，我们将直面工具系统的设计与规模化难题——从 ACI 设计哲学，一直走到 2026 年的延迟工具发现、Code Mode 与 `SKILL.md` 渐进披露。
+
+> **2026 生态版本快照**
+>
+> - **跨代不变的上下文定律**：有限注意力下的高信噪比原则、静态置顶 / 易变沉底的前缀排布、码点确定性工具排序、Append-Only 追加与迟滞批量压缩（严禁逐轮滑窗）、外部卸载指针实现可逆瘦身，以及 Tier-2 摘要时的轮次边界对齐与单调污点继承——只要主流推理仍基于自回归注意力与前缀 KV 复用，这些架构规则就不会过时。
+> - **2026 平台参数与费率快照**：本章算例引用的 Anthropic 缓存折扣（读取 0.1×、5 分钟写入 1.25×、1 小时写入 2×）与 `tools → system → messages` 前缀层级、OpenAI 1,024-token 自动前缀缓存门槛，以及 2026 年主流前沿模型 200K–1M 级标称上下文窗口，均属于随厂商定价与模型世代演进的快照数据（一手文档索引见 [附录 B](../../appendix/appendix-b-references.md)）；做生产成本模型前请以目标供应商当季计费表和实测 `cacheReadTokens` 遥测为准。
+
+---
+
+## 动手练习
+
+以下练习围绕前缀守卫、两级压缩与安全不变量展开，全部在 `code-examples/` 目录下以 `npm test` 离线验证：
+
+1. **用 `PrefixStabilityGuard` 抓出隐形缓存杀手**：阅读 [context-manager.ts](../../code-examples/src/context/context-manager.ts)（`L65–L113`），核对 `buildStablePrefix` 如何借助 `compareCodePoint` 消除工具顺序抖动并生成 `prefixHash`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（参考 `L261–L276`）中补充一条测试：连续 3 轮保持指令不变但交替打乱 `tools` 数组顺序，断言 `guard.record(...)` 始终返回 `cacheStable === true`、`invalidations === 0`；第 4 轮往 `projectContract` 末尾注入一个动态时间戳或请求编号，断言立刻返回 `cacheStable === false` 且 `invalidations === 1`。**验收目标**：执行 `npm test` 全绿，把“禁塞动态字段”变成一条不可绕过的 CI 回归护栏。
+2. **校验 Tier-1 可逆卸载指针、有损标注与 CJK 体积估算**：阅读 [context-manager.ts](../../code-examples/src/context/context-manager.ts)（`L22–L40`）与 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L71–L94`）。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中构造包含两条超长历史工具输出（均超过 `prunedToolPreviewChars * 2`）的消息序列：第一条带 `offloadedPath: "/tmp/ci-run.log"`，第二条未落盘（不传 `offloadedPath`）。调用 `compactContext` 触发 `strategy === "tier1_tool_pruning"`，断言第一条裁剪后保留 `offloaded=/tmp/ci-run.log`、第二条显式标记 `lossy=true`；同时对一段含 200 个中文字符与 70 个 ASCII 字符的混合文本断言 `estimateTokens` 精确等于 `220`。**验收目标**：执行 `npm test` 全绿。
+3. **压力测试连续两轮 Tier-2 压缩的单调污点继承与 `overBudget` 逃生舱**：打开 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L38–L48`、`L96–L161`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L277–L326`）。编写一条多轮压缩回归用例：先触发第一次 Tier-2 压缩得到携带 `provenance: "untrusted_external"` 与 `compactedToolNames: ["read_secrets"]` 的摘要消息，再往后追加若干新对话轮次并触发**第二次** Tier-2 压缩；断言新摘要依然单调继承 `provenance === "untrusted_external"` 且 `compactedToolNames` 仍包含 `"read_secrets"`，送入 `createPolicyHook` 后继续拒绝外发 `http_post`，且保留尾窗首条消息绝不是孤立的 `role: "tool"`。最后再构造一条“仅含单个极大工具输出、即使回溯到索引 `0` 也无法拆分”的历史，断言返回 `compacted === false` 且 `overBudget === true`。**验收目标**：执行 `npm test` 全绿。
 
 ---
 

@@ -18,7 +18,7 @@ import { runAgentLoop } from "../core/agent-loop.js";
 import { EventBus } from "../core/events.js";
 import { ScriptedModelProvider } from "../core/mock-provider.js";
 import type { RegisteredTool, ToolCall } from "../core/types.js";
-import { encodeSseFrame, translateToAgUiEvents } from "../protocols/ag-ui-stream.js";
+import { createAgUiTranslator, encodeSseFrame } from "../protocols/ag-ui-stream.js";
 import {
   executeIdempotentEffect,
   FileCheckpointStore,
@@ -110,12 +110,13 @@ export async function runEnterpriseRefundScenario(): Promise<{
     let capturedBlockedCall: ToolCall | undefined;
 
     const busA = new EventBus();
+    const translatePhase1 = createAgUiTranslator("run-phase-1");
     busA.subscribe(async (ev) => {
       await eventStoreA.append(ev);
       if (ev.type === "tool_call_blocked" && ev.requiresApproval) {
         capturedBlockedCall = ev.toolCall;
       }
-      for (const ag of translateToAgUiEvents(ev, "run-phase-1")) {
+      for (const ag of translatePhase1(ev)) {
         agUiFrames.push(encodeSseFrame(ag));
       }
     });
@@ -190,9 +191,10 @@ export async function runEnterpriseRefundScenario(): Promise<{
 
     const toolsB = buildTools(storeB, loaded);
     const busB = new EventBus();
+    const translatePhase2 = createAgUiTranslator("run-phase-2");
     busB.subscribe(async (ev) => {
       await eventStoreB.append(ev);
-      for (const ag of translateToAgUiEvents(ev, "run-phase-2")) {
+      for (const ag of translatePhase2(ev)) {
         agUiFrames.push(encodeSseFrame(ag));
       }
     });
@@ -231,17 +233,33 @@ export async function runEnterpriseRefundScenario(): Promise<{
       }),
     });
 
-    // Simulate a crash/retry duplicate call from a fresh store instance -> MUST replay from disk (no 2nd charge)
-    const storeC = new FileCheckpointStore(stateDir);
-    const reloadedAfterRun2 = (await storeC.load(sessionId))!;
-    const issueRefundC = buildTools(storeC, reloadedAfterRun2).find(
-      (t) => t.definition.name === "issue_refund"
-    )!;
-    await issueRefundC.execute(loaded.pendingToolCall.arguments, { sessionId, step: 99 });
+    if (run2.stopReason !== "completed") {
+      throw new Error(`Expected Phase 2 to complete cleanly, got: ${run2.stopReason}`);
+    }
 
-    // Finalize checkpoint state cleanly
+    // Verify from a fresh store instance (`storeC`) that the refund outcome is persisted on disk
+    // and that a crash-retry idempotent replay NEVER invokes a live payment callback.
+    const storeC = new FileCheckpointStore(stateDir);
+    const reloadedAfterRun2 = await storeC.load(sessionId);
+    const refundKey = `refund-req:${String(loaded.pendingToolCall.arguments.requestId)}`;
+    if (!reloadedAfterRun2?.completedEffects[refundKey]) {
+      throw new Error(`Expected cached idempotency record "${refundKey}" on disk after Phase 2.`);
+    }
+    const replayCheck = await executeIdempotentEffect(
+      storeC,
+      reloadedAfterRun2,
+      refundKey,
+      async () => {
+        throw new Error("Replay fault: live refund callback MUST NOT run when cached on disk.");
+      }
+    );
+    if (!replayCheck.replayed) {
+      throw new Error("Expected crash-retry replayCheck.replayed === true.");
+    }
+
+    // Finalize checkpoint state cleanly only after Phase 2 and persistence verification succeed
     const finalCp: SessionCheckpoint = {
-      ...((await storeC.load(sessionId))!),
+      ...replayCheck.checkpoint,
       status: "completed",
       messages: run2.messages,
       pendingToolCall: undefined,

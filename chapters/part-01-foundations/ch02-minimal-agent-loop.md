@@ -42,12 +42,13 @@ flowchart TD
     CHECK_TC -->|"是 + content_filter / error"| END_ERR
     CHECK_TC -->|"否"| DOOM{"连续重复签名 >= maxRepeated?"}
     DOOM -->|"是"| END_DOOM(["StopReason: doom_loop"])
-    DOOM -->|"否"| PHASE_A["Phase A：整批执行 preToolUse 预鉴权"]
+    DOOM -->|"否"| PHASE_A["Phase A：整批执行 preToolUse 预鉴权<br/>（多调用批次用 phase=precheck，不消耗一次性审批）"]
     PHASE_A -->|"任一调用 ask_human（零部分副作用）"| END_HITL(["StopReason: interrupted_for_approval"])
     PHASE_A -->|"整批无审批挂起"| BATCH_ABORT{"Phase B 逐项执行：AbortSignal 已触发?"}
     BATCH_ABORT -->|"是"| END_ABORT
-    BATCH_ABORT -->|"否"| CHECK_GUARD{"denied / rawArgumentsError /<br/>TOOL_NOT_FOUND / INVALID_ARGUMENTS?"}
-    CHECK_GUARD -->|"是（跳过 postToolUse）"| FEED_ERR["写入结构化错误 tool 消息"]
+    BATCH_ABORT -->|"否"| CHECK_GUARD{"Phase A denied / 多调用 phase=execute 实时复检 /<br/>rawArgumentsError / TOOL_NOT_FOUND / INVALID_ARGUMENTS?"}
+    CHECK_GUARD -->|"实时复检 ask_human"| END_HITL
+    CHECK_GUARD -->|"拒绝或校验失败（跳过 postToolUse）"| FEED_ERR["写入结构化错误 tool 消息"]
     CHECK_GUARD -->|"通过"| EXEC["执行工具并默认截断输出"]
     EXEC -->|"执行中信号取消"| END_ABORT
     EXEC -->|"返回或捕获异常"| POST_TOOL["执行 postToolUse Hook 并追加 tool 消息"]
@@ -88,7 +89,7 @@ flowchart TD
 
 ### 2. 主循环骨架、全链路协同取消与生命周期兜底
 
-整个主循环（`L136–L427`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 L114–L124 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。看主循环的前半段（`code-examples/src/core/agent-loop.ts`）：
+整个主循环（`L136–L476`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 L114–L124 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。看主循环的前半段（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
 // code-examples/src/core/agent-loop.ts (L145-L189)
@@ -142,7 +143,7 @@ flowchart TD
 这里有三处必须养成的肌肉记忆：
 
 - **显式上界 `for (let step = 1; step <= maxSteps; step++)`**：永远不要写裸 `while (true)`。代码中默认 `maxSteps = 12` 属于**工程经验**基线——简单客服查询可以收紧到 5–8 步，复杂多文件编码任务可放宽至 30–50 步，但无论如何必须存在硬天花板。
-- **跨所有异步边界检查并透传 `AbortSignal`**：取消信号不仅在每轮入口（L146）、模型调用异常捕获分支内（L180，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（L187）被检查，还在 Phase B 批次内每次工具调用前（L300）、工具执行异常捕获分支内（L375）以及外层 `catch`（L422）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（L177、L372），彻底根治开篇事故中的「无头僵尸 Agent」。
+- **跨所有异步边界检查并透传 `AbortSignal`**：取消信号不仅在每轮入口（L146）、模型调用异常捕获分支内（L180，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（L187）被检查，还在 Phase B 批次内每次工具调用前（L305）、工具执行异常捕获分支内（L424）以及外层 `catch`（L471）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（L177、L421），彻底根治开篇事故中的「无头僵尸 Agent」。
 - **`beforeModelCall` 区分自定义中止原因**：预算检查、合规风控与上下文压缩无需侵入循环正文。`BeforeModelCallResult` 允许 Hook 在返回 `abortReason` 时显式声明 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认 `"hook_aborted"`），避免把非预算类的业务/策略中止全都错误归咎为预算耗尽。
 
 ### 3. 精准终态判定与 Doom-Loop 哈希签名守卫
@@ -222,16 +223,23 @@ function sortKeys(value: unknown): unknown {
 
 **Doom-Loop 哈希守卫的失效边界**：精准签名检测几乎零开销，但它只能抓住「连续完全相同」的卡死。如果模型陷入**周期振荡**（第 1 轮查 `page=1`、第 2 轮查 `page=2`、第 3 轮又查 `page=1`），或者每次在参数里微调一个无关空格，相邻两轮签名就不相等。因此哈希守卫只是第一道快速保险丝，生产环境必须把它与 `maxSteps` 上限、Token 预算钩子（第 11 章）以及更宽窗口的历史重复检测组合使用。
 
-### 4. 两阶段批处理：Phase A 整批预鉴权与 Phase B 顺序执行
+### 4. 两阶段批处理：Phase A 整批预鉴权与 Phase B 实时复检执行
 
-现代模型常在一轮回复中同时发出多个工具调用（例如同时请求 `write_file` 与 `send_email`）。如果按「鉴权一个、执行一个」的朴素写法逐个处理，就会撞上一场典型的部分副作用事故：第一个 `write_file` 已经改写磁盘，紧接着第二个 `send_email` 触发人工审批（`ask_human`）导致循环中断，整批操作只执行了一半，既难回滚又难重放。
+现代模型常在一轮回复中同时发出多个工具调用（例如同时请求 `write_file` 与 `send_email`，或在已接触外部不可信内容的会话里同轮打包 `[read_crm, http_post]`）。这里藏着两个互相拉扯的安全需求：
 
-因此 `runAgentLoop` 把批次处理严格拆为两个阶段——**Phase A 先对整批调用跑完 `preToolUse` 预鉴权（不产生任何外部副作用）**，确认整批无需人工挂起后，再进入 **Phase B 顺序执行**：
+1. **零部分副作用**：如果按「鉴权一个、执行一个」的朴素写法逐个处理，第一个 `write_file` 已经改写磁盘，紧接着第二个 `send_email` 触发人工审批（`ask_human`）导致循环中断，整批操作只执行了一半，既难回滚又难重放。
+2. **批内实时污点拦截**：如果只在整批执行前检查一次策略、执行期间不再复检，那么在 Phase A 预检 `[read_crm, http_post]` 时，`read_crm` 尚未运行，`messages` 里还没有私密数据读取痕迹，`http_post` 就会绕过策略检查；等 Phase B 依次执行完 `read_crm` 并紧接着跑 `http_post` 时，同一轮助手消息内就已经发生了典型的「致命三要素（Lethal Trifecta）」数据外泄！
+
+为此，`hooks.ts` 中 `preToolUse` 的上下文参数新增了可选字段 `phase?: "precheck" | "execute"`，而 `runAgentLoop` 把批次处理升级为真正的**两阶段协同鉴权**——对多调用批次（`toolCalls.length > 1`），**Phase A 先以 `phase: "precheck"` 对整批调用跑完预鉴权（不产生任何外部副作用，且策略钩子不得在此阶段消耗一次性 `ApprovalGrant`）**；确认整批无需人工挂起后，**Phase B 在每次工具执行前再以 `phase: "execute"` 针对实时更新后的 `messages` 重跑 `preToolUse`**（单调用批次只评估一次，在 Phase A 直接使用 `phase: "execute"`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L246-L296)
+// code-examples/src/core/agent-loop.ts (L246-L301)
       // Phase A: Pre-authorize all tool calls in this batch BEFORE running any side effects
       // so `interrupted_for_approval` leaves zero partial side effects within the batch.
+      // For multi-call batches, Phase A runs in `phase: "precheck"` (does not consume single-use
+      // approval grants), and Phase B re-evaluates `phase: "execute"` right before each call
+      // against live updated `messages` so intra-batch taint (e.g. read_crm -> send_email) is caught.
+      const isMultiCallBatch = toolCalls.length > 1;
       const prepared: Array<
         | { readonly kind: "execute"; readonly call: ToolCall }
         | { readonly kind: "denied"; readonly call: ToolCall; readonly reason: string }
@@ -244,6 +252,7 @@ function sortKeys(value: unknown): unknown {
             step,
             toolCall: call,
             messages,
+            phase: isMultiCallBatch ? "precheck" : "execute",
           });
 
           if (decision.action === "ask_human") {
@@ -283,7 +292,7 @@ function sortKeys(value: unknown): unknown {
       }
 ```
 
-只要批次中**任意一个调用**触发 `ask_human`，循环在 Phase A 就立刻以 `interrupted_for_approval` 退出，保证该批次在外部世界留下**零部分副作用**。需要特别注意一条面向真实模型 API 的恢复协议约束：由于 L196 已经把包含完整 `toolCalls` 数组的助手消息写入了 `messages`，后续对接 OpenAI / Anthropic 等真实接口恢复会话时，Control Plane（第 8 章）必须把审批通过后执行的结果（或拒绝原因）与该助手消息里的每一个 `toolCalls` ID 一一配对补齐 `role: "tool"` 消息，绝不能留出悬空未闭合的 `tool_call_id`。
+这套两阶段协作同时守住了三条不变量：第一，只要批次中**任意一个调用**在 Phase A 触发 `ask_human`，循环立刻以 `interrupted_for_approval` 退出，保证该批次在外部世界留下**零部分副作用**；第二，由于多调用批次的 Phase A 传入 `phase: "precheck"`，第 9 章策略引擎不会提前核销绑定单次执行的一次性审批凭证（`ApprovalGrant`），避免批次后半段因其他调用拦截而白白浪费已审批的凭证，也确保 Phase B 真正执行时凭证仍可被原子核销；第三，Phase B 执行前针对最新 `messages` 重跑 `phase: "execute"`（见 2.3 节 `L322–L365`），能够当场捕获批内前序工具新引入的污点（例如同轮先 `read_crm` 再 `http_post` 构成的批内 Lethal Trifecta）。需要特别注意一条面向真实模型 API 的恢复协议约束：由于 L196 已经把包含完整 `toolCalls` 数组的助手消息写入了 `messages`，后续对接 OpenAI / Anthropic 等真实接口恢复会话时，Control Plane（第 8 章）必须把审批通过后执行的结果（或拒绝原因）与该助手消息里的每一个 `toolCalls` ID 一一配对补齐 `role: "tool"` 消息，绝不能留出悬空未闭合的 `tool_call_id`。
 
 ### 5. 九态显式 `StopReason` 契约
 
@@ -297,7 +306,7 @@ function sortKeys(value: unknown): unknown {
 | `doom_loop` | 相同工具调用签名连续重复达阈值 | 保留卡死前的上下文与重复次数说明 | 熔断止损，记录异常样本用于优化工具描述或提示词 |
 | `budget_exceeded` | `beforeModelCall` 返回 `abortReason` 且 `stopReason === "budget_exceeded"` | 停在本次推理发起之前 | 触发配额提示或降级路由，不产生超额 API 调用 |
 | `hook_aborted` | `beforeModelCall` 返回 `abortReason`（默认或显式 `"hook_aborted"`） | 停在本次推理发起之前 | 按策略/业务自定义原因终止，与预算耗尽区分记账与告警 |
-| `interrupted_for_approval` | Phase A 中任一 `preToolUse` 返回 `ask_human` | 停在整批工具执行之前，**零部分副作用** | 持久化检查点并推送审批单，恢复时按助手 `toolCalls` ID 完整配对结果（第 8、14 章） |
+| `interrupted_for_approval` | Phase A 预鉴权或 Phase B 多调用实时复检中 `preToolUse` 返回 `ask_human` | Phase A 拦截时停在整批执行前（**零部分副作用**）；Phase B 拦截时停在触发该调用前 | 持久化检查点并推送审批单，恢复时按助手 `toolCalls` ID 完整配对结果（第 8、14 章） |
 | `aborted` | 外部 `AbortSignal` 在步入口、推理中、批处理或工具执行期触发 | 停在当前取消检查点 | 清理临时资源，向前端确认已停止（永不误报为 `error`） |
 | `error` | 模型 API 失败、`finishReason` 为 `content_filter`/`error`，或 Hook/监听器抛错 | 保留出错前的所有历史步并闭合 `run_finished` | 执行指数退避重试、切换备用供应商或触发值班告警 |
 
@@ -315,11 +324,11 @@ function sortKeys(value: unknown): unknown {
 
 ### 第一层：可恢复的局部/语义错误 → 默认防错校验与结构化喂回
 
-进入 Phase B 后，`runAgentLoop` 并不要求外层再额外包一层代理工具才能做防错——它在内核里**默认对每一次直接工具调用执行 Poka-Yoke 参数校验（`validateToolArgs`）与有界输出截断（`truncateToolOutput`）**。观察 `code-examples/src/core/agent-loop.ts` 如何把策略拒绝（`deny`）、畸形 JSON 参数（`rawArgumentsError`）、工具不存在（含误直接调用延迟工具）与 Schema 参数校验失败统统转为 `role: "tool"` 且 `isError: true` 的结构化消息回传模型（注意这些前置失败分支均直接 `continue`，**跳过 `postToolUse`**）：
+进入 Phase B 后，`runAgentLoop` 并不要求外层再额外包一层代理工具才能做防错——它在内核里**默认对每一次直接工具调用执行 Poka-Yoke 参数校验（`validateToolArgs`）与有界输出截断（`truncateToolOutput`）**，并在多调用批次中为每一项调用重跑 `phase: "execute"` 实时复检。观察 `code-examples/src/core/agent-loop.ts` 如何把 Phase A 策略拒绝、Phase B 实时复检拦截（含批内 Lethal Trifecta）、畸形 JSON 参数（`rawArgumentsError`）、工具不存在（含误直接调用延迟工具）与 Schema 参数校验失败统统转为 `role: "tool"` 且 `isError: true` 的结构化消息回传模型（注意这些前置失败分支均直接 `continue`，**跳过 `postToolUse`**）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L298-L355)
-      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation between each
+// code-examples/src/core/agent-loop.ts (L303-L404)
+      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation & live taint between each
       for (const item of prepared) {
         if (config.signal?.aborted) {
           return finish("aborted", "", "Run aborted during tool execution batch");
@@ -337,7 +346,51 @@ function sortKeys(value: unknown): unknown {
           continue;
         }
 
-        const effectiveCall = item.call;
+        let effectiveCall = item.call;
+        if (isMultiCallBatch && config.hooks?.preToolUse) {
+          const liveDecision = await config.hooks.preToolUse({
+            sessionId,
+            step,
+            toolCall: effectiveCall,
+            messages,
+            phase: "execute",
+          });
+          if (liveDecision.action === "ask_human") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: true,
+            });
+            return finish("interrupted_for_approval", "", liveDecision.reason);
+          }
+          if (liveDecision.action === "deny") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: false,
+            });
+            messages.push({
+              role: "tool",
+              toolCallId: effectiveCall.id,
+              toolName: effectiveCall.name,
+              content: `[POLICY_DENIED] ${liveDecision.reason}`,
+              isError: true,
+              provenance: "tool_output",
+            });
+            continue;
+          }
+          if (liveDecision.modifiedArgs) {
+            effectiveCall = { ...effectiveCall, arguments: liveDecision.modifiedArgs };
+          }
+        }
         if (effectiveCall.rawArgumentsError) {
           messages.push({
             role: "tool",
@@ -379,8 +432,9 @@ function sortKeys(value: unknown): unknown {
         }
 ```
 
-请留意其中三处精妙的工程细节：
+请留意其中四处精妙的工程细节：
 
+- **多调用批次 `phase: "execute"` 实时复检（`L322–L365`）**：当批次包含多个调用时，前一项工具的结果已经写入 `messages`，下一项执行前立刻以 `phase: "execute"` 对着**实时更新后的 `messages`** 重跑 `preToolUse`——若模型在含不可信外部输入的会话中于同一轮打包 `[read_crm, http_post]`，第二项会被当场识破为批内 Lethal Trifecta 并以 `[POLICY_DENIED]` 阻断；同时，一次性审批凭证（`ApprovalGrant`）也只在 `"execute"` 这一刻才被真正核销。
 - **畸形 JSON 协议层容错（`rawArgumentsError`）**：上游模型偶尔吐出残缺 JSON 或非对象载荷时，`OpenAICompatibleProvider` 不会抛异常炸掉整次会话，而是把解析错误写进 `rawArgumentsError`，在这里转换成 `[INVALID_ARGUMENTS]` 喂回模型让它重新生成合法 JSON。
 - **仅暴露活跃工具的 `[TOOL_NOT_FOUND]`**：当工具不存在或属于尚未通过 `tool_search` 发现的 `deferred` 工具时，提示列表严格限定为 `activeToolNames`，绝不把几百个延迟工具名一次性泄进报错信息里撑爆上下文。
 - **默认内建 Poka-Yoke 校验（`validateToolArgs`）**：缺失必填字段、夹带未知字段、类型错误或非法枚举值，在真正触达工具代码之前就会被拦截并返回可操作的修正提示（第 4 章详解 `src/tools/registry.ts` 中的校验实现）。
@@ -388,7 +442,7 @@ function sortKeys(value: unknown): unknown {
 通过全部前置校验后，循环受控执行工具，并在返回前统一执行默认截断、`postToolUse` 钩子以及 `offloadedPath` 落盘指针透传（`code-examples/src/core/agent-loop.ts`）：
 
 ```typescript
-// code-examples/src/core/agent-loop.ts (L365-L416)
+// code-examples/src/core/agent-loop.ts (L414-L465)
         const startedAt = Date.now();
         let result;
         try {
@@ -457,7 +511,7 @@ function sortKeys(value: unknown): unknown {
 | 畸形 JSON / Schema 参数校验失败（`INVALID_ARGUMENTS`） | **喂回模型**（返回精确字段/类型线索，跳过 `postToolUse`） | 属于可恢复语义错，Poka-Yoke 反馈可引导模型下一轮修正 |
 | 文件不存在、命令/单测红灯（`TOOL_EXECUTION_ERROR`） | **喂回模型**（截断后返回可读摘要与修复线索） | 属于环境传感反馈，是模型自主纠偏的核心依据 |
 | 确定性策略拒绝（`POLICY_DENIED`） | **喂回模型**（附权限边界说明，跳过 `postToolUse`） | 告知红线，允许模型改走合规替代方案而不直接崩盘 |
-| 高危动作需人工审批（`ask_human`） | **在 Phase A 立刻熔断**（`interrupted_for_approval`） | 整批执行前原地冻结，零部分副作用，把放行权移交人类 |
+| 高危动作需人工审批（`ask_human`） | **立刻熔断**（`interrupted_for_approval`，Phase A 预鉴权优先截停，多调用 Phase B 实时复检兜底） | 优先在整批执行前原地冻结实现零部分副作用，把放行权移交人类 |
 | 模型输出超长截断（`finishReason === "length"`） | **立刻熔断**（`truncated`） | 防止半截回复被误当正常完成交付给下游 |
 | 模型 API 失败 / 内容过滤 / Hook 抛错 | **立刻熔断**（`error`） | 推理引擎或控制基础设施异常，需由外层重试或告警 |
 | 预算超限 / Hook 自定义中止 / 死循环 / 步数打满 / 外部取消 | **立刻熔断**（对应专属 `StopReason`） | 属于硬资源与失控边界，只能由外层控制面决策止损或介入 |
@@ -482,7 +536,7 @@ function sortKeys(value: unknown): unknown {
 来看 `code-examples/src/core/hooks.ts` 的完整契约与组合器实现：
 
 ```typescript
-// code-examples/src/core/hooks.ts (L10-L46)
+// code-examples/src/core/hooks.ts (L10-L52)
 export type PreToolDecision =
   | { readonly action: "allow"; readonly modifiedArgs?: Record<string, unknown> }
   | { readonly action: "deny"; readonly reason: string }
@@ -502,6 +556,12 @@ export interface HarnessHooks {
     step: number;
     toolCall: ToolCall;
     messages: readonly Message[];
+    /**
+     * `"precheck"` runs across a multi-call batch before any side effect (hooks MUST NOT
+     * consume single-use approval grants during precheck); `"execute"` (default) runs
+     * right at the execution boundary against live updated messages.
+     */
+    phase?: "precheck" | "execute";
   }): Promise<PreToolDecision> | PreToolDecision;
 
   /** Called after a tool executes. Can sanitize, truncate, or annotate the result. */
@@ -522,12 +582,12 @@ export interface HarnessHooks {
 }
 ```
 
-三个钩子恰好卡在单步循环的三个咽喉位置：`beforeModelCall`（推理前做预算门禁、业务风控中止与上下文压缩，并通过 `BeforeModelCallResult.stopReason` 明确区分 `"budget_exceeded"` 与 `"hook_aborted"`）、`preToolUse`（在 Phase A 对整批调用做权限校验、参数清洗与人工审批中断）、`postToolUse`（工具执行后做大输出落盘、凭据脱敏与数据污点标注）。
+三个钩子恰好卡在单步循环的三个咽喉位置：`beforeModelCall`（推理前做预算门禁、业务风控中止与上下文压缩，并通过 `BeforeModelCallResult.stopReason` 明确区分 `"budget_exceeded"` 与 `"hook_aborted"`）、`preToolUse`（上下文参数新增可选字段 `phase?: "precheck" | "execute"`，支撑两阶段批处理——多调用批次先在 Phase A 以 `"precheck"` 做整批预鉴权且不消耗一次性 `ApprovalGrant`，再在 Phase B 每次执行前以 `"execute"` 针对实时更新的 `messages` 复检，即时捕获批内 Lethal Trifecta；单调用批次直接以 `"execute"` 评估）、`postToolUse`（工具执行后做大输出落盘、凭据脱敏与数据污点标注）。
 
 生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制」）。`composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义（`code-examples/src/core/hooks.ts`）：
 
 ```typescript
-// code-examples/src/core/hooks.ts (L51-L67)
+// code-examples/src/core/hooks.ts (L57-L73)
     async preToolUse(ctx) {
       let currentArgs = ctx.toolCall.arguments;
       for (const h of hookList) {
@@ -547,7 +607,7 @@ export interface HarnessHooks {
     },
 ```
 
-这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（L69–L76）会按注册顺序串联转换 `ToolResult`（用于落盘、脱敏与污点标注），而 `beforeModelCall`（L78–L87）同样遵循短路原则——一旦某个钩子返回 `abortReason`，立即停止执行后续压缩钩子并按其声明的 `stopReason`（`"budget_exceeded"` 或默认 `"hook_aborted"`）退出。
+这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（L75–L82）会按注册顺序串联转换 `ToolResult`（用于落盘、脱敏与污点标注），而 `beforeModelCall`（L84–L93）同样遵循短路原则——一旦某个钩子返回 `abortReason`，立即停止执行后续压缩钩子并按其声明的 `stopReason`（`"budget_exceeded"` 或默认 `"hook_aborted"`）退出。
 
 **`composeHooks` 的顺序陷阱与失效边界**：`preToolUse` 允许前一个钩子通过 `modifiedArgs` 改写参数并传给下一个钩子。**工程经验**：务必将**参数规范化/路径解析钩子**注册在**安全策略校验钩子**之前；如果反过来让安全钩子先检查、改写钩子后运行，就会制造出经典的 TOCTOU（检查时与使用时不一致）绕过漏洞——安全策略批准了旧参数，工具最终执行的却是被后续钩子改写过的新参数。
 
@@ -568,7 +628,7 @@ export interface HarnessHooks {
 | `context_compacted` | `beforeTokens`, `afterTokens`, `strategy` | 上下文压缩效果追踪与质量回归排查（第 3 章） |
 | `run_finished` | `stopReason`, `steps` | 会话终态落库、评测结果归档与 OTel 根 Span 结束 |
 
-**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；虽然外层 `try/catch`（`agent-loop.ts` L136–L427）已确保监听器抛错时仍会闭合发射 `run_finished`（`stopReason: "error"`），但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛错，依然会拖慢或中断本次执行。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
+**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；虽然外层 `try/catch`（`agent-loop.ts` L136–L476）已确保监听器抛错时仍会闭合发射 `run_finished`（`stopReason: "error"`），但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛错，依然会拖慢或中断本次执行。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
 
 ### 3. 对照 2026 主流框架的架构取舍
 
@@ -579,7 +639,7 @@ export interface HarnessHooks {
 | **Claude Agent SDK** [10] | 封装 Claude Code 同源执行 Harness（极简循环 + MCP 工具生态） | 原生提供 `PreToolUse` / `PostToolUse` 等生命周期 Hook | 快速复用成熟编码与工具执行 Harness，Hook 扩展心智极轻 | 深度绑定 Claude 生态与默认执行范式，高度定制底层调度时受限 |
 | **OpenAI Agents SDK** [11] | 轻量级 Agent、显式 `Handoff` 移交与内置循环 | 独立输入/输出 `Guardrails` 护栏（支持并行前置校验） [12]；支持工具审批中断与序列化 `RunState` 恢复 [13] | 多角色轻路由、清晰护栏与审批暂停/恢复、上手门槛极低 | SDK 内置的是单会话审批态的暂停与序列化恢复，跨机长时持久工作流调度与复杂有向图编排仍需外接工作流引擎 |
 | **LangGraph** [14] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
-| **自建薄 Harness**（本书 `runAgentLoop`） | ~430 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 整批预鉴权）/ `postToolUse` 组合管道 | 需要 100% 掌控前缀缓存、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–12 章覆盖） |
+| **自建薄 Harness**（本书 `runAgentLoop`） | ~480 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` 组合管道 | 需要 100% 掌控前缀缓存、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–12 章覆盖） |
 
 ---
 

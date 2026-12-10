@@ -15,27 +15,32 @@ function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
-      out[k] = canonicalize((value as Record<string, unknown>)[k]);
-    }
-    return out;
+/**
+ * Direct canonical JSON serializer that preserves ALL own enumerable keys—including
+ * `"__proto__"`—without rebuilding intermediate plain objects.
+ */
+function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
   }
-  return value;
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const entries = Object.keys(obj)
+    .sort(compareCodePoint)
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(obj[k])}`);
+  return `{${entries.join(",")}}`;
 }
 
 export function fingerprintToolDefinition(def: ToolDefinition): string {
-  const canonical = JSON.stringify(
-    canonicalize({
-      name: def.name,
-      description: def.description,
-      sideEffect: def.sideEffect ?? "unclassified",
-      parameters: def.parameters,
-    })
-  );
+  const canonical = canonicalJsonStringify({
+    name: def.name,
+    description: def.description,
+    sideEffect: def.sideEffect ?? "unclassified",
+    parameters: def.parameters,
+  });
   return createHash("sha256").update(canonical).digest("hex");
 }
 

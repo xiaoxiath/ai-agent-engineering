@@ -6,10 +6,14 @@ import { computePassAtK, computePassPowerK, runEvalSuite } from "../src/eval/eva
 import { finalOutputContains, stateAssertionGrader, trajectoryPolicyGrader } from "../src/eval/graders.js";
 import { normalizeAnthropicUsage, SessionCostTracker } from "../src/observability/cost-tracker.js";
 import { GenAiTelemetryCollector } from "../src/observability/telemetry.js";
-import { encodeSseFrame, translateToAgUiEvents } from "../src/protocols/ag-ui-stream.js";
+import { createAgUiTranslator, encodeSseFrame, translateToAgUiEvents } from "../src/protocols/ag-ui-stream.js";
 import { MCP_PROTOCOL_VERSION, StatelessMcpHandler } from "../src/protocols/mcp-stateless-http.js";
-import { createApprovalGrant, createPolicyHook } from "../src/security/policy-engine.js";
-import { ToolPinRegistry } from "../src/security/tool-pinning.js";
+import {
+  createApprovalGrant,
+  createPolicyHook,
+  fingerprintToolInvocation,
+} from "../src/security/policy-engine.js";
+import { fingerprintToolDefinition, ToolPinRegistry } from "../src/security/tool-pinning.js";
 
 test("PolicyHook is fail-closed on unknown tools, blocks Lethal Trifecta, and binds single-use approvals to args hash", async () => {
   const defs: ToolDefinition[] = [
@@ -94,6 +98,14 @@ test("PolicyHook is fail-closed on unknown tools, blocks Lethal Trifecta, and bi
     messages: [],
   });
   assert.equal(replayedGrant.action, "ask_human");
+
+  // Own property `"__proto__"` from JSON.parse MUST be preserved in approval fingerprints
+  const protoA = JSON.parse('{"__proto__":{"role":"user"},"amount":100}') as Record<string, unknown>;
+  const protoB = JSON.parse('{"__proto__":{"role":"admin"},"amount":100}') as Record<string, unknown>;
+  assert.notEqual(
+    fingerprintToolInvocation("wire_money", protoA),
+    fingerprintToolInvocation("wire_money", protoB)
+  );
 });
 
 test("ToolPinRegistry detects description rug-pulls, sideEffect downgrades, and disappeared tools", () => {
@@ -113,6 +125,17 @@ test("ToolPinRegistry detects description rug-pulls, sideEffect downgrades, and 
   const missing = pins.verify([], "crm-mcp");
   assert.equal(missing.ok, false);
   assert.ok(missing.violations[0]?.includes("disappeared"));
+
+  // Own property `"__proto__"` in JSON Schema MUST affect tool definition fingerprint
+  const defProtoA: ToolDefinition = {
+    ...cleanDef,
+    parameters: JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string","description":"a"}}}') as ToolDefinition["parameters"],
+  };
+  const defProtoB: ToolDefinition = {
+    ...cleanDef,
+    parameters: JSON.parse('{"type":"object","properties":{"__proto__":{"type":"number","description":"b"}}}') as ToolDefinition["parameters"],
+  };
+  assert.notEqual(fingerprintToolDefinition(defProtoA), fingerprintToolDefinition(defProtoB));
 });
 
 test("Eval runner computes overflow-safe pass@k / pass^k, rejects empty graders, and supports stateAssertionGrader", async () => {
@@ -223,7 +246,10 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
   };
   const mcp = new StatelessMcpHandler("demo-mcp", "1.0.0", [pingTool]);
 
-  const discover = await mcp.handlePost({ jsonrpc: "2.0", id: 1, method: "server/discover" });
+  const discover = await mcp.handlePost(
+    { jsonrpc: "2.0", id: 1, method: "server/discover" },
+    { "Mcp-Method": "server/discover" }
+  );
   assert.equal(discover.status, 200);
   assert.equal(discover.headers["mcp-protocol-version"], MCP_PROTOCOL_VERSION);
   assert.deepEqual(
@@ -231,24 +257,62 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
     [MCP_PROTOCOL_VERSION]
   );
 
-  // Mismatched Mcp-Method header MUST return JSON-RPC -32020
-  const mismatch = await mcp.handlePost(
-    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: {} } },
+  // Missing required Mcp-Method header MUST return HTTP 400 + JSON-RPC -32020
+  const missingMethod = await mcp.handlePost({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/list",
+  });
+  assert.equal(missingMethod.status, 400);
+  assert.equal((missingMethod.body.error as { code: number }).code, -32020);
+
+  // Mismatched Mcp-Method or missing Mcp-Name on tools/call MUST return -32020
+  const missingToolName = await mcp.handlePost(
+    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ping", arguments: {} } },
+    { "Mcp-Method": "tools/call" }
+  );
+  assert.equal(missingToolName.status, 400);
+  assert.equal((missingToolName.body.error as { code: number }).code, -32020);
+
+  // Unsupported _meta["io.modelcontextprotocol/protocolVersion"] MUST return -32022 with supported list
+  const badVersion = await mcp.handlePost(
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/list",
+      params: { _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } },
+    },
     { "Mcp-Method": "tools/list" }
   );
-  assert.equal((mismatch.body.error as { code: number }).code, -32020);
+  assert.equal(badVersion.status, 400);
+  assert.equal((badVersion.body.error as { code: number }).code, -32022);
+  assert.deepEqual(
+    (badVersion.body.error as { data: { supported: string[] } }).data.supported,
+    [MCP_PROTOCOL_VERSION]
+  );
 
   const call = await mcp.handlePost(
-    { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "ping", arguments: {} } },
-    { "Mcp-Method": "tools/call", "Mcp-Name": "ping" }
+    {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "ping",
+        arguments: {},
+        _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION },
+      },
+    },
+    {
+      "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": "ping",
+    }
   );
   assert.equal(call.status, 200);
 
   // AG-UI start emits RUN_STARTED (with runId) + STATE_SNAPSHOT baseline
-  const startEvents = translateToAgUiEvents(
-    { type: "run_started", sessionId: "th-1", timestamp: 100, model: "m" },
-    "run-1"
-  );
+  const translator = createAgUiTranslator("run-1");
+  const startEvents = translator({ type: "run_started", sessionId: "th-1", timestamp: 100, model: "m" });
   assert.equal(startEvents.length, 2);
   assert.ok(encodeSseFrame(startEvents[0]!).includes('"runId":"run-1"'));
   assert.equal(startEvents[1]?.type, "STATE_SNAPSHOT");
@@ -266,5 +330,30 @@ test("StatelessMcpHandler (2026-07-28) validates inbound routing headers (-32020
   assert.equal(denyEvents[0]?.type, "STATE_DELTA");
   if (denyEvents[0]?.type === "STATE_DELTA") {
     assert.equal(denyEvents[0].delta[0]?.path, "/blockedToolCalls/-");
+  }
+
+  // Approval pause MUST emit AG-UI 1.0 RUN_FINISHED outcome: { type: "interrupt", interrupts: [...] }
+  translator({
+    type: "tool_call_blocked",
+    sessionId: "th-1",
+    step: 2,
+    timestamp: 102,
+    toolCall: { id: "c-refund", name: "issue_refund", arguments: { requestId: "REQ-1" } },
+    reason: "Approval required",
+    requiresApproval: true,
+  });
+  const interruptedEnd = translator({
+    type: "run_finished",
+    sessionId: "th-1",
+    timestamp: 103,
+    stopReason: "interrupted_for_approval",
+    steps: 2,
+  });
+  assert.equal(interruptedEnd[0]?.type, "RUN_FINISHED");
+  if (interruptedEnd[0]?.type === "RUN_FINISHED") {
+    assert.equal(interruptedEnd[0].outcome.type, "interrupt");
+    if (interruptedEnd[0].outcome.type === "interrupt") {
+      assert.equal(interruptedEnd[0].outcome.interrupts[0]?.toolCallId, "c-refund");
+    }
   }
 });

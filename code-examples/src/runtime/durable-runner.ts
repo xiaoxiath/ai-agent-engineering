@@ -31,7 +31,7 @@ export class FileCheckpointStore {
   }
 
   private pathFor(sessionId: string): string {
-    const encoded = Buffer.from(sessionId, "utf8").toString("base64url");
+    const encoded = Buffer.from(sessionId, "utf8").toString("hex");
     return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
@@ -69,7 +69,7 @@ export class FileCheckpointStore {
 const inflightLocks = new Map<string, Promise<unknown>>();
 
 /**
- * Serializes concurrent callers on `(sessionId, idempotencyKey)`, reloads the latest
+ * Serializes concurrent checkpoint updates per `sessionId`, reloads the latest
  * persisted checkpoint from disk before deciding, and replays cached outcomes cleanly.
  * Note: For multi-host clusters, replace this in-process lock with a DB transaction/unique key.
  */
@@ -83,7 +83,7 @@ export async function executeIdempotentEffect(
   readonly replayed: boolean;
   readonly checkpoint: SessionCheckpoint;
 }> {
-  const lockKey = `${fallbackCheckpoint.sessionId}::${idempotencyKey}`;
+  const lockKey = fallbackCheckpoint.sessionId;
   const prev = inflightLocks.get(lockKey) ?? Promise.resolve();
 
   const run = prev.then(async () => {

@@ -86,10 +86,10 @@ export function truncateToolOutput(output: string, maxChars = 6000): string {
 export interface DeferredMetaToolOptions {
   readonly maxOutputChars?: number;
   /**
-   * Authorizer evaluated against the INNER deferred target tool before execution.
-   * Prevents `tool_invoke` from bypassing `preToolUse` deny/approval/taint rules.
+   * Required fail-closed authorizer evaluated against the INNER deferred target tool
+   * before execution. Prevents `tool_invoke` from bypassing `preToolUse` deny/approval/taint rules.
    */
-  readonly authorizeTarget?: (
+  readonly authorizeTarget: (
     targetCall: ToolCall,
     ctx: ToolExecutionContext
   ) => Promise<PreToolDecision> | PreToolDecision;
@@ -143,11 +143,9 @@ export class ToolRegistry {
     return scored.slice(0, safeLimit).map((x) => x.def);
   }
 
-  /** Creates a pair of meta-tools (`tool_search` + `tool_invoke`) with target authorization. */
-  createDeferredMetaTools(options: number | DeferredMetaToolOptions = 6000): RegisteredTool[] {
-    const opts: DeferredMetaToolOptions =
-      typeof options === "number" ? { maxOutputChars: options } : options;
-    const maxOutputChars = opts.maxOutputChars ?? 6000;
+  /** Creates a pair of meta-tools (`tool_search` + `tool_invoke`) with mandatory target authorization. */
+  createDeferredMetaTools(options: DeferredMetaToolOptions): RegisteredTool[] {
+    const maxOutputChars = options.maxOutputChars ?? 6000;
 
     const searchTool: RegisteredTool = {
       definition: {
@@ -214,24 +212,28 @@ export class ToolRegistry {
         }
 
         let targetArgs = rawArgs as Record<string, unknown>;
-        if (opts.authorizeTarget) {
-          const decision = await opts.authorizeTarget(
-            { id: `deferred:${ctx.step}:${name}`, name, arguments: targetArgs },
-            ctx
-          );
-          if (decision.action === "deny") {
-            return { output: `[POLICY_DENIED] ${decision.reason}`, isError: true };
-          }
-          if (decision.action === "ask_human") {
-            return {
-              output: `[APPROVAL_REQUIRED] ${decision.reason}`,
-              isError: true,
-              metadata: { requiresApproval: true, targetTool: name },
-            };
-          }
-          if (decision.modifiedArgs) {
-            targetArgs = decision.modifiedArgs;
-          }
+        if (typeof options.authorizeTarget !== "function") {
+          return {
+            output: `[POLICY_DENIED] Deferred tool "${name}" blocked: authorizeTarget hook is required.`,
+            isError: true,
+          };
+        }
+        const decision = await options.authorizeTarget(
+          { id: `deferred:${ctx.step}:${name}`, name, arguments: targetArgs },
+          ctx
+        );
+        if (decision.action === "deny") {
+          return { output: `[POLICY_DENIED] ${decision.reason}`, isError: true };
+        }
+        if (decision.action === "ask_human") {
+          return {
+            output: `[APPROVAL_REQUIRED] ${decision.reason}`,
+            isError: true,
+            metadata: { requiresApproval: true, targetTool: name },
+          };
+        }
+        if (decision.modifiedArgs) {
+          targetArgs = decision.modifiedArgs;
         }
 
         return this.executeChecked(name, targetArgs, ctx, maxOutputChars);

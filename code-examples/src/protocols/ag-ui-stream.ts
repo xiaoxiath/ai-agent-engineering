@@ -7,9 +7,23 @@
  * - Establishes baseline `STATE_SNAPSHOT` on run start so JSON Patch `STATE_DELTA` updates apply cleanly
  * - Separates `requiresApproval: true` (`/pendingApproval` with structured raw `arguments`)
  *   from hard policy denials (`/blockedToolCalls`) so denied calls NEVER render as approval cards
+ * - Emits AG-UI 1.0 `RunFinishedOutcome` (`outcome: { type: "interrupt", interrupts: [...] }` on
+ *   `interrupted_for_approval`, `{ type: "cancelled" }` on `aborted`, `{ type: "success" }` otherwise)
  */
 
 import type { AgentEvent } from "../core/events.js";
+
+export interface AgUiInterrupt {
+  readonly id: string;
+  readonly reason: string;
+  readonly message: string;
+  readonly toolCallId?: string;
+}
+
+export type AgUiRunFinishedOutcome =
+  | { readonly type: "success" }
+  | { readonly type: "interrupt"; readonly interrupts: readonly AgUiInterrupt[] }
+  | { readonly type: "cancelled" };
 
 export type AgUiEvent =
   | {
@@ -56,11 +70,16 @@ export type AgUiEvent =
       readonly type: "RUN_FINISHED";
       readonly threadId: string;
       readonly runId: string;
+      readonly outcome: AgUiRunFinishedOutcome;
       readonly result?: Record<string, unknown>;
       readonly timestamp: number;
     };
 
-export function translateToAgUiEvents(event: AgentEvent, runId = `run-${event.sessionId}`): AgUiEvent[] {
+export function translateToAgUiEvents(
+  event: AgentEvent,
+  runId = `run-${event.sessionId}`,
+  pendingInterrupt?: AgUiInterrupt
+): AgUiEvent[] {
   switch (event.type) {
     case "run_started":
       return [
@@ -133,19 +152,67 @@ export function translateToAgUiEvents(event: AgentEvent, runId = `run-${event.se
           ],
         },
       ];
-    case "run_finished":
+    case "run_finished": {
+      if (event.stopReason === "interrupted_for_approval") {
+        const interrupt: AgUiInterrupt = pendingInterrupt ?? {
+          id: `interrupt-${runId}`,
+          reason: "human_approval_required",
+          message: "Human approval is required before resuming this run.",
+        };
+        return [
+          {
+            type: "RUN_FINISHED",
+            threadId: event.sessionId,
+            runId,
+            outcome: { type: "interrupt", interrupts: [interrupt] },
+            timestamp: event.timestamp,
+          },
+        ];
+      }
+      if (event.stopReason === "aborted") {
+        return [
+          {
+            type: "RUN_FINISHED",
+            threadId: event.sessionId,
+            runId,
+            outcome: { type: "cancelled" },
+            timestamp: event.timestamp,
+          },
+        ];
+      }
       return [
         {
           type: "RUN_FINISHED",
           threadId: event.sessionId,
           runId,
+          outcome: { type: "success" },
           result: { stopReason: event.stopReason, steps: event.steps },
           timestamp: event.timestamp,
         },
       ];
+    }
     default:
       return [];
   }
+}
+
+/**
+ * Stateful per-run AG-UI translator that remembers approval-blocking tool calls
+ * so `RUN_FINISHED` emits a conformant AG-UI 1.0 `interrupt` outcome carrying `toolCallId`.
+ */
+export function createAgUiTranslator(runId: string): (event: AgentEvent) => AgUiEvent[] {
+  let lastApprovalInterrupt: AgUiInterrupt | undefined;
+  return (event: AgentEvent): AgUiEvent[] => {
+    if (event.type === "tool_call_blocked" && event.requiresApproval) {
+      lastApprovalInterrupt = {
+        id: `interrupt-${runId}-${event.toolCall.id}`,
+        reason: "human_approval_required",
+        message: event.reason,
+        toolCallId: event.toolCall.id,
+      };
+    }
+    return translateToAgUiEvents(event, runId, lastApprovalInterrupt);
+  };
 }
 
 export function encodeSseFrame(ev: AgUiEvent): string {

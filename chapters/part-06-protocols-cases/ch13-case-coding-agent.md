@@ -45,7 +45,7 @@ flowchart LR
 我们直接看配套代码 `code-examples/src/tools/workspace-tools.ts` 中如何把 ACI 原则写进具体防线：
 
 ```ts
-// 摘自 code-examples/src/tools/workspace-tools.ts (lines 18-52)
+// 摘自 code-examples/src/tools/workspace-tools.ts (lines 18-61)
 function isWithinRoot(canonicalRoot: string, canonicalTarget: string): boolean {
   return canonicalTarget === canonicalRoot || canonicalTarget.startsWith(canonicalRoot + path.sep);
 }
@@ -73,6 +73,15 @@ export async function resolveSafeWorkspacePath(
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") throw err;
+    // Reject dangling symlinks (lstat succeeds on broken symlink while realpath returns ENOENT).
+    try {
+      const linkStat = await lstat(lexicalTarget);
+      if (linkStat.isSymbolicLink()) {
+        throw new Error(`Symlink escape blocked: "${relPath}" is a dangling symbolic link.`);
+      }
+    } catch (lstatErr) {
+      if ((lstatErr as NodeJS.ErrnoException).code !== "ENOENT") throw lstatErr;
+    }
     // Target does not exist yet: verify its parent directory realpath stays inside root.
     const parentReal = await realpath(path.dirname(lexicalTarget));
     if (!isWithinRoot(canonicalRoot, parentReal)) {
@@ -86,7 +95,7 @@ export async function resolveSafeWorkspacePath(
 而在修改文件时，`edit_file` 拒绝让模型重写整份源码，先拦截空 `oldText`，再强制要求 `oldText` 在文件内唯一精确匹配：
 
 ```ts
-// 摘自 code-examples/src/tools/workspace-tools.ts (lines 102-149)
+// 摘自 code-examples/src/tools/workspace-tools.ts (lines 111-158)
   const editFileTool: RegisteredTool = {
     definition: {
       name: "edit_file",
@@ -141,10 +150,10 @@ export async function resolveSafeWorkspacePath(
 
 | 常见反模式 | `workspace-tools.ts` 的 ACI 工程实践 | 解决的生产痛点 |
 | :--- | :--- | :--- |
-| 直接拼接路径读写，或只做词法路径拼接而忽略符号链接 | `resolveSafeWorkspacePath` 结合词法归一化与 `fs.realpath` 校验（目标不存在时校验父目录 `realpath`） | 同时阻断 `../../.env` 路径穿越与指向工作区外的符号链接逃逸（注意：应用层 `realpath` 无法根治 TOCTOU 竞争与恶意代码执行，不可信场景仍须配合 OS 沙箱 / MicroVM） |
+| 直接拼接路径读写，或只做词法路径拼接而忽略符号链接 | `resolveSafeWorkspacePath` 结合词法归一化与 `fs.realpath` 校验；当 `realpath` 返回 `ENOENT` 时先经 `lstat` 拦截悬空符号链接（dangling symlink），再校验父目录 `realpath` | 同时阻断 `../../.env` 路径穿越、指向工作区外的符号链接与悬空符号链接逃逸（注意：应用层 `realpath` 无法根治 TOCTOU 竞争与恶意代码执行，不可信场景仍须配合 OS 沙箱 / MicroVM） |
 | `read_file` 一口气吐出整份几千行源码 | 校验 `startLine`/`endLine` 范围、默认切片最多 200 行、附 1-based 行号、`truncateToolOutput(..., 8000)` 硬截断 | 防止单次读文件撑爆窗口，同时给精确编辑提供行锚点 |
 | 让模型输出整份重写后的文件或手算 unified diff 行号 | `edit_file` 拒绝空 `oldText` 并要求唯一精确匹配；失败时返回 `[EDIT_FAILED]` 自愈指引 | 消灭整文件重写截断风险，报错直接告诉模型下一步怎么修 |
-| 无限制递归 `grep`，把 `node_modules`、符号链接或大文件全扫出来 | 默认字面量匹配（正则 opt-in 上限 128 字符防 ReDoS）、跳过 `.git`/`node_modules`/`dist` 与符号链接、跳过大于 `256_000` 字节的文件、最多 30 条命中且每行截断 140 字符 | 防止大仓库检索与恶意正则把噪声灌满上下文或拖垮进程 |
+| 无限制递归 `grep`，把 `node_modules`、符号链接、大文件或恶意正则直接放进主线程 | `grep_files` 采用纯线性时间精确字面量匹配（刻意不引入同步 JS `RegExp`，彻底杜绝事件循环 ReDoS 回溯；生产级正则检索应交由 RE2 / `ripgrep` 子进程执行）、跳过 `.git`/`node_modules`/`dist` 与符号链接、跳过大于 `256_000` 字节的文件、最多 30 条命中且每行截断 140 字符 | 防止大仓库检索把噪声灌满上下文，并彻底消除正则回溯拖垮主进程的风险 |
 
 第四根支柱是**受限执行器**。看看 `code-examples/src/sandbox/sandbox-runner.ts` 中的 `LocalRestrictedSandbox`：
 

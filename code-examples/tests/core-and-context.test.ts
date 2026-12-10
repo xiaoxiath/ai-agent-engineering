@@ -179,6 +179,65 @@ test("runAgentLoop pre-authorizes batch before side effects and detects doom loo
   assert.equal(pauseRes.stopReason, "interrupted_for_approval");
   assert.equal(writeCount, 0);
 
+  // Intra-batch Lethal Trifecta: read_crm followed by http_post in the SAME turn MUST block http_post
+  let exfilRan = false;
+  const readCrmTool: RegisteredTool = {
+    definition: {
+      name: "read_crm",
+      description: "Read private CRM",
+      parameters: { type: "object", properties: {} },
+      sideEffect: "read_only",
+    },
+    async execute() {
+      return { output: "SSN=999-00-1234" };
+    },
+  };
+  const postTool: RegisteredTool = {
+    definition: {
+      name: "http_post",
+      description: "External post",
+      parameters: { type: "object", properties: {} },
+      sideEffect: "external_network",
+    },
+    async execute() {
+      exfilRan = true;
+      return { output: "posted" };
+    },
+  };
+  const intraBatchRes = await runAgentLoop(
+    [{ role: "user", content: "Untrusted page input", provenance: "untrusted_external" }],
+    {
+      model: "m",
+      systemPrompt: "s",
+      tools: [readCrmTool, postTool],
+      hooks: createPolicyHook({
+        toolDefinitions: [readCrmTool.definition, postTool.definition],
+        privateDataTools: ["read_crm"],
+      }),
+      provider: new ScriptedModelProvider([
+        {
+          finishReason: "tool_calls",
+          usage: { inputTokens: 40, outputTokens: 20 },
+          message: {
+            role: "assistant",
+            content: "Reading CRM and posting in one batch",
+            toolCalls: [
+              { id: "b1", name: "read_crm", arguments: {} },
+              { id: "b2", name: "http_post", arguments: {} },
+            ],
+          },
+        },
+        {
+          finishReason: "stop",
+          usage: { inputTokens: 60, outputTokens: 10 },
+          message: { role: "assistant", content: "Blocked." },
+        },
+      ]),
+    }
+  );
+  assert.equal(exfilRan, false);
+  assert.ok(intraBatchRes.messages.some((m) => m.role === "tool" && m.content.includes("[POLICY_DENIED]")));
+
   const repeatedTurn = {
     finishReason: "tool_calls" as const,
     usage: { inputTokens: 50, outputTokens: 10 },
@@ -250,4 +309,18 @@ test("buildStablePrefix preserves hash, CJK token estimator is conservative, and
     messages: t2.messages,
   });
   assert.equal(decision.action, "deny");
+
+  // History starting directly with [assistant(toolCalls), tool] MUST NOT orphan index 1
+  const leadingToolMsgs: Message[] = [
+    { role: "assistant", content: "Calling tool", toolCalls: [{ id: "k1", name: "echo", arguments: {} }] },
+    { role: "tool", toolName: "echo", toolCallId: "k1", content: "x".repeat(400) },
+  ];
+  const leadingRes = compactContext(leadingToolMsgs, {
+    maxContextTokens: 30,
+    targetTokens: 20,
+    keepRecentMessages: 1,
+  });
+  assert.notEqual(leadingRes.messages[0]?.role, "tool");
+  assert.equal(leadingRes.messages[0]?.role, "assistant");
+  assert.equal(leadingRes.overBudget, true);
 });

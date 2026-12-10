@@ -83,9 +83,12 @@ export class OpenAICompatibleProvider implements ModelProvider {
     const body: Record<string, unknown> = {
       model: request.model,
       messages: wireMessages,
-      temperature: request.temperature ?? 0,
       max_tokens: request.maxTokens,
     };
+    // Omit `temperature` unless explicitly requested: reasoning models (e.g., GPT-5) reject `temperature: 0`.
+    if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
 
     if (request.tools.length > 0) {
       body.tools = request.tools.map((t) => ({

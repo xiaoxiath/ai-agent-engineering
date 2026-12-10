@@ -26,6 +26,12 @@ export interface HarnessHooks {
     step: number;
     toolCall: ToolCall;
     messages: readonly Message[];
+    /**
+     * `"precheck"` runs across a multi-call batch before any side effect (hooks MUST NOT
+     * consume single-use approval grants during precheck); `"execute"` (default) runs
+     * right at the execution boundary against live updated messages.
+     */
+    phase?: "precheck" | "execute";
   }): Promise<PreToolDecision> | PreToolDecision;
 
   /** Called after a tool executes. Can sanitize, truncate, or annotate the result. */

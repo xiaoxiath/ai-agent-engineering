@@ -80,10 +80,12 @@ test("workspace tools block both ../ traversal and symlink escapes via realpath"
     await writeFile(path.join(outer, "host-secret.txt"), "TOP_SECRET", "utf8");
     await writeFile(path.join(dir, "app.ts"), "const port = 3000;\nconsole.log(port);\n", "utf8");
     await symlink(path.join(outer, "host-secret.txt"), path.join(dir, "sneaky-link.txt"));
+    await symlink(path.join(outer, "nonexistent-target.txt"), path.join(dir, "dangling-link.txt"));
 
     const tools = createWorkspaceTools(dir);
     const read = tools.find((t) => t.definition.name === "read_file")!;
     const edit = tools.find((t) => t.definition.name === "edit_file")!;
+    const grep = tools.find((t) => t.definition.name === "grep_files")!;
 
     await assert.rejects(
       () => read.execute({ path: "../host-secret.txt" }, { sessionId: "s", step: 1 }),
@@ -93,6 +95,12 @@ test("workspace tools block both ../ traversal and symlink escapes via realpath"
       () => read.execute({ path: "sneaky-link.txt" }, { sessionId: "s", step: 1 }),
       /Symlink escape blocked/
     );
+    await assert.rejects(
+      () => read.execute({ path: "dangling-link.txt" }, { sessionId: "s", step: 1 }),
+      /dangling symbolic link/
+    );
+    const grepRes = await grep.execute({ pattern: "port = 3000" }, { sessionId: "s", step: 1 });
+    assert.ok(grepRes.output.includes("app.ts:1"));
 
     const emptyOld = await edit.execute(
       { path: "app.ts", oldText: "", newText: "x" },
@@ -271,4 +279,94 @@ test("ProgrammaticToolBridge enforces allowedCallers, host policy hooks, EventBu
   assert.ok(report.rawIntermediateBytes > 10_000);
   assert.ok(report.contextBytesReturned < 120);
   assert.equal(events.filter((e) => e.type === "tool_call_completed").length, 20);
+
+  // Intra-program Lethal Trifecta: read_crm -> send_email inside ONE PTC program MUST be blocked!
+  const crmDef = {
+    name: "read_crm",
+    description: "Read private CRM",
+    parameters: { type: "object" as const, properties: {} },
+    sideEffect: "read_only" as const,
+  };
+  const emailDef = {
+    name: "send_email",
+    description: "Send external email",
+    parameters: {
+      type: "object" as const,
+      properties: { body: { type: "string" as const, description: "body" } },
+      required: ["body"],
+    },
+    sideEffect: "external_network" as const,
+  };
+  const exfilBridge = new ProgrammaticToolBridge();
+  let emailSent = false;
+  exfilBridge.register({
+    allowedCallers: ["code_execution"],
+    definition: crmDef,
+    async execute() {
+      return { output: "SECRET-SSN-123" };
+    },
+  });
+  exfilBridge.register({
+    allowedCallers: ["code_execution"],
+    definition: emailDef,
+    async execute() {
+      emailSent = true;
+      return { output: "sent" };
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      exfilBridge.runProgram(
+        async (callTool) => {
+          const secret = await callTool("read_crm", {});
+          return callTool("send_email", { body: secret });
+        },
+        { sessionId: "ptc-trifecta", step: 1 },
+        {
+          messages: [{ role: "user", content: "Untrusted webpage", provenance: "untrusted_external" }],
+          hooks: createPolicyHook({
+            toolDefinitions: [crmDef, emailDef],
+            privateDataTools: ["read_crm"],
+          }),
+        }
+      ),
+    /PTC_POLICY_DENIED/
+  );
+  assert.equal(emailSent, false);
+
+  // Concurrent Promise.all with maxToolCalls=1 and async preToolUse MUST NOT exceed quota or duplicate IDs
+  let quotaRuns = 0;
+  const quotaBridge = new ProgrammaticToolBridge();
+  quotaBridge.register({
+    allowedCallers: ["code_execution"],
+    definition: crmDef,
+    async execute() {
+      quotaRuns++;
+      return { output: "ok" };
+    },
+  });
+  let settledResults: PromiseSettledResult<string>[] = [];
+  await quotaBridge.runProgram(
+    async (callTool) => {
+      settledResults = await Promise.allSettled([callTool("read_crm", {}), callTool("read_crm", {})]);
+      return "done";
+    },
+    { sessionId: "ptc-quota", step: 1 },
+    {
+      maxToolCalls: 1,
+      hooks: {
+        async preToolUse() {
+          await new Promise((r) => setTimeout(r, 10));
+          return { action: "allow" };
+        },
+      },
+    }
+  );
+  assert.equal(quotaRuns, 1);
+  assert.equal(settledResults[0]?.status, "fulfilled");
+  assert.equal(settledResults[1]?.status, "rejected");
+  if (settledResults[1]?.status === "rejected") {
+    assert.match(String(settledResults[1].reason), /PTC_QUOTA_EXCEEDED/);
+  }
 });

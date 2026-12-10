@@ -245,6 +245,10 @@ export async function runAgentLoop(
 
       // Phase A: Pre-authorize all tool calls in this batch BEFORE running any side effects
       // so `interrupted_for_approval` leaves zero partial side effects within the batch.
+      // For multi-call batches, Phase A runs in `phase: "precheck"` (does not consume single-use
+      // approval grants), and Phase B re-evaluates `phase: "execute"` right before each call
+      // against live updated `messages` so intra-batch taint (e.g. read_crm -> send_email) is caught.
+      const isMultiCallBatch = toolCalls.length > 1;
       const prepared: Array<
         | { readonly kind: "execute"; readonly call: ToolCall }
         | { readonly kind: "denied"; readonly call: ToolCall; readonly reason: string }
@@ -257,6 +261,7 @@ export async function runAgentLoop(
             step,
             toolCall: call,
             messages,
+            phase: isMultiCallBatch ? "precheck" : "execute",
           });
 
           if (decision.action === "ask_human") {
@@ -295,7 +300,7 @@ export async function runAgentLoop(
         }
       }
 
-      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation between each
+      // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation & live taint between each
       for (const item of prepared) {
         if (config.signal?.aborted) {
           return finish("aborted", "", "Run aborted during tool execution batch");
@@ -313,7 +318,51 @@ export async function runAgentLoop(
           continue;
         }
 
-        const effectiveCall = item.call;
+        let effectiveCall = item.call;
+        if (isMultiCallBatch && config.hooks?.preToolUse) {
+          const liveDecision = await config.hooks.preToolUse({
+            sessionId,
+            step,
+            toolCall: effectiveCall,
+            messages,
+            phase: "execute",
+          });
+          if (liveDecision.action === "ask_human") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: true,
+            });
+            return finish("interrupted_for_approval", "", liveDecision.reason);
+          }
+          if (liveDecision.action === "deny") {
+            await safeEmit({
+              type: "tool_call_blocked",
+              sessionId,
+              step,
+              timestamp: Date.now(),
+              toolCall: effectiveCall,
+              reason: liveDecision.reason,
+              requiresApproval: false,
+            });
+            messages.push({
+              role: "tool",
+              toolCallId: effectiveCall.id,
+              toolName: effectiveCall.name,
+              content: `[POLICY_DENIED] ${liveDecision.reason}`,
+              isError: true,
+              provenance: "tool_output",
+            });
+            continue;
+          }
+          if (liveDecision.modifiedArgs) {
+            effectiveCall = { ...effectiveCall, arguments: liveDecision.modifiedArgs };
+          }
+        }
         if (effectiveCall.rawArgumentsError) {
           messages.push({
             role: "tool",

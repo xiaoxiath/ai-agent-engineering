@@ -19,16 +19,23 @@ function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value as Record<string, unknown>).sort(compareCodePoint)) {
-      out[k] = canonicalize((value as Record<string, unknown>)[k]);
-    }
-    return out;
+/**
+ * Direct canonical JSON serializer that preserves ALL own enumerable keys—including
+ * `"__proto__"` from `JSON.parse`—without rebuilding intermediate plain objects.
+ */
+function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
   }
-  return value;
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const entries = Object.keys(obj)
+    .sort(compareCodePoint)
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(obj[k])}`);
+  return `{${entries.join(",")}}`;
 }
 
 /** Computes a deterministic SHA-256 fingerprint over tool name + canonicalized arguments. */
@@ -36,9 +43,8 @@ export function fingerprintToolInvocation(
   toolName: string,
   args: Record<string, unknown>
 ): string {
-  return createHash("sha256")
-    .update(JSON.stringify({ toolName, args: canonicalize(args) }))
-    .digest("hex");
+  const payload = `{"args":${canonicalJsonStringify(args)},"toolName":${JSON.stringify(toolName)}}`;
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 export interface ApprovalGrant {
@@ -116,7 +122,9 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
   }
 
   return {
-    preToolUse({ sessionId, toolCall, messages }): PreToolDecision {
+    preToolUse({ sessionId, toolCall, messages, phase }): PreToolDecision {
+      const consumeGrant = phase !== "precheck";
+
       // 1. Explicit environment denylist always wins (cannot be overridden)
       if (denied.has(toolCall.name)) {
         return {
@@ -147,7 +155,7 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         const exposure = detectLethalTrifectaExposure(messages, privateReaders);
         if (exposure.hasPrivateData && exposure.hasUntrustedContent) {
           if (grantMatches && grant.allowTaintedOutbound) {
-            remainingGrants.delete(grantKey);
+            if (consumeGrant) remainingGrants.delete(grantKey);
             return { action: "allow" };
           }
           return {
@@ -167,7 +175,7 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
 
       if (needsApproval) {
         if (grantMatches) {
-          remainingGrants.delete(grantKey); // Single-use atomic consumption
+          if (consumeGrant) remainingGrants.delete(grantKey); // Single-use atomic consumption at execution
           return { action: "allow" };
         }
         return {

@@ -215,16 +215,16 @@ export class PrefixStabilityGuard {
 
 在绝大多数编码或运维 Agent 轨迹里，真正把上下文撑爆的并不是模型自己的思考语句，而是几轮之前 `run_tests`、`grep_files`、读取长日志或查询大 JSON 吐出来的原始工具输出（工程经验）。一旦模型在下一轮已经根据报错定位到了具体函数，那些留在 8 轮以前的几千行堆栈输出就彻底变成了负资产。
 
-Tier 1 的核心思路极其克制：**划出一个最近尾窗（如最近 6 条消息，并对齐到合法的对话轮次边界）完全不动，仅对尾窗之外、篇幅过长的历史 `tool` 消息进行裁剪**，只保留工具名、原始字符数与短预览。如果在工具返回阶段已经把完整原始输出落盘（例如写入本地工作区临时文件，并在 `ToolResult.offloadedPath` 中记录路径），`code-examples/src/core/agent-loop.ts`（L414）会把该路径透传到 `Message.offloadedPath`；Tier 1 裁剪时会显式保留这一磁盘指针（`offloaded=<path>`），使本次压缩**信息无损且完全可逆** [4]——模型后续真要回溯细节，只需凭路径再去按行读取原文件。反之，若工具输出未曾落盘，Tier 1 会诚实地打上 `lossy=true` 标记，提醒调用方与模型这是一次有损截断。
+Tier 1 的核心思路极其克制：**划出一个最近尾窗（如最近 6 条消息，并对齐到合法的对话轮次边界）完全不动，仅对尾窗之外、篇幅过长的历史 `tool` 消息进行裁剪**，只保留工具名、原始字符数与短预览。如果在工具返回阶段已经把完整原始输出落盘（例如写入本地工作区临时文件，并在 `ToolResult.offloadedPath` 中记录路径），`code-examples/src/core/agent-loop.ts`（L463）会把该路径透传到 `Message.offloadedPath`；Tier 1 裁剪时会显式保留这一磁盘指针（`offloaded=<path>`），使本次压缩**信息无损且完全可逆** [4]——模型后续真要回溯细节，只需凭路径再去按行读取原文件。反之，若工具输出未曾落盘，Tier 1 会诚实地打上 `lossy=true` 标记，提醒调用方与模型这是一次有损截断。
 
 ### Tier 2：结构化交接摘要（Structured Handoff Summary）
 
 如果任务持续几十轮，连 Tier 1 裁完历史工具输出后总 Token 依然高于低水位目标（`targetTokens`），就必须升级到 Tier 2：把尾窗之前的远期历史整体折叠为一份**结构化交接快照**，明确保留任务目标与已执行动作轨迹，再拼接上原封不动的最近尾窗，就像值班工程师交接班一样，把“接手这份工作必须知道的状态”清晰交到下一棒手里 [3]。
 
-来看 `code-examples/src/context/compactor.ts`（L15–L157）的真实实现，重点留意其中**双阈值迟滞、轮次边界对齐、可逆卸载指针与单调污点继承**四道生产级防护：
+来看 `code-examples/src/context/compactor.ts`（L15–L162）的真实实现，重点留意其中**双阈值迟滞、轮次边界对齐、可逆卸载指针与单调污点继承**四道生产级防护：
 
 ```ts
-// 来源：code-examples/src/context/compactor.ts (L15-L157)
+// 来源：code-examples/src/context/compactor.ts (L15-L162)
 import type { Message } from "../core/types.js";
 import { estimateMessagesTokens } from "./context-manager.js";
 
@@ -253,15 +253,9 @@ export interface CompactionOutcome {
  * message, preserving provider-required assistant(toolCalls) -> tool pairing.
  */
 function alignSplitIndex(messages: readonly Message[], desiredSplit: number): number {
-  let idx = Math.max(1, Math.min(desiredSplit, messages.length));
-  while (idx > 1 && messages[idx]?.role === "tool") {
+  let idx = Math.max(0, Math.min(desiredSplit, messages.length));
+  while (idx > 0 && messages[idx]?.role === "tool") {
     idx--;
-  }
-  // If we landed on the assistant message that issued those tool calls, keep it with its results.
-  if (idx > 1 && messages[idx - 1]?.role === "assistant" && (messages[idx - 1]?.toolCalls?.length ?? 0) > 0) {
-    if (messages[idx]?.role === "tool") {
-      idx--;
-    }
   }
   return idx;
 }
@@ -313,6 +307,17 @@ export function compactContext(
   }
 
   // Tier 2: Collapse older turns into a structured handoff block while preserving taint provenance
+  if (splitIndex <= 0) {
+    // Even index 0 belongs to the preserved recent tool call group; cannot summarize without orphaning it.
+    return {
+      compacted: false,
+      overBudget: afterTier1 > options.maxContextTokens,
+      strategy: "none",
+      beforeTokens,
+      afterTokens: afterTier1,
+      messages: tier1,
+    };
+  }
   const head = tier1.slice(0, splitIndex);
   const tail = tier1.slice(splitIndex);
 
@@ -370,12 +375,12 @@ export function compactContext(
 }
 ```
 
-请仔细留意这段实现里六个极具工程含金量的设计决策（配套回归测试见 `code-examples/tests/core-and-context.test.ts` L202–L253）：
+请仔细留意这段实现里六个极具工程含金量的设计决策（配套回归测试见 `code-examples/tests/core-and-context.test.ts` L261–L326）：
 
-1. **双阈值迟滞与显式 `overBudget` 逃生舱**：`compactContext` 用 `maxContextTokens` 作为**高水位触发线**、用 `targetTokens`（默认为高水位的 70%）作为**低水位回落目标**——只有超过高水位时才触发压缩，且 Tier 1 必须把体积压到低水位以下才算收兵，否则立刻升级 Tier 2，彻底避免“刚好卡在上限附近每轮都触发压缩抖动”。更关键的是返回结构中的 `overBudget: boolean`（L31、L94、L151）：哪怕走完 Tier 2，只要保留尾窗本身依然超出 `maxContextTokens`（例如单条最新工具输出极大），`overBudget` 就会明确报 `true`，交由上层 `beforeModelCall` 钩子决定进一步截尾、告警或中止，绝不静默把超限请求发给模型 API。
-2. **轮次边界对齐（`alignSplitIndex`，L42–L54）防止 HTTP 400 崩溃**：OpenAI 与 Anthropic 等主流消息协议都强制要求每一条 `role: "tool"` 结果必须紧跟在发出对应 `toolCalls` 的 `assistant` 消息之后。如果按固定条数硬切 `messages.length - keepRecent`，一旦切在 `assistant(toolCalls)` 与 `tool` 之间，保留尾窗就会以孤立的 `role: "tool"` 开头，下一轮请求直接被 API 以 HTTP 400 拒收。`alignSplitIndex` 将切分点向前回溯对齐，保证保留尾窗永远从完整的对话轮次起点开始，绝不拆散工具调用对。
-3. **可逆卸载指针与有损显式标注（L78–L88）**：Tier 1 检查由 `agent-loop.ts` 透传进来的 `msg.offloadedPath`——存在时写入 `offloaded=<path>` 保持可逆回查；未落盘时写入 `lossy=true` 明确告知信息已有损裁剪。
-4. **P0 安全底线——单调污点与工具历史继承（L106–L112、L136–L146）**：如果把早期包含外部不可信网页内容（`provenance: "untrusted_external"`）和读取私密数据工具（如 `read_secrets`）的对话压缩成一条 `provenance: "system"` 的普通摘要，攻击者就能借助长对话触发压缩，把“致命三要素（Lethal Trifecta）”污点彻底“洗白”，绕过第 9 章的外发阻断策略！因此，Tier 2 严格执行**单调污点继承**：只要被折叠的历史里存在任意一条 `untrusted_external` 消息，摘要消息就必须继承 `provenance: "untrusted_external"`；同时向上合并 `taintedPrivateData` 与 `compactedToolNames`（递归合并历次已折叠的工具名），让第 9 章的安全策略引擎在任意多次压缩之后依然能够准确识破并拦截外泄动作。
+1. **双阈值迟滞与显式 `overBudget` 逃生舱**：`compactContext` 用 `maxContextTokens` 作为**高水位触发线**、用 `targetTokens`（默认为高水位的 70%）作为**低水位回落目标**——只有超过高水位时才触发压缩，且 Tier 1 必须把体积压到低水位以下才算收兵，否则立刻升级 Tier 2，彻底避免“刚好卡在上限附近每轮都触发压缩抖动”。更关键的是返回结构中的 `overBudget: boolean`（L31、L88、L101、L156）：无论是在 `splitIndex <= 0` 时安全拒绝拆分活跃工具调用组（L97–L107），还是走完 Tier 2 后保留尾窗本身依然超出 `maxContextTokens`（例如单条最新工具输出极大），`overBudget` 都会明确报 `true`，交由上层 `beforeModelCall` 钩子决定进一步截尾、告警或中止，绝不静默把超限请求发给模型 API。
+2. **轮次边界对齐（`alignSplitIndex`，L42–L48）防止 HTTP 400 崩溃**：OpenAI 与 Anthropic 等主流消息协议都强制要求每一条 `role: "tool"` 结果必须紧跟在发出对应 `toolCalls` 的 `assistant` 消息之后。如果按固定条数硬切 `messages.length - keepRecent`，一旦切在 `assistant(toolCalls)` 与 `tool` 之间，保留尾窗就会以孤立的 `role: "tool"` 开头，下一轮请求直接被 API 以 HTTP 400 拒收。`alignSplitIndex` 允许将切分点一路向前回溯直至索引 `0`——即便消息历史本身直接以 `[assistant(toolCalls), tool]` 开头，也绝不会把索引 `1` 的 `tool` 孤立成尾窗首条；而当 `splitIndex <= 0` 时（说明连索引 `0` 都属于当前活跃工具调用组），Tier 2（L97–L107）会安全拒绝拆分该调用组，完整保留配对并返回 `compacted: false`、`strategy: "none"` 与 `overBudget: true`。
+3. **可逆卸载指针与有损显式标注（L72–L82）**：Tier 1 检查由 `agent-loop.ts` 透传进来的 `msg.offloadedPath`——存在时写入 `offloaded=<path>` 保持可逆回查；未落盘时写入 `lossy=true` 明确告知信息已有损裁剪。
+4. **P0 安全底线——单调污点与工具历史继承（L111–L117、L141–L151）**：如果把早期包含外部不可信网页内容（`provenance: "untrusted_external"`）和读取私密数据工具（如 `read_secrets`）的对话压缩成一条 `provenance: "system"` 的普通摘要，攻击者就能借助长对话触发压缩，把“致命三要素（Lethal Trifecta）”污点彻底“洗白”，绕过第 9 章的外发阻断策略！因此，Tier 2 严格执行**单调污点继承**：只要被折叠的历史里存在任意一条 `untrusted_external` 消息，摘要消息就必须继承 `provenance: "untrusted_external"`；同时向上合并 `taintedPrivateData` 与 `compactedToolNames`（递归合并历次已折叠的工具名），让第 9 章的安全策略引擎在任意多次压缩之后依然能够准确识破并拦截外泄动作。
 5. **坦诚面对 Tier 2 摘要的信息边界**：`compactContext` 默认完全不依赖额外 LLM 调用，零成本、毫秒级完成、结果确定，并特意保留每次历史工具的 `OK / ERROR` 状态（防止删掉失败记录诱发死循环，见 3.4 节）。但必须如实指出它的局限：它仅保留截断后的用户目标片段（前 140 字符）与最近 12 条工具轨迹的简短预览（每条 100 字符）；即便是升级为 LLM 生成的自由文本交接摘要，也必然会丢失精确的参数值、完整 Diff 与细粒度行号——真正不能丢的结构化状态，必须持久化到工作区文件或独立记忆存储中（详见第 5 章）。
 6. **灵活配置而非一刀切**：正如第 1 章讨论的 `Freehand` 评测所警示的，硬编码固定阈值的自动压缩对较弱模型是有效的“防爆仓拐杖”，对前沿强模型却可能演变成打断长程推理的“牢笼”。生产级 Harness 应将压缩挂载在 `beforeModelCall` Hook 上（无侵入接入 `runAgentLoop`），按模型能力将水位线与触发策略做成可配置项，并为强模型暴露实时 Token 预算表与外部笔记工具（如 Manus 持续更新 `todo.md` 的做法 [4]），让模型能够自主把关键状态写入文件并在尾部复述锚定，正面化解 *Lost in the Middle* [1]。
 
@@ -400,8 +405,8 @@ flowchart LR
     C -- "否 (低频批量触发)" --> E["轮次对齐并执行 Tier 1 裁剪<br/>(保留最近尾窗与 offloadedPath)"]
     E --> F{"裁剪后 ≤ 低水位目标<br/>(targetTokens)?"}
     F -- "是" --> G["历史段缓存重算一次<br/>后续多轮继续稳定命中"]
-    F -- "否" --> H["执行 Tier 2 结构化交接摘要<br/>(保留目标、ERROR 与单调污点)"]
-    H --> J{"摘要后仍 > 高水位<br/>(overBudget === true)?"}
+    F -- "否" --> H["尝试 Tier 2 结构化交接摘要<br/>(splitIndex ≤ 0 时拒绝拆分；否则保留目标、ERROR 与污点)"]
+    H --> J{"结果仍 > 高水位<br/>(overBudget === true)?"}
     J -- "否" --> G
     J -- "是" --> K["触发 overBudget 异常分支<br/>(进一步截尾 / 告警 / 中止请求)"]
     D --> I["发起模型调用并核对服务端 cacheReadTokens"]

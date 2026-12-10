@@ -36,7 +36,7 @@ code-examples/
 │   ├── tools/
 │   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 与 tool_invoke 鉴权
 │   │   ├── ptc-runner.ts           # 第 4 章：ProgrammaticToolBridge（allowedCallers + Hook/审计 + 旁路上下文）
-│   │   └── workspace-tools.ts      # 第 4/13 章：realpath 防逃逸的 read_file / edit_file / grep_files
+│   │   └── workspace-tools.ts      # 第 4/13 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
 │   ├── memory/
@@ -49,7 +49,7 @@ code-examples/
 │   │   └── worktree-coordinator.ts # 第 7/13 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
 │   ├── runtime/
 │   │   ├── event-store.ts          # 第 8 章：追加写 JSONL 事件溯源存储（跨重启延续单调序号）
-│   │   └── durable-runner.ts       # 第 8/14 章：原子检查点落盘（Fail-Closed）与跨实例幂等副作用日志
+│   │   └── durable-runner.ts       # 第 8/14 章：hex 命名原子检查点落盘（Fail-Closed）与会话串行跨实例幂等日志
 │   ├── security/
 │   │   ├── policy-engine.ts        # 第 9 章：Fail-Closed 策略引擎、单调 Lethal Trifecta 阻断与绑定单次审批
 │   │   └── tool-pinning.ts         # 第 9/12 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
@@ -61,7 +61,7 @@ code-examples/
 │   │   └── cost-tracker.ts         # 第 11 章：Anthropic 用量归一化、Prompt Cache 0.1x/1.25x 账本与预算熔断
 │   ├── protocols/
 │   │   ├── mcp-stateless-http.ts   # 第 12 章：MCP 2026-07-28 无状态 Streamable HTTP（含 -32020 路由头校验）
-│   │   └── ag-ui-stream.ts         # 第 12 章：AG-UI SSE 适配器（STATE_SNAPSHOT + 审批/硬拒绝分离）
+│   │   └── ag-ui-stream.ts         # 第 12 章：AG-UI 1.0 SSE 适配器（STATE_SNAPSHOT + 审批/硬拒绝分离 + interrupt 终态）
 │   └── examples/
 │       ├── coding-agent-demo.ts    # 第 13 章：Coding Agent 离线闭环修复与循环外独立终态验证
 │       └── enterprise-agent-demo.ts# 第 14 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
@@ -118,7 +118,11 @@ const result = await runAgentLoop(
     workspaceRoot: workspaceDir,
   }
 );
+
+console.log(result.stopReason, result.finalOutput);
 ```
+
+> **关于 `temperature` 与推理模型的说明**：上例刻意不传 `temperature`。`OpenAICompatibleProvider`（见 `src/core/mock-provider.ts`, lines 83-91）默认**省略 `temperature`**，仅在显式指定 `request.temperature` 时才写入请求体——因为 `gpt-5` 等推理模型会直接拒绝 `temperature: 0`。同时 `tools: createWorkspaceTools(workspaceDir)` 会干净挂载受 `realpath` / `lstat` 约束的真实工作区工具（`read_file`、`edit_file`、`grep_files`）。
 
 ---
 

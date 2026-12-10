@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -142,6 +142,26 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     const replayed = await store2.readAll("sess.1");
     assert.deepEqual(replayed.map((e) => e.seq), [1, 2]);
 
+    // Torn trailing line from abrupt crash MUST be trimmed cleanly before subsequent append
+    const hexFile = path.join(dir, `${Buffer.from("sess.1", "utf8").toString("hex")}.events.jsonl`);
+    await appendFile(hexFile, '{"seq":3,"event":{"truncated', "utf8");
+    const store3 = new JsonlEventStore(dir);
+    const afterCrash = await store3.append({
+      type: "run_started",
+      sessionId: "sess.1",
+      timestamp: 3000,
+      model: "sim",
+    });
+    assert.equal(afterCrash.seq, 3);
+    const recoveredAll = await store3.readAll("sess.1");
+    assert.deepEqual(recoveredAll.map((e) => e.seq), [1, 2, 3]);
+
+    // Case-insensitive filesystem collision check (hex filenames keep distinct session IDs isolated)
+    await store3.append({ type: "run_started", sessionId: "AbC", timestamp: 1, model: "m" });
+    await store3.append({ type: "run_started", sessionId: "abc", timestamp: 2, model: "m" });
+    assert.equal((await store3.readAll("AbC")).length, 1);
+    assert.equal((await store3.readAll("abc")).length, 1);
+
     const cpStoreA = new FileCheckpointStore(dir);
     const cp: SessionCheckpoint = {
       sessionId: "sess.1",
@@ -179,6 +199,21 @@ test("JsonlEventStore preserves monotonic seq across restarts & executeIdempoten
     });
     assert.equal(sideEffectRuns, 1);
     assert.equal(r3.replayed, true);
+
+    // Concurrent calls for TWO DIFFERENT keys in the same session must BOTH persist without clobbering
+    await Promise.all([
+      executeIdempotentEffect(cpStoreB, reloaded, "charge:req-2", async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        return { output: "ok-2" };
+      }),
+      executeIdempotentEffect(cpStoreB, reloaded, "charge:req-3", async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return { output: "ok-3" };
+      }),
+    ]);
+    const finalDisk = (await cpStoreB.load("sess.1"))!;
+    assert.equal(finalDisk.completedEffects["charge:req-2"]?.output, "ok-2");
+    assert.equal(finalDisk.completedEffects["charge:req-3"]?.output, "ok-3");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

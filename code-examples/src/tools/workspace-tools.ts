@@ -42,6 +42,15 @@ export async function resolveSafeWorkspacePath(
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code !== "ENOENT") throw err;
+    // Reject dangling symlinks (lstat succeeds on broken symlink while realpath returns ENOENT).
+    try {
+      const linkStat = await lstat(lexicalTarget);
+      if (linkStat.isSymbolicLink()) {
+        throw new Error(`Symlink escape blocked: "${relPath}" is a dangling symbolic link.`);
+      }
+    } catch (lstatErr) {
+      if ((lstatErr as NodeJS.ErrnoException).code !== "ENOENT") throw lstatErr;
+    }
     // Target does not exist yet: verify its parent directory realpath stays inside root.
     const parentReal = await realpath(path.dirname(lexicalTarget));
     if (!isWithinRoot(canonicalRoot, parentReal)) {
@@ -152,13 +161,12 @@ export function createWorkspaceTools(workspaceRoot: string): RegisteredTool[] {
     definition: {
       name: "grep_files",
       description:
-        "Search text files under workspace for a literal substring (default) or bounded regex pattern. Returns up to 30 matches with file:line.",
+        "Search text files under workspace for an exact literal substring (linear-time, ReDoS-free). Returns up to 30 matches with file:line.",
       parameters: {
         type: "object",
         properties: {
-          pattern: { type: "string", description: "Search string (literal by default)" },
+          pattern: { type: "string", description: "Exact literal substring to match" },
           subdir: { type: "string", description: "Optional workspace-relative subdirectory" },
-          useRegex: { type: "boolean", description: "Set true to treat pattern as RegExp (max 128 chars)" },
         },
         required: ["pattern"],
       },
@@ -169,27 +177,12 @@ export function createWorkspaceTools(workspaceRoot: string): RegisteredTool[] {
       if (pattern.length === 0) {
         return { output: `[INVALID_ARGUMENTS] pattern must be non-empty.`, isError: true };
       }
-      const useRegex = args.useRegex === true;
-      if (useRegex && pattern.length > 128) {
-        return {
-          output: `[INVALID_ARGUMENTS] Regex pattern exceeds 128-char ReDoS safety limit.`,
-          isError: true,
-        };
-      }
+      // Deliberately uses linear-time literal matching rather than synchronous JS `RegExp`
+      // so pathological patterns cannot trigger catastrophic ReDoS backtracking on the event loop.
+      // Production regex search should run in a guaranteed linear-time engine (e.g. RE2 / ripgrep subprocess).
       const subdir = typeof args.subdir === "string" ? args.subdir : ".";
       const base = await resolveSafeWorkspacePath(workspaceRoot, subdir);
       const canonicalRoot = await realpath(path.resolve(workspaceRoot));
-      let regex: RegExp | null = null;
-      if (useRegex) {
-        try {
-          regex = new RegExp(pattern);
-        } catch (err) {
-          return {
-            output: `[INVALID_ARGUMENTS] Invalid regex: ${err instanceof Error ? err.message : String(err)}`,
-            isError: true,
-          };
-        }
-      }
 
       const matches: string[] = [];
 
@@ -215,8 +208,7 @@ export function createWorkspaceTools(workspaceRoot: string): RegisteredTool[] {
             const lines = text.split(/\r?\n/);
             for (let i = 0; i < lines.length; i++) {
               const line = lines[i] ?? "";
-              const hit = regex ? regex.test(line) : line.includes(pattern);
-              if (hit) {
+              if (line.includes(pattern)) {
                 const rel = path.relative(canonicalRoot, full);
                 matches.push(`${rel}:${i + 1}: ${line.trim().slice(0, 140)}`);
                 if (matches.length >= 30) break;

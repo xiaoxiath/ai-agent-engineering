@@ -67,16 +67,25 @@ export class ProgrammaticToolBridge {
     const maxFinalOutputChars = opts.maxFinalOutputChars ?? 4000;
     const maxToolCalls = opts.maxToolCalls ?? 50;
 
+    let reservedCalls = 0;
     let toolCallsExecuted = 0;
     let rawIntermediateBytes = 0;
+    // Running taint shadow history so intra-program reads (e.g. read_crm -> send_email)
+    // immediately update Lethal Trifecta exposure without leaking raw payloads to LLM context.
+    const workingMessages: Message[] = [...(opts.messages ?? [])];
 
     const callTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
       if (ctx.signal?.aborted) {
         throw new Error("[PTC_ABORTED] Programmatic execution aborted by caller signal.");
       }
-      if (toolCallsExecuted >= maxToolCalls) {
+
+      // Reserve quota and unique call ID synchronously BEFORE any `await` so concurrent
+      // `Promise.all` calls cannot bypass `maxToolCalls` or reuse audit IDs.
+      const callIndex = reservedCalls + 1;
+      if (callIndex > maxToolCalls) {
         throw new Error(`[PTC_QUOTA_EXCEEDED] Exceeded maxToolCalls (${maxToolCalls}).`);
       }
+      reservedCalls = callIndex;
 
       const tool = this.tools.get(name);
       if (!tool) {
@@ -90,7 +99,7 @@ export class ProgrammaticToolBridge {
       }
 
       let effectiveCall: ToolCall = {
-        id: `ptc:${ctx.step}:${toolCallsExecuted + 1}:${name}`,
+        id: `ptc:${ctx.step}:${callIndex}:${name}`,
         name,
         arguments: args,
       };
@@ -100,7 +109,8 @@ export class ProgrammaticToolBridge {
           sessionId: ctx.sessionId,
           step: ctx.step,
           toolCall: effectiveCall,
-          messages: opts.messages ?? [],
+          messages: workingMessages,
+          phase: "execute",
         });
         if (decision.action !== "allow") {
           await opts.eventBus?.emit({
@@ -159,6 +169,16 @@ export class ProgrammaticToolBridge {
         toolCall: effectiveCall,
         result: res,
         durationMs,
+      });
+
+      // Record tool name & provenance (empty content) for subsequent intra-program policy checks
+      workingMessages.push({
+        role: "tool",
+        toolCallId: effectiveCall.id,
+        toolName: effectiveCall.name,
+        content: "",
+        isError: res.isError,
+        provenance: res.provenance ?? "tool_output",
       });
 
       rawIntermediateBytes += Buffer.byteLength(res.output, "utf8");

@@ -3,10 +3,14 @@
  *
  * Demonstrates the core architectural shifts of MCP 2026-07-28:
  * - Zero sticky sessions (no `Mcp-Session-Id` or stateful initialize handshake required)
- * - Validates incoming gateway routing headers (`Mcp-Method` / `Mcp-Name`, returning
- *   JSON-RPC error `-32020` on mismatch) and per-request `_meta.protocolVersion` (`-32602`)
+ * - Enforces REQUIRED inbound gateway routing headers (`Mcp-Method` on all requests,
+ *   `Mcp-Name` on `tools/call`), returning HTTP 400 + JSON-RPC `-32020` (`HeaderMismatch`)
+ *   on missing or mismatched headers
+ * - Validates per-request protocol version from `MCP-Protocol-Version` header and
+ *   `_meta["io.modelcontextprotocol/protocolVersion"]`, returning `-32022`
+ *   (`UnsupportedProtocolVersionError`) with `data: { supported, requested }`
  * - Implements `server/discover` (`supportedVersions` + `_meta["io.modelcontextprotocol/serverInfo"]`),
- *   `tools/list`, and `tools/call` with clean JSON-RPC error trapping
+ *   `tools/list`, and `tools/call` with strict input validation and JSON-RPC error trapping
  */
 
 import type { RegisteredTool } from "../core/types.js";
@@ -71,9 +75,9 @@ export class StatelessMcpHandler {
       };
     }
 
-    // Validate inbound gateway routing header `Mcp-Method` against JSON-RPC body (-32020 on mismatch)
+    // Required inbound gateway routing header `Mcp-Method` on all requests (-32020 on missing/mismatch)
     const headerMethod = getHeaderCaseInsensitive(requestHeaders, "mcp-method");
-    if (headerMethod !== undefined && headerMethod !== req.method) {
+    if (!headerMethod || headerMethod !== req.method) {
       return {
         status: 400,
         headers: responseHeaders,
@@ -82,18 +86,42 @@ export class StatelessMcpHandler {
           id: req.id,
           error: {
             code: -32020,
-            message: `Header Mcp-Method ("${headerMethod}") does not match body method ("${req.method}")`,
+            message: !headerMethod
+              ? `Missing required header Mcp-Method (expected "${req.method}")`
+              : `Header Mcp-Method ("${headerMethod}") does not match body method ("${req.method}")`,
           },
         },
       };
     }
 
-    // Validate `_meta.protocolVersion` when supplied on non-discovery requests
+    // Validate protocol version from `MCP-Protocol-Version` header and `_meta["io.modelcontextprotocol/protocolVersion"]`
+    const headerVersion = getHeaderCaseInsensitive(requestHeaders, "mcp-protocol-version");
     const meta = req.params?._meta as Record<string, unknown> | undefined;
+    const metaVersion =
+      typeof meta?.["io.modelcontextprotocol/protocolVersion"] === "string"
+        ? (meta["io.modelcontextprotocol/protocolVersion"] as string)
+        : undefined;
+
+    if (headerVersion && metaVersion && headerVersion !== metaVersion) {
+      return {
+        status: 400,
+        headers: responseHeaders,
+        body: {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32020,
+            message: `Header MCP-Protocol-Version ("${headerVersion}") does not match _meta version ("${metaVersion}")`,
+          },
+        },
+      };
+    }
+
+    const requestedVersion = metaVersion ?? headerVersion;
     if (
       req.method !== "server/discover" &&
-      meta?.protocolVersion !== undefined &&
-      meta.protocolVersion !== MCP_PROTOCOL_VERSION
+      requestedVersion !== undefined &&
+      requestedVersion !== MCP_PROTOCOL_VERSION
     ) {
       return {
         status: 400,
@@ -102,8 +130,12 @@ export class StatelessMcpHandler {
           jsonrpc: "2.0",
           id: req.id,
           error: {
-            code: -32602,
-            message: `Unsupported _meta.protocolVersion "${String(meta.protocolVersion)}"; expected ${MCP_PROTOCOL_VERSION}`,
+            code: -32022,
+            message: "Unsupported protocol version",
+            data: {
+              supported: [MCP_PROTOCOL_VERSION],
+              requested: requestedVersion,
+            },
           },
         },
       };
@@ -150,7 +182,7 @@ export class StatelessMcpHandler {
     if (req.method === "tools/call") {
       const name = String(req.params?.name ?? "");
       const headerToolName = getHeaderCaseInsensitive(requestHeaders, "mcp-name");
-      if (headerToolName !== undefined && headerToolName !== name) {
+      if (!headerToolName || headerToolName !== name) {
         return {
           status: 400,
           headers: responseHeaders,
@@ -159,7 +191,9 @@ export class StatelessMcpHandler {
             id: req.id,
             error: {
               code: -32020,
-              message: `Header Mcp-Name ("${headerToolName}") does not match body tool name ("${name}")`,
+              message: !headerToolName
+                ? `Missing required header Mcp-Name (expected "${name}")`
+                : `Header Mcp-Name ("${headerToolName}") does not match body tool name ("${name}")`,
             },
           },
         };

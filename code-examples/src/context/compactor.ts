@@ -40,15 +40,9 @@ export interface CompactionOutcome {
  * message, preserving provider-required assistant(toolCalls) -> tool pairing.
  */
 function alignSplitIndex(messages: readonly Message[], desiredSplit: number): number {
-  let idx = Math.max(1, Math.min(desiredSplit, messages.length));
-  while (idx > 1 && messages[idx]?.role === "tool") {
+  let idx = Math.max(0, Math.min(desiredSplit, messages.length));
+  while (idx > 0 && messages[idx]?.role === "tool") {
     idx--;
-  }
-  // If we landed on the assistant message that issued those tool calls, keep it with its results.
-  if (idx > 1 && messages[idx - 1]?.role === "assistant" && (messages[idx - 1]?.toolCalls?.length ?? 0) > 0) {
-    if (messages[idx]?.role === "tool") {
-      idx--;
-    }
   }
   return idx;
 }
@@ -100,6 +94,17 @@ export function compactContext(
   }
 
   // Tier 2: Collapse older turns into a structured handoff block while preserving taint provenance
+  if (splitIndex <= 0) {
+    // Even index 0 belongs to the preserved recent tool call group; cannot summarize without orphaning it.
+    return {
+      compacted: false,
+      overBudget: afterTier1 > options.maxContextTokens,
+      strategy: "none",
+      beforeTokens,
+      afterTokens: afterTier1,
+      messages: tier1,
+    };
+  }
   const head = tier1.slice(0, splitIndex);
   const tail = tier1.slice(splitIndex);
 

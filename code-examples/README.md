@@ -8,7 +8,7 @@
 cd code-examples
 npm install
 npm run typecheck   # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
-npm test            # 编译并运行全部 19 项单元与端到端测试
+npm test            # 编译并运行全部 21 项单元与端到端测试
 npm run demo:coding # 运行第 13 章 Coding Agent 端到端闭环示例
 npm run demo:enterprise # 运行第 14 章企业级 HITL + 幂等持久执行示例
 ```
@@ -19,7 +19,7 @@ npm run demo:enterprise # 运行第 14 章企业级 HITL + 幂等持久执行示
 |---|---|---|
 | 第 1–2 章 | `src/core/types.ts`, `src/core/events.ts`, `src/core/hooks.ts`, `src/core/agent-loop.ts`, `src/core/mock-provider.ts` | 最小 Agent 主循环、事件流、Hook 组合、死循环熔断、OpenAI 兼容 HTTP Provider |
 | 第 3 章 | `src/context/context-manager.ts`, `src/context/compactor.ts` | KV Cache 稳定前缀校验、两级上下文压缩（工具输出裁剪 + 结构化交接） |
-| 第 4 章 | `src/tools/registry.ts`, `src/tools/workspace-tools.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（Tool Search）、路径沙箱工作区工具、`SKILL.md` / `AGENTS.md` 加载 |
+| 第 4 章 | `src/tools/registry.ts`, `src/tools/ptc-runner.ts`, `src/tools/workspace-tools.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（Tool Search）、PTC（`allowedCallers` + 旁路上下文）、工作区工具、`SKILL.md` / `AGENTS.md` |
 | 第 5 章 | `src/memory/memory-store.ts`, `src/memory/hybrid-search.ts` | 文件系统优先记忆、防投毒写门禁、时效窗口、BM25 + 向量余弦 + RRF 混合检索 |
 | 第 6 章 | `src/sandbox/sandbox-runner.ts` | `SandboxProvider` 隔离抽象、白名单命令执行、环境变量脱敏、超时与输出截断 |
 | 第 7 章 | `src/multi-agent/subagent-runner.ts`, `src/multi-agent/worktree-coordinator.ts` | 上下文隔离只读 Subagent 派发、真实 `git worktree` 隔离创建/Diff/清理 |

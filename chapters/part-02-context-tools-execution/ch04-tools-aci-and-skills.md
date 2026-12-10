@@ -235,18 +235,77 @@ export function truncateToolOutput(output: string, maxChars = 6000): string {
 
 在同一个类中，`createDeferredMetaTools(maxOutputChars)`（L110–L160）把上述能力封装为一对常驻元工具：只读的 `tool_search` 调用 `searchDeferred(query, limit)` 返回匹配工具的完整 JSON Schema，而 `tool_invoke` 接收 `{ name, arguments }` 并统一路由进 `executeChecked`。注意 `getActiveTools()` 与 `searchDeferred()` 的双重确定性排序（`localeCompare`），以及 `executeChecked` 统一的防错出口：任何通过 `tool_invoke` 调起的长尾工具都会自动经过 `validateToolArgs` 校验与 `truncateToolOutput` 截断，缺参或类型不符时直接回传带合法属性清单的 `[INVALID_ARGUMENTS]`，不会让脏请求穿透到底层业务接口。
 
-### 路径二：Code Mode / Programmatic Tool Calling
+### 路径二：Code Mode 与 Programmatic Tool Calling（PTC）
 
 延迟发现解决了“工具定义太多塞不下”的问题，但还有另一类痛点它治不了：**多步数据编排与巨型中间结果穿行上下文**。
 
-想象一个常见的云运维请求：“拉出账号下所有站点，筛选出开启了某项 WAF 规则的 12 个站点，再逐一拉取它们过去 24 小时的防火墙日志，统计前 5 个高频来源 IP。”如果用传统的逐次 Tool Calling，模型要往返推理十几轮，而且全量站点 JSON 和十几份原始日志都要原封不动地穿过模型的上下文窗口——既贵又慢，还极易在中间某一步数错数字。
+想象一个常见的企业或云运维请求：“拉出 20 名员工的报销明细找出超预算异常项”，或“筛选账号下开启了某项 WAF 规则的 12 个站点并统计过去 24 小时前 5 个高频来源 IP”。如果用传统的逐次 Tool Calling，模型要往返推理十几到二十轮，而且每一份原始 JSON 都要原封不动地穿过模型的上下文窗口——既贵又慢，还极易在中间某一步数错数字。
 
-**Code Mode（程序化工具调用）**抓住了一个被长期忽视的事实：现代前沿大模型在预训练中读过海量 TypeScript 和 Python 代码，**让模型写一段 20 行的循环过滤脚本，往往比让它通过 15 轮 JSON Tool Call 手工搬运数据更稳、更省、更快。**
+**Programmatic Tool Calling（PTC，编程式工具调用）**与 **Code Mode** 抓住了一个被长期忽视的事实：现代前沿大模型在预训练中读过海量 TypeScript 和 Python 代码，**让模型写一段 20 行的并发循环与过滤脚本，往往比让它通过 20 轮 JSON Tool Call 手工搬运数据更稳、更省、更快。**
 
-两项标志性工程实践把这一范式推向了生产主流：
+业界已经跑通两条互为印证的落地形态：
 
-- **Cloudflare Code Mode** [3][4]：面对覆盖 **2,500+ 端点**的庞大 Cloudflare API，Cloudflare 没有把几千个接口做成庞大的 MCP 工具列表，而是把整个 API 折叠成区区两个入口——`search()`（检索类型化 API 规范）与 `execute()`（在动态隔离沙箱中执行模型编写的 TypeScript 代码），向模型暴露的总上下文开销被压缩到约 **1,000 tokens**。
-- **Anthropic *Code execution with MCP*** [5]：系统阐述了在代码执行环境中按需加载和组合 MCP 工具的架构优势——把循环、条件判断、分页拉取、大列表过滤与字段聚合统统留在代码执行沙箱内部就地消化，只把最终浓缩后的统计结果或摘要回传给模型上下文，彻底阻断中间大对象对注意力窗口的污染。
+- **Anthropic Advanced Tool Use —— PTC 托管容器模式** [12][13]：Anthropic 将 **Tool Search（延迟发现）、Programmatic Tool Calling（PTC）与 Tool Use Examples（调用示例）** 组合为高阶工具三件套 [12]。在 PTC 模式下，开发者在工具定义中通过 `allowed_callers` 显式声明某工具允许被代码执行容器调用（例如 `["code_execution_20260120"]` 而非仅限 `["direct"]`）[13]；模型编写包含循环与异步并发（如 `asyncio.gather`）的脚本在隔离容器内运行，每当脚本调用外部工具时，容器暂停并向宿主发出标准工具调用请求，**宿主返回的原始大对象直接回填进暂停的脚本内存、彻底旁路模型上下文窗口**，只有脚本最终打印的浓缩结果才会进入模型上下文 [12][13]。
+- **Cloudflare Code Mode & Anthropic *Code execution with MCP*** [3][4][5]：面对覆盖 **2,500+ 端点**的庞大 Cloudflare API，Cloudflare 没有把几千个接口做成庞大的 MCP 工具列表，而是把整个 API 折叠成区区两个入口——`search()`（检索类型化 API 规范）与 `execute()`（在动态隔离沙箱中执行模型编写的 TypeScript 代码），向模型暴露的总上下文开销被压缩到约 **1,000 tokens** [3][4]。Anthropic 同样论证了在代码执行环境中按需加载和组合 MCP 工具、在本地沙箱就地过滤聚合的结构性优势 [5]。
+
+下面这段经过测试验证的 `code-examples/src/tools/ptc-runner.ts` 精准复现了 PTC 的两条核心机制——`allowedCallers` 权限闸门（防止不可逆高危工具被脚本静默批量调用）与原始中间字节旁路统计：
+
+```ts
+// 来源：code-examples/src/tools/ptc-runner.ts (L35-L84)
+export class ProgrammaticToolBridge {
+  private readonly tools = new Map<string, PtcCapableTool>();
+
+  register(tool: PtcCapableTool): void {
+    this.tools.set(tool.definition.name, tool);
+  }
+
+  async runProgram(
+    program: PtcProgram,
+    ctx: ToolExecutionContext,
+    maxFinalOutputChars = 4000
+  ): Promise<PtcRunReport> {
+    let toolCallsExecuted = 0;
+    let rawIntermediateBytes = 0;
+
+    const callTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const tool = this.tools.get(name);
+      if (!tool) {
+        throw new Error(`[PTC_TOOL_NOT_FOUND] Unknown tool "${name}".`);
+      }
+      const callers = tool.allowedCallers ?? ["direct"];
+      if (!callers.includes("code_execution")) {
+        throw new Error(
+          `[PTC_CALLER_DENIED] Tool "${name}" does not allow "code_execution" caller (allowed: ${callers.join(", ")}).`
+        );
+      }
+      const err = validateToolArgs(tool.definition, args);
+      if (err) {
+        throw new Error(`[PTC_INVALID_ARGUMENTS] ${err}`);
+      }
+
+      toolCallsExecuted++;
+      const res = await tool.execute(args, ctx);
+      rawIntermediateBytes += Buffer.byteLength(res.output, "utf8");
+      if (res.isError) {
+        throw new Error(res.output);
+      }
+      return res.output;
+    };
+
+    const rawFinal = await program(callTool);
+    const output = truncateToolOutput(rawFinal, maxFinalOutputChars);
+
+    return {
+      output,
+      toolCallsExecuted,
+      rawIntermediateBytes,
+      contextBytesReturned: Buffer.byteLength(output, "utf8"),
+    };
+  }
+}
+```
+
+在配套单测 `code-examples/tests/tools-skills-memory.test.ts` 中，脚本通过 `Promise.all` 并发查询 20 名员工的报销明细并就地过滤：超过 **10,000 字节**的原始明细全部在脚本内消化（彻底旁路上下文），最终仅把不到 **120 字节**的 2 条超预算异常汇报回传模型；而标记为 `allowedCallers: ["direct"]` 的不可逆转账工具 `approve_wire_transfer` 一旦在 PTC 脚本内被试图调用，立刻触发 `[PTC_CALLER_DENIED]` 阻断——把高危动作严格留给受人工审批门禁保护的直接对话轮次。
 
 下面这张数据流对比图直观呈现了三种工具架构在上下文占用与数据路径上的本质差异：
 
@@ -261,21 +320,21 @@ flowchart LR
         D2 --> D3["tool_invoke 受检执行\n(仍按单次调用返回结果)"]
     end
 
-    subgraph CodeMode["3. Code Mode / 程序化调用"]
-        M1["极简 search() + execute() 驻留前缀"] --> M2["模型编写 TypeScript/Python 编排脚本"]
-        M2 --> M3["隔离沙箱内循环调用与本地过滤\n仅回传浓缩结果给模型"]
+    subgraph CodeMode["3. PTC / Code Mode"]
+        M1["极简执行容器或 search() + execute() 前缀"] --> M2["模型编写 TypeScript/Python 并发编排脚本"]
+        M2 --> M3["隔离沙箱内暂停调用、回填并本地过滤\n原始中间数据旁路上下文，仅回传浓缩结果"]
     end
 ```
 
 三者并不是“谁取代谁”的线性替代，而是各守清晰的能力边界：
 
-| 维度 | 普通静态 Tool Calling | Deferred Tool Search | Code Mode（程序化调用） |
+| 维度 | 普通静态 Tool Calling | Deferred Tool Search | PTC / Code Mode（编程式调用） |
 | :--- | :--- | :--- | :--- |
 | **适用工具规模** | 少量高频核心工具（工程经验：通常 5–20 个） | 数十至数百个低频长尾工具 | 庞大开放 API（如数百至 2,500+ 端点 [4]）或复杂批处理 |
-| **编排与中间数据** | 单步直观；但多步循环与大列表结果会撑爆上下文 | 解决 Schema 膨胀；但仍需逐轮往返搬运数据 | 在沙箱内一次完成循环、分支与本地过滤 [5] |
-| **KV Cache 表现** | 工具少且排序固定时最优 | 静态前缀极小且不变，搜索结果沉底追加 | 前缀固定在极简 `search/execute` 级别（如约 1,000 tokens [4]） |
-| **安全与审批门槛** | 逐次调用天然易于对接 `preToolUse` 细粒度审批 | 需在 `tool_invoke` 内按目标工具名二次鉴权 | **强依赖强隔离执行沙箱与最小权限凭证**，不可裸机 `eval` |
-| **典型失效边界** | 工具超过数十个后选型退化、前缀暴涨 | 关键词检索召回不全时模型找不到工具（可升级混合检索） | 简单单次操作反而多出写代码与冷启动开销 |
+| **编排与中间数据** | 单步直观；但多步循环与大列表结果会撑爆上下文 | 解决 Schema 膨胀；但仍需逐轮往返搬运数据 | 在沙箱内并发调用、循环分支与本地过滤，原始数据旁路上下文 [5][12][13] |
+| **KV Cache 表现** | 工具少且排序固定时最优 | 静态前缀极小且不变，搜索结果沉底追加 | 前缀固定在极简执行入口级别（如约 1,000 tokens [4]） |
+| **安全与审批门槛** | 逐次调用天然易于对接 `preToolUse` 细粒度审批 | 需在 `tool_invoke` 内按目标工具名二次鉴权 | **强依赖隔离沙箱与 `allowed_callers` 显式白名单** [13]，不可逆动作保持 `direct` 审批 |
+| **典型失效边界** | 工具超过数十个后选型退化、前缀暴涨 | 关键词检索召回不全时模型找不到工具（可升级混合检索） | 简单单次操作反而多出写代码与沙箱冷启动开销 |
 
 ---
 
@@ -440,3 +499,7 @@ export async function loadAgentsContract(workspaceRoot: string): Promise<string 
 [10] Microsoft. *Playwright MCP*. https://github.com/microsoft/playwright-mcp — 通过无障碍树（Accessibility Tree）结构化快照而非纯像素截屏驱动浏览器自动化，作为本章 4.1 节面向模型设计 ACI 界面的典型工业实例。
 
 [11] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`, 原 `badlogic/pi-mono`)*. https://github.com/earendil-works/pi — 开源极简 Agent Harness 仓库，支撑本章 4.3 节关于跨 Harness 落地 `SKILL.md` 时的渐进披露实践、相对路径解析与扫描边界经验。
+
+[12] Anthropic. *Introducing advanced tool use for Claude*. https://www.anthropic.com/research/advanced-tool-use — 正式整合 Tool Search、Programmatic Tool Calling（PTC）与 Tool Use Examples 三大高阶工具调用能力，支撑本章 4.2 节 PTC 架构定位。
+
+[13] Anthropic. *Programmatic tool calling — Claude Platform Docs*. https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling — 官方 PTC 技术文档，定义 `allowed_callers`（`direct` vs `code_execution`）、隔离容器暂停/回填协议及原始工具结果旁路上下文窗口机制，支撑 `ptc-runner.ts` 设计。

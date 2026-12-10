@@ -56,6 +56,13 @@ flowchart LR
 2. **大产物卸载文件（Offloaded Outputs）**：把动辄上万字符的构建日志、API 返回或查询结果写盘，只把摘要与文件路径喂给模型。
 3. **可审阅长期记忆文件（Markdown / JSONL）**：以人类可读、可 `diff` 的文本格式沉淀跨会话事实、决策与偏好。
 
+在个人与长期伴随式 Agent 生态中，这一思想催生了以 Daniel Miessler 开源的 **PAI（Personal AI Infrastructure，后演进为 LifeOS）** [13] 为代表的 **Text-First（文本优先）** 架构实践：所有长期目标、工作流与记忆全部以纯 Markdown 文件存放在本地 Git 仓库中，靠 `ripgrep` 与 `SKILL.md` 按需加载，彻底摆脱对云端闭源记忆库或特定框架私有数据库的锁定 [13]。
+
+但把这类本地 Markdown 记忆真正用顺手（而不是两周后越滚越乱），需要同时吸取它的**精华**并避开它的**陷阱**（工程经验）：
+
+- **值得吸收的四条本地记忆纪律**：① **极小启动预算**——新会话只预读规则文件、核心身份与唯一活跃焦点文件（如 `NOW.md`），历史流水永不预读、查旧账靠 `grep`；② **只记“判断”，不抄“流水”**——外部日历/工单/邮件等实时数据按需只读拉取，本地只沉淀决策原因与偏好，不存易过期的派生值（如“还剩几天”）；③ **显式区分事实与推断**——用户亲口确认的条目与模型推断的条目打不同来源标记，并把高敏隐私文件单独隔离、禁止透传给无关子 Agent；④ **只追加纠偏记录**——每次踩坑把教训浓缩为一条规则写入本地契约，随 Git 版本可控演化。
+- **需要警惕的过度预设陷阱**：部分重型个人 AI 脚手架（包括 PAI / LifeOS 中高度细化的七阶段固定认知算法与动辄数十个内置技能包 [13]）很容易重新滑向第 1 章讨论的「对模型过度预设」——把思考步骤写死成教条、或一次性堆叠过多技能反而引发路由失灵与 Token 浪费。**取其「本地纯文本 + Git 可审阅 + 按需加载」之骨，舍其「硬编码思考流程」之壳**，才符合薄 Harness 哲学。
+
 > **失效边界**：文件系统 + `grep`/`rg` 并不是银弹。一旦语料膨胀到数万份异构企业文档（PDF、客服工单、Wiki、会议纪要），且用户习惯用口语提问而文档充斥专有名词（存在明显词汇鸿沟），纯字面搜索会频繁漏召回；另外，在多租户高并发在线服务里，直接扫描共享磁盘也难以满足低延迟隔离检索需求。此时就必须升级到后文的长期记忆引擎或混合检索。
 
 ---
@@ -411,3 +418,5 @@ export function hybridSearchRRF(
 [11] OWASP GenAI Security Project (2026). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 定义包含 ASI06（Memory and Context Poisoning）在内的自主 Agent 十大安全风险分类。
 
 [12] Simon Willison (2025-06-16). *The lethal trifecta for AI agents: private data, untrusted content, and external communication*. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ — 提出私有数据、不可信内容与外部通信同时存在时，间接 Prompt 注入导致静默数据外泄的「致命三要素」安全模型。
+
+[13] Daniel Miessler. *LifeOS (原 Personal AI Infrastructure / PAI)*. https://github.com/danielmiessler/LifeOS — 开源本地文本优先（Text-First）个人 AI 基础设施仓库，支撑本章 5.2 节关于纯 Markdown + Git 可审阅记忆范式及其过度预设边界的工程分析。

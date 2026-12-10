@@ -11,7 +11,8 @@
 | **KV Cache / Prompt Caching** | KV 缓存 / 提示词前缀缓存 | 推理引擎复用相同请求前缀的注意力键值计算结果，显著降低首 Token 延迟与输入成本（要求前缀字节级稳定）。 |
 | **Compaction** | 上下文压缩 | 接近窗口预算时，将冗长历史工具输出裁剪或把早期对话折叠为结构化交接摘要的过程。 |
 | **ACI (Agent-Computer Interface)** | 面向 Agent 的计算接口 | 专为 LLM 设计的窄而防错的工具接口、返回格式与错误反馈契约（Yang et al., SWE-agent, 2024）。 |
-| **Code Mode / Programmatic Tool Calling** | 代码模式 / 编程式工具调用 | 不向模型展开数千个工具定义，而是让模型在受控沙箱中编写脚本按需检索、组合与过滤工具调用，避免中间数据撑爆上下文。 |
+| **PTC / Code Mode** | 编程式工具调用 / 代码模式 | 不将海量工具定义或原始中间结果反复塞入上下文，而是通过 `allowed_callers` 授权模型在隔离沙箱中编写并发编排脚本，原始结果旁路上下文、仅回传浓缩摘要（Anthropic PTC & Cloudflare Code Mode）。 |
+| **PAI / LifeOS** | 个人 AI 基础设施 | 以本地纯文本 Markdown 与 Git 仓库承载长期目标、记忆与技能的 Text-First 个人 Agent 组织范式（Daniel Miessler）。 |
 | **Agent Skills (`SKILL.md`)** | Agent 技能标准 | 以 YAML Frontmatter + Markdown 指令 + 随附脚本构成的三级渐进披露能力包开放标准（2026-10 捐赠至 Linux Foundation AAIF）。 |
 | **`AGENTS.md`** | 仓库级 Agent 契约 | 放置在代码库中、面向编码 Agent 说明构建/测试规范与约束的开放标准文件（AAIF 托管）。 |
 | **AAIF** | Agentic AI Foundation | Linux 基金会下设的厂商中立开放治理组织，托管 MCP、`AGENTS.md`、Agent Skills、goose 等核心标准。 |

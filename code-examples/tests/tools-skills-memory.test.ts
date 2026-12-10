@@ -10,6 +10,7 @@ import {
   discoverSkills,
   formatSkillDiscoveryIndex,
 } from "../src/skills/skill-loader.js";
+import { ProgrammaticToolBridge } from "../src/tools/ptc-runner.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 import { createWorkspaceTools } from "../src/tools/workspace-tools.js";
 
@@ -151,4 +152,73 @@ test("hybridSearchRRF fuses BM25 exact terms with dense cosine similarity", () =
   ];
   const hits = hybridSearchRRF(docs, "40P01 deadlock", [0.85, 0.15, 0.0], 2);
   assert.equal(hits[0]?.id, "doc-err");
+});
+
+test("ProgrammaticToolBridge enforces allowedCallers and bypasses raw intermediate payloads from context", async () => {
+  const bridge = new ProgrammaticToolBridge();
+  bridge.register({
+    allowedCallers: ["code_execution"],
+    definition: {
+      name: "get_expenses",
+      description: "Fetch detailed expense items for an employee",
+      parameters: {
+        type: "object",
+        properties: { employeeId: { type: "string", description: "Employee ID" } },
+        required: ["employeeId"],
+      },
+      sideEffect: "read_only",
+    },
+    async execute(args) {
+      const id = String(args.employeeId);
+      const total = id === "emp-07" || id === "emp-19" ? 1850 : 420;
+      const verboseLineItems = Array.from({ length: 12 }, (_, i) => ({
+        receipt: `${id}-r${i}`,
+        memo: "standard travel reimbursement item",
+      }));
+      return { output: JSON.stringify({ employeeId: id, totalUsd: total, items: verboseLineItems }) };
+    },
+  });
+
+  bridge.register({
+    allowedCallers: ["direct"],
+    definition: {
+      name: "approve_wire_transfer",
+      description: "Irreversible transfer restricted to direct human-approved turns",
+      parameters: { type: "object", properties: {} },
+      sideEffect: "irreversible",
+    },
+    async execute() {
+      return { output: "transferred" };
+    },
+  });
+
+  // 1. Direct-only tools must be blocked inside PTC scripts
+  await assert.rejects(
+    () =>
+      bridge.runProgram(async (callTool) => callTool("approve_wire_transfer", {}), {
+        sessionId: "ptc-1",
+        step: 1,
+      }),
+    /PTC_CALLER_DENIED/
+  );
+
+  // 2. 20 concurrent lookups filter locally; only 2 anomalies return to LLM context
+  const report = await bridge.runProgram(
+    async (callTool) => {
+      const ids = Array.from({ length: 20 }, (_, i) => `emp-${String(i + 1).padStart(2, "0")}`);
+      const rawList = await Promise.all(ids.map((employeeId) => callTool("get_expenses", { employeeId })));
+      const flagged = rawList
+        .map((raw) => JSON.parse(raw) as { employeeId: string; totalUsd: number })
+        .filter((row) => row.totalUsd > 1000)
+        .map((row) => `${row.employeeId}: $${row.totalUsd}`);
+      return `Over-budget employees (${flagged.length}/20): ${flagged.join(", ")}`;
+    },
+    { sessionId: "ptc-2", step: 1 }
+  );
+
+  assert.equal(report.toolCallsExecuted, 20);
+  assert.ok(report.output.includes("emp-07: $1850"));
+  assert.ok(report.output.includes("emp-19: $1850"));
+  assert.ok(report.rawIntermediateBytes > 10_000);
+  assert.ok(report.contextBytesReturned < 120);
 });

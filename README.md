@@ -14,7 +14,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 > 仓库旧版（已打标签归档于 `v1-2026-03`）写于 2026 年初，沿用了大量 2024–2025 年的概念分类（如 27 章百科体量、虚构架构分层、过时框架对比及未实现的占位代码）。第 2 版从零彻底重写，精炼为 **6 大部分 14 章 + 4 篇附录**，并恪守三条出版级写作准则：
 > 1. **严守出处**：书中涉及的每项论文结论、基准数据、协议规范版本、安全清单与计费倍率均来自可查证的一手公开文献，章末附规范 URL；凡属工程经验与架构推断均显式标明，杜绝拍脑袋数字。
 > 2. **清晰、生动、能学会**：用真实踩坑现场引出原理，讲透因果与失效边界，不堆砌空洞概念。
-> 3. **代码全部实测可跑**：配套 [code-examples](code-examples/README.md) 为一套零第三方运行时依赖的渐进式 TypeScript 参考 Harness，覆盖全书 14 章核心机制，通过严格 `tsc --noEmit` 与全部 20 项自动化测试。
+> 3. **代码全部实测可跑**：配套 [code-examples](code-examples/README.md) 为一套零第三方运行时依赖的渐进式 TypeScript 参考 Harness，覆盖全书 14 章核心机制，通过严格 `tsc --noEmit` 与全部 21 项自动化测试。
 
 ---
 
@@ -49,7 +49,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 cd code-examples
 npm install
 npm run typecheck       # 严格 TypeScript 类型检查
-npm test                # 编译并运行全部 20 项单元与端到端测试
+npm test                # 编译并运行全部 21 项单元与端到端测试
 npm run demo:coding     # 运行第 13 章 Coding Agent 闭环修复示例
 npm run demo:enterprise # 运行第 14 章企业退款 HITL + 幂等恢复示例
 ```

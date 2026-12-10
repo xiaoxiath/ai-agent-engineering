@@ -37,66 +37,69 @@
 24. **Anthropic (2025).** *Writing effective tools for AI agents.* https://www.anthropic.com/research/writing-tools-for-agents （第 4 章）
 25. **Anthropic (2025).** *How we built our multi-agent research system.* https://www.anthropic.com/research/multi-agent-research-system （第 7、11 章）
 26. **Anthropic (2025).** *Code execution with MCP for efficient agents.* https://www.anthropic.com/research/code-execution-with-mcp （第 4、12 章）
-27. **Anthropic (2026).** *Demystifying evals for AI agents.* https://www.anthropic.com/research/demystifying-evals-for-ai-agents （第 10 章）
-28. **Anthropic.** *Prompt caching — Claude Platform Docs.* https://platform.claude.com/docs/en/build-with-claude/prompt-caching （第 3、11 章）
-29. **OpenAI (2025).** *A Practical Guide to Building Agents.* https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf （第 1、7、9 章）
-30. **OpenAI (2025).** *BrowseComp: a benchmark for browsing agents.* https://openai.com/index/browsecomp/ （第 10、14 章）
-31. **OpenAI (2026).** *Harness engineering: leveraging Codex in an agent-first world.* https://openai.com/index/harness-engineering/ （第 1、13 章）
-32. **OpenAI (2026).** *Unlocking the Codex Harness.* https://openai.com/index/unlocking-the-codex-harness/ （第 13 章）
-33. **OpenAI.** *Prompt caching — OpenAI API Docs.* https://developers.openai.com/api/docs/guides/prompt-caching （第 3、11 章）
-34. **Böckeler, B. / Martin Fowler (2026).** *Harness engineering for coding agent users.* https://martinfowler.com/articles/harness-engineering.html （第 1、13 章）
-35. **Chroma Research (2025-07).** *Context Rot: How Increasing Input Tokens Impacts LLM Performance.* https://www.trychroma.com/research/context-rot （第 3 章）
-36. **Ji, Y. "Peak" / Manus (2025-07).** *Context Engineering for AI Agents: Lessons from Building Manus.* https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus （第 3、5 章）
-37. **Yan, W. / Cognition (2025-06).** *Don't Build Multi-Agents.* https://cognition.com/blog/dont-build-multi-agents （第 7 章）
-38. **Willison, S. (2025-06-16).** *The lethal trifecta for AI agents: private data, untrusted content, and external communication.* https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ （第 9、14 章）
-39. **Cloudflare (2025/2026).** *Code Mode: the better way to use MCP* (https://blog.cloudflare.com/code-mode/) & *Code Mode: give agents an entire API in 1,000 tokens* (https://blog.cloudflare.com/code-mode-mcp/) （第 4、6 章）
+27. **Anthropic.** *Introducing advanced tool use for Claude.* https://www.anthropic.com/research/advanced-tool-use （第 4 章）
+28. **Anthropic.** *Programmatic tool calling — Claude Platform Docs.* https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling （第 4 章）
+29. **Anthropic (2026).** *Demystifying evals for AI agents.* https://www.anthropic.com/research/demystifying-evals-for-ai-agents （第 10 章）
+30. **Anthropic.** *Prompt caching — Claude Platform Docs.* https://platform.claude.com/docs/en/build-with-claude/prompt-caching （第 3、11 章）
+31. **OpenAI (2025).** *A Practical Guide to Building Agents.* https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf （第 1、7、9 章）
+32. **OpenAI (2025).** *BrowseComp: a benchmark for browsing agents.* https://openai.com/index/browsecomp/ （第 10、14 章）
+33. **OpenAI (2026).** *Harness engineering: leveraging Codex in an agent-first world.* https://openai.com/index/harness-engineering/ （第 1、13 章）
+34. **OpenAI (2026).** *Unlocking the Codex Harness.* https://openai.com/index/unlocking-the-codex-harness/ （第 13 章）
+35. **OpenAI.** *Prompt caching — OpenAI API Docs.* https://developers.openai.com/api/docs/guides/prompt-caching （第 3、11 章）
+36. **Böckeler, B. / Martin Fowler (2026).** *Harness engineering for coding agent users.* https://martinfowler.com/articles/harness-engineering.html （第 1、13 章）
+37. **Chroma Research (2025-07).** *Context Rot: How Increasing Input Tokens Impacts LLM Performance.* https://www.trychroma.com/research/context-rot （第 3 章）
+38. **Ji, Y. "Peak" / Manus (2025-07).** *Context Engineering for AI Agents: Lessons from Building Manus.* https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus （第 3、5 章）
+39. **Yan, W. / Cognition (2025-06).** *Don't Build Multi-Agents.* https://cognition.com/blog/dont-build-multi-agents （第 7 章）
+40. **Willison, S. (2025-06-16).** *The lethal trifecta for AI agents: private data, untrusted content, and external communication.* https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ （第 9、14 章）
+41. **Cloudflare (2025/2026).** *Code Mode: the better way to use MCP* (https://blog.cloudflare.com/code-mode/) & *Code Mode: give agents an entire API in 1,000 tokens* (https://blog.cloudflare.com/code-mode-mcp/) （第 4、6 章）
 
 ---
 
 ## B.3 开放协议、行业标准、RFC 与安全/观测规范
 
-40. **Linux Foundation — Agentic AI Foundation (AAIF).** https://aaif.io （第 4、12 章）
-41. **Model Context Protocol (MCP) Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28 （第 4、9、12 章）
-42. **Agent2Agent (A2A) Protocol Specification.** https://a2a-protocol.org/latest/ （第 12 章）
-43. **Agent Client Protocol (ACP) — Zed & JetBrains.** https://agentclientprotocol.com/get-started/introduction （第 12、13 章）
-44. **Agent-User Interaction (AG-UI) Protocol.** https://docs.ag-ui.com/introduction （第 12、14 章）
-45. **Agent Skills Open Specification (`SKILL.md`).** https://agentskills.io/specification （第 4、13 章）
-46. **`AGENTS.md` Open Standard.** https://agents.md （第 4、13 章）
-47. **OWASP GenAI Security Project (2026).** *OWASP Top 10 for Agentic Applications for 2026.* https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ （第 5、6、9 章）
-48. **OWASP Foundation.** *OWASP MCP Top 10.* https://owasp.org/projects/mcp-top-10 （第 9、12 章）
-49. **OpenTelemetry GenAI Semantic Conventions (`semantic-conventions-genai`).** https://github.com/open-telemetry/semantic-conventions-genai （第 11 章）
-50. **IETF RFC 9207.** *OAuth 2.0 Authorization Server Issuer Identification.* https://datatracker.ietf.org/doc/html/rfc9207 （第 12 章）
-51. **IETF RFC 8707.** *Resource Indicators for OAuth 2.0.* https://datatracker.ietf.org/doc/html/rfc8707 （第 12 章）
+42. **Linux Foundation — Agentic AI Foundation (AAIF).** https://aaif.io （第 4、12 章）
+43. **Model Context Protocol (MCP) Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28 （第 4、9、12 章）
+44. **Agent2Agent (A2A) Protocol Specification.** https://a2a-protocol.org/latest/ （第 12 章）
+45. **Agent Client Protocol (ACP) — Zed & JetBrains.** https://agentclientprotocol.com/get-started/introduction （第 12、13 章）
+46. **Agent-User Interaction (AG-UI) Protocol.** https://docs.ag-ui.com/introduction （第 12、14 章）
+47. **Agent Skills Open Specification (`SKILL.md`).** https://agentskills.io/specification （第 4、13 章）
+48. **`AGENTS.md` Open Standard.** https://agents.md （第 4、13 章）
+49. **OWASP GenAI Security Project (2026).** *OWASP Top 10 for Agentic Applications for 2026.* https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ （第 5、6、9 章）
+50. **OWASP Foundation.** *OWASP MCP Top 10.* https://owasp.org/projects/mcp-top-10 （第 9、12 章）
+51. **OpenTelemetry GenAI Semantic Conventions (`semantic-conventions-genai`).** https://github.com/open-telemetry/semantic-conventions-genai （第 11 章）
+52. **IETF RFC 9207.** *OAuth 2.0 Authorization Server Issuer Identification.* https://datatracker.ietf.org/doc/html/rfc9207 （第 12 章）
+53. **IETF RFC 8707.** *Resource Indicators for OAuth 2.0.* https://datatracker.ietf.org/doc/html/rfc8707 （第 12 章）
 
 ---
 
 ## B.4 框架、沙箱、持久执行与评测开源仓库
 
-52. **Anthropic Claude Agent SDK (TypeScript):** https://github.com/anthropics/claude-agent-sdk-typescript
-53. **OpenAI Agents SDK (JS/TS & Python):** https://github.com/openai/openai-agents-js & https://github.com/openai/openai-agents-python
-54. **LangGraph:** https://github.com/langchain-ai/langgraph
-55. **Mastra:** https://github.com/mastra-ai/mastra
-56. **Vercel AI SDK:** https://github.com/vercel/ai
-57. **Google Agent Development Kit (ADK):** https://github.com/google/adk-python
-58. **Pydantic AI:** https://github.com/pydantic/pydantic-ai
-59. **Firecracker MicroVM:** https://github.com/firecracker-microvm/firecracker
-60. **E2B Sandbox Runtime:** https://github.com/e2b-dev/e2b
-61. **Google gVisor:** https://github.com/gvisor/gvisor
-62. **Daytona:** https://github.com/daytonaio/daytona
-63. **Temporal & TypeScript SDK:** https://github.com/temporalio/temporal & https://github.com/temporalio/sdk-typescript
-64. **Restate:** https://github.com/restatedev/restate
-65. **DBOS TypeScript SDK:** https://github.com/dbos-inc/dbos-transact-ts
-66. **CaMeL Reference Implementation:** https://github.com/google-research/camel-prompt-injection
-67. **Terminal-Bench (Harbor Framework):** https://github.com/harbor-framework/terminal-bench
-68. **Langfuse:** https://github.com/langfuse/langfuse
-69. **Arize Phoenix:** https://github.com/Arize-ai/phoenix
-70. **Microsoft Playwright MCP:** https://github.com/microsoft/playwright-mcp
-71. **Microsoft FreeHand:** https://github.com/microsoft/FreeHand
-72. **SWE-agent mini-swe-agent:** https://github.com/SWE-agent/mini-swe-agent
-73. **Pi Coding Agent (`earendil-works/pi`):** https://github.com/earendil-works/pi
-74. **T3 Code (`pingdotgg/t3code`):** https://github.com/pingdotgg/t3code
-75. **Microsoft OmniParser:** https://github.com/microsoft/OmniParser
-76. **Microsoft Set-of-Mark (SoM):** https://github.com/microsoft/SoM
-77. **Cloudflare Workflows Docs:** https://developers.cloudflare.com/workflows/
-78. **Temporal LangGraph Integration Docs:** https://docs.temporal.io/develop/python/integrations/langgraph
-79. **Modal Sandbox Security & Isolation Docs:** https://modal.com/docs/guide/sandbox-security-and-isolation
+54. **Anthropic Claude Agent SDK (TypeScript):** https://github.com/anthropics/claude-agent-sdk-typescript
+55. **OpenAI Agents SDK (JS/TS & Python):** https://github.com/openai/openai-agents-js & https://github.com/openai/openai-agents-python
+56. **LangGraph:** https://github.com/langchain-ai/langgraph
+57. **Mastra:** https://github.com/mastra-ai/mastra
+58. **Vercel AI SDK:** https://github.com/vercel/ai
+59. **Google Agent Development Kit (ADK):** https://github.com/google/adk-python
+60. **Pydantic AI:** https://github.com/pydantic/pydantic-ai
+61. **Firecracker MicroVM:** https://github.com/firecracker-microvm/firecracker
+62. **E2B Sandbox Runtime:** https://github.com/e2b-dev/e2b
+63. **Google gVisor:** https://github.com/gvisor/gvisor
+64. **Daytona:** https://github.com/daytonaio/daytona
+65. **Temporal & TypeScript SDK:** https://github.com/temporalio/temporal & https://github.com/temporalio/sdk-typescript
+66. **Restate:** https://github.com/restatedev/restate
+67. **DBOS TypeScript SDK:** https://github.com/dbos-inc/dbos-transact-ts
+68. **CaMeL Reference Implementation:** https://github.com/google-research/camel-prompt-injection
+69. **Terminal-Bench (Harbor Framework):** https://github.com/harbor-framework/terminal-bench
+70. **Langfuse:** https://github.com/langfuse/langfuse
+71. **Arize Phoenix:** https://github.com/Arize-ai/phoenix
+72. **Microsoft Playwright MCP:** https://github.com/microsoft/playwright-mcp
+73. **Microsoft FreeHand:** https://github.com/microsoft/FreeHand
+74. **SWE-agent mini-swe-agent:** https://github.com/SWE-agent/mini-swe-agent
+75. **Pi Coding Agent (`earendil-works/pi`):** https://github.com/earendil-works/pi
+76. **T3 Code (`pingdotgg/t3code`):** https://github.com/pingdotgg/t3code
+77. **Microsoft OmniParser:** https://github.com/microsoft/OmniParser
+78. **Microsoft Set-of-Mark (SoM):** https://github.com/microsoft/SoM
+79. **Cloudflare Workflows Docs:** https://developers.cloudflare.com/workflows/
+80. **Temporal LangGraph Integration Docs:** https://docs.temporal.io/develop/python/integrations/langgraph
+81. **Modal Sandbox Security & Isolation Docs:** https://modal.com/docs/guide/sandbox-security-and-isolation
+82. **Daniel Miessler LifeOS (原 PAI / Personal AI Infrastructure):** https://github.com/danielmiessler/LifeOS

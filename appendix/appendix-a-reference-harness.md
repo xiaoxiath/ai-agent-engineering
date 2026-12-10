@@ -34,6 +34,7 @@ code-examples/
 │   │   └── compactor.ts            # 第 3 章：Tier 1 工具输出裁剪 + Tier 2 结构化交接压缩
 │   ├── tools/
 │   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 延迟发现
+│   │   ├── ptc-runner.ts           # 第 4 章：PTC（Programmatic Tool Calling）allowedCallers 闸门与旁路上下文
 │   │   └── workspace-tools.ts      # 第 4/13 章：路径防逃逸的 read_file / edit_file / grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
@@ -63,7 +64,7 @@ code-examples/
 │   └── examples/
 │       ├── coding-agent-demo.ts    # 第 13 章：Coding Agent 端到端自动修复与测试闭环
 │       └── enterprise-agent-demo.ts# 第 14 章：企业退款 Agent HITL 审批中断与幂等恢复
-└── tests/                          # 5 个测试文件，共 20 项单元与集成测试
+└── tests/                          # 5 个测试文件，共 21 项单元与集成测试
 ```
 
 ---
@@ -77,7 +78,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 20 项自动化测试
+# 2. 编译并执行全部 21 项自动化测试
 npm test
 
 # 3. 单独运行两个端到端生产案例演示

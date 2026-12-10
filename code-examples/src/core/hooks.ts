@@ -1,0 +1,85 @@
+/**
+ * Extension Hook Pipeline (Ch02).
+ * Keeps the core Agent Loop thin by delegating cross-cutting policies
+ * (security gates, output truncation, telemetry, approval interrupts)
+ * to composable lifecycle hooks—mirroring Claude Agent SDK & Pi extensions.
+ */
+
+import type { Message, ToolCall, ToolResult } from "./types.js";
+
+export type PreToolDecision =
+  | { readonly action: "allow"; readonly modifiedArgs?: Record<string, unknown> }
+  | { readonly action: "deny"; readonly reason: string }
+  | { readonly action: "ask_human"; readonly reason: string };
+
+export interface HarnessHooks {
+  /** Called before invoking a tool. Can inspect, mutate args, deny, or pause for HITL. */
+  preToolUse?(ctx: {
+    sessionId: string;
+    step: number;
+    toolCall: ToolCall;
+    messages: readonly Message[];
+  }): Promise<PreToolDecision> | PreToolDecision;
+
+  /** Called after a tool executes. Can sanitize, truncate, or annotate the result. */
+  postToolUse?(ctx: {
+    sessionId: string;
+    step: number;
+    toolCall: ToolCall;
+    result: ToolResult;
+    durationMs: number;
+  }): Promise<ToolResult> | ToolResult;
+
+  /** Called right before each model request. Can trigger compaction or check budgets. */
+  beforeModelCall?(ctx: {
+    sessionId: string;
+    step: number;
+    messages: readonly Message[];
+  }): Promise<{ readonly abortReason?: string; readonly messages?: readonly Message[] }> | {
+    readonly abortReason?: string;
+    readonly messages?: readonly Message[];
+  };
+}
+
+/** Composes multiple hook implementations in registration order. */
+export function composeHooks(...hookList: readonly HarnessHooks[]): HarnessHooks {
+  return {
+    async preToolUse(ctx) {
+      let currentArgs = ctx.toolCall.arguments;
+      for (const h of hookList) {
+        if (!h.preToolUse) continue;
+        const decision = await h.preToolUse({
+          ...ctx,
+          toolCall: { ...ctx.toolCall, arguments: currentArgs },
+        });
+        if (decision.action !== "allow") {
+          return decision;
+        }
+        if (decision.modifiedArgs) {
+          currentArgs = decision.modifiedArgs;
+        }
+      }
+      return { action: "allow", modifiedArgs: currentArgs };
+    },
+
+    async postToolUse(ctx) {
+      let currentResult = ctx.result;
+      for (const h of hookList) {
+        if (!h.postToolUse) continue;
+        currentResult = await h.postToolUse({ ...ctx, result: currentResult });
+      }
+      return currentResult;
+    },
+
+    async beforeModelCall(ctx) {
+      let currentMessages = ctx.messages;
+      for (const h of hookList) {
+        if (!h.beforeModelCall) continue;
+        const out = await h.beforeModelCall({ ...ctx, messages: currentMessages });
+        if (out.abortReason) return out;
+        if (out.messages) currentMessages = out.messages;
+      }
+      return { messages: currentMessages };
+    },
+  };
+}

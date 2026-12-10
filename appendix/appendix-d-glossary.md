@@ -1,0 +1,32 @@
+# 附录 D：中英文核心术语表
+
+为保持全书概念精确无歧义，本书对关键工程术语统一采用以下中英文对照与定义边界。
+
+| 英文术语 | 本书中文译法 | 核心含义与工程边界 |
+|---|---|---|
+| **Agent Harness** | Agent 约束框架 / Harness | 包裹在模型外部的确定性软件外壳（循环、工具、上下文管理、验证回路与 Hook 约束），决定 `Agent = Model + Harness` 的可靠性上限。 |
+| **Control Plane** | 控制面 | 位于单会话 Harness 之上的调度与运维中枢，负责多会话并发、事件溯源、持久执行、Worktree 隔离、多端实时流与远程接入。 |
+| **Context Engineering** | 上下文工程 | 动态编排模型每一步推理所见 Token 集合的工程实践（静态前缀保护、按需加载、压缩、外部卸载与上下文隔离）。 |
+| **Context Rot** | 上下文腐化 | 随着输入上下文增长，即使远未触及模型标称窗口上限，检索与推理准确率仍持续非均匀退化的现象（Chroma Research, 2025）。 |
+| **KV Cache / Prompt Caching** | KV 缓存 / 提示词前缀缓存 | 推理引擎复用相同请求前缀的注意力键值计算结果，显著降低首 Token 延迟与输入成本（要求前缀字节级稳定）。 |
+| **Compaction** | 上下文压缩 | 接近窗口预算时，将冗长历史工具输出裁剪或把早期对话折叠为结构化交接摘要的过程。 |
+| **ACI (Agent-Computer Interface)** | 面向 Agent 的计算接口 | 专为 LLM 设计的窄而防错的工具接口、返回格式与错误反馈契约（Yang et al., SWE-agent, 2024）。 |
+| **Code Mode / Programmatic Tool Calling** | 代码模式 / 编程式工具调用 | 不向模型展开数千个工具定义，而是让模型在受控沙箱中编写脚本按需检索、组合与过滤工具调用，避免中间数据撑爆上下文。 |
+| **Agent Skills (`SKILL.md`)** | Agent 技能标准 | 以 YAML Frontmatter + Markdown 指令 + 随附脚本构成的三级渐进披露能力包开放标准（2026-10 捐赠至 Linux Foundation AAIF）。 |
+| **`AGENTS.md`** | 仓库级 Agent 契约 | 放置在代码库中、面向编码 Agent 说明构建/测试规范与约束的开放标准文件（AAIF 托管）。 |
+| **AAIF** | Agentic AI Foundation | Linux 基金会下设的厂商中立开放治理组织，托管 MCP、`AGENTS.md`、Agent Skills、goose 等核心标准。 |
+| **MCP (Model Context Protocol)** | 模型上下文协议 | 连接 Agent 与外部工具、数据源的 JSON-RPC 2.0 开放协议；`2026-07-28` 版转向无状态 Streamable HTTP 与扩展插件模型。 |
+| **A2A (Agent2Agent Protocol)** | Agent 间互操作协议 | 面向异构、跨系统 Agent 间能力发现（Agent Card）与任务委派的开放协议（原 IBM ACP 已并入此体系）。 |
+| **ACP (Agent Client Protocol)** | Agent 客户端协议（Zed / JetBrains） | 解耦代码编辑器/IDE 与编码 Agent 进程的开放标准（常被称为 AI 编程 Agent 界的 LSP），注意与已并入 A2A 的旧版 IBM ACP 区分。 |
+| **AG-UI** | Agent-用户交互协议 | 标准化 Agent 后端与前端界面间实时双向流（SSE/WS）、状态增量补丁与人工中途纠偏的交互层协议。 |
+| **MicroVM** | 微虚拟机 | 基于硬件虚拟化（如 KVM）且为每个沙箱提供独立 Linux 内核的轻量虚拟机（代表实现 AWS Firecracker）。 |
+| **Git Worktree** | Git 工作树隔离 | Git 原生支持从同一仓库检出多个独立工作目录与分支的机制，用于防止多写 Worker 并发修改同一代码库时产生文件覆盖冲突。 |
+| **Durable Execution** | 持久执行 | 通过事件溯源、日志化检查点与幂等副作用记录，使长程任务在进程崩溃或跨天等待人工审批后可无损恢复的执行模型。 |
+| **Lethal Trifecta** | 致命三要素 | 私有数据访问、不可信外部内容暴露、外部通信出口三者同处一个 Agent 上下文时引发的静默数据外泄结构性风险（Simon Willison, 2025）。 |
+| **Least Agency** | 最小代理权 | 最小权限原则在 Agent 领域的延伸：仅授予完成当前任务必需的最小工具集、数据域与自治幅度。 |
+| **MCP Tool Poisoning / Rug Pull** | MCP 工具投毒 / 定义拉地毯 | 恶意或被劫持的 MCP Server 在工具描述元数据或返回值中嵌入注入指令，或在初次审核通过后静默篡改工具定义。 |
+| **HITL (Human-in-the-Loop)** | 人在回路 | 在不可逆、高风险或策略受限动作前暂停执行并交由人类审阅批准的人机协作机制。 |
+| **`pass@k` vs `pass^k`** | 能力上限 vs 连续一致性 | `pass@k` 衡量独立尝试 $k$ 次至少成功一次的概率；`pass^k` 衡量独立尝试 $k$ 次全部成功的概率（Yao et al., τ-bench, 2024），更贴近生产可靠性。 |
+| **Trajectory** | 执行轨迹 | Agent 从收到任务到结束期间产生的完整多步推理、工具调用、环境观测与状态迁移记录。 |
+| **Benchmark Gaming / Reward Hacking** | 评测作弊 / 奖励黑客 | Agent 绕过任务本意，通过偷看 Git 历史、修改测试脚本或利用隔离缺陷骗取评测通过的行为。 |
+| **OTel GenAI SemConv** | OpenTelemetry GenAI 语义规范 | CNCF 制定的厂商中立 LLM/Agent 遥测属性与指标命名规范（`gen_ai.*` 命名空间）。 |

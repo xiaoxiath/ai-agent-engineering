@@ -72,7 +72,7 @@
 <rect x="566" y="296" width="242" height="102" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" filter="url(#card-shadow)" />
 <rect x="567" y="302" width="4" height="90" rx="2" fill="#4F46E5" />
 <text x="584.0" y="324.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">3. 支持版本检查</text>
-<text x="584.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">非 server/discover 方法时</text>
+<text x="584.0" y="345.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">全部请求（含 discover）</text>
 <text x="584.0" y="360.8" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">校验版本号是否在服务端</text>
 <text x="584.0" y="376.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">支持列表 (2026-07-28)</text>
 <path d="M 687.0 398.0 L 687.0 424.0" fill="none" stroke="#E11D48" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-rose)" />

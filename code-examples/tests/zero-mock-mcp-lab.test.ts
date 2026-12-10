@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { RegisteredTool } from "../src/core/types.js";
 import {
   createMcpRemoteTool,
   isAllowedLoopbackHostHeader,
@@ -30,32 +31,127 @@ import { createPolicyHook } from "../src/security/policy-engine.js";
 
 const execFileAsync = promisify(execFile);
 
-test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, strict envelope, Host/Origin, and clean 413 close", async () => {
+test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, resultType, x-mcp-header, Host/Origin, and clean 413 close", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "mcp-http-sec-"));
   const stateDir = path.join(dir, "state");
   await mkdir(stateDir, { recursive: true });
   await writeFile(path.join(dir, "sample.tmp"), "temp-bytes", "utf8");
 
+  const regionTool: RegisteredTool = {
+    definition: {
+      name: "regional_ping",
+      description: "Tool declaring x-mcp-header parameter mirroring",
+      parameters: {
+        type: "object",
+        properties: {
+          region: {
+            type: "string",
+            description: "Target region",
+            ...({ "x-mcp-header": "Region" } as Record<string, unknown>),
+          },
+        },
+        required: ["region"],
+      },
+      sideEffect: "read_only",
+    },
+    async execute(args) {
+      return { output: `region=${String(args.region)}` };
+    },
+  };
+
   const server = await startMcpHttpServer({
     serverName: "test-hygiene",
     serverVersion: "1.0.0",
     maxBodyBytes: 512,
-    tools: createWorkspaceHygieneTools({ workspaceRoot: dir, stateDir }),
+    tools: [...createWorkspaceHygieneTools({ workspaceRoot: dir, stateDir }), regionTool],
   });
 
   try {
     const client = new StatelessMcpHttpClient(server.url);
 
-    // 1. Valid server/discover and tools/list over real loopback HTTP
+    // 1. Valid server/discover and tools/list over real loopback HTTP + wire `resultType: "complete"`
     const disc = await client.discover();
     assert.deepEqual(disc.supportedVersions, [MCP_PROTOCOL_VERSION]);
     assert.equal(disc.serverInfo?.name, "test-hygiene");
 
+    const rawList = await client.rawPost(
+      {
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/list",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+      {
+        "mcp-method": "tools/list",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+      }
+    );
+    assert.equal(rawList.status, 200);
+    assert.equal((rawList.body.result as { resultType?: string }).resultType, "complete");
+
     const tools = await client.listTools();
     assert.deepEqual(
       tools.map((t) => t.name),
-      ["audit_workspace", "stage_for_cleanup"]
+      ["audit_workspace", "regional_ping", "stage_for_cleanup"]
     );
+
+    // 1b. `x-mcp-header` -> `Mcp-Param-Region` auto-mirroring by client & `-32020` server validation
+    const regionalOk = await client.callTool("regional_ping", { region: "us-west1" });
+    assert.equal(regionalOk.isError, false);
+    assert.equal(regionalOk.output, "region=us-west1");
+
+    const missingParamHdr = await client.rawPost(
+      {
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: {
+          name: "regional_ping",
+          arguments: { region: "us-west1" },
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+      {
+        "mcp-method": "tools/call",
+        "mcp-name": "regional_ping",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+      }
+    );
+    assert.equal(missingParamHdr.status, 400);
+    assert.equal((missingParamHdr.body.error as { code: number }).code, -32020);
+
+    const extraParamHdr = await client.rawPost(
+      {
+        jsonrpc: "2.0",
+        id: 103,
+        method: "tools/call",
+        params: {
+          name: "regional_ping",
+          arguments: { region: "us-west1" },
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      },
+      {
+        "mcp-method": "tools/call",
+        "mcp-name": "regional_ping",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION,
+        "mcp-param-region": "us-west1",
+        "mcp-param-spoof": "evil",
+      }
+    );
+    assert.equal(extraParamHdr.status, 400);
+    assert.equal((extraParamHdr.body.error as { code: number }).code, -32020);
 
     // 2. Missing Mcp-Method header -> HTTP 400 + JSON-RPC -32020
     const missingMethod = await client.rawPost(
@@ -160,7 +256,7 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, strict envelop
 
     for (let i = 0; i < 4; i++) {
       const followUp = await client.listTools();
-      assert.equal(followUp.length, 2);
+      assert.equal(followUp.length, 3);
     }
   } finally {
     await server.close();
@@ -168,9 +264,7 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, strict envelop
   }
 });
 
-test("Zero-Mock HTTP MCP Client: sends Accept + clientCapabilities and parses SSE text/event-stream responses", async () => {
-  // Strict MCP server requiring `Accept: application/json, text/event-stream` and
-  // `_meta["io.modelcontextprotocol/clientCapabilities"]`, responding via SSE `text/event-stream`.
+test("Zero-Mock HTTP MCP Client: sends Accept + clientCapabilities and parses LF/CRLF/standalone-CR SSE responses", async () => {
   const strictServer = http.createServer(async (req, res) => {
     const accept = String(req.headers.accept ?? "");
     if (!accept.includes("application/json") || !accept.includes("text/event-stream")) {
@@ -200,23 +294,30 @@ test("Zero-Mock HTTP MCP Client: sends Accept + clientCapabilities and parses SS
 
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
     const progress = JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } });
-    const reply =
-      body.method === "server/discover"
-        ? {
-            jsonrpc: "2.0",
-            id: body.id,
-            result: {
-              supportedVersions: [MCP_PROTOCOL_VERSION],
-              capabilities: { tools: { listChanged: false } },
-              _meta: { "io.modelcontextprotocol/serverInfo": { name: "strict-sse", version: "1.0.0" } },
-            },
-          }
-        : {
-            jsonrpc: "2.0",
-            id: body.id,
-            result: { tools: [{ name: "sse_tool", description: "ok", inputSchema: { type: "object", properties: {} } }] },
-          };
-    res.end(`event: message\ndata: ${progress}\n\nevent: message\ndata: ${JSON.stringify(reply)}\n\n`);
+    if (body.method === "server/discover") {
+      // Deliberately emit standalone CR (`\r`) SSE line endings per WHATWG SSE spec
+      const reply = {
+        jsonrpc: "2.0",
+        id: body.id,
+        result: {
+          supportedVersions: [MCP_PROTOCOL_VERSION],
+          capabilities: { tools: { listChanged: false } },
+          _meta: { "io.modelcontextprotocol/serverInfo": { name: "strict-sse", version: "1.0.0" } },
+        },
+      };
+      res.end(`event: message\rdata: ${progress}\r\revent: message\rdata: ${JSON.stringify(reply)}\r\r`);
+      return;
+    }
+
+    const reply = {
+      jsonrpc: "2.0",
+      id: body.id,
+      result: {
+        resultType: "complete",
+        tools: [{ name: "sse_tool", description: "ok", inputSchema: { type: "object", properties: {} } }],
+      },
+    };
+    res.end(`event: message\r\ndata: ${progress}\r\n\r\nevent: message\r\ndata: ${JSON.stringify(reply)}\r\n\r\n`);
   });
 
   await new Promise<void>((resolve) => strictServer.listen(0, "127.0.0.1", () => resolve()));
@@ -255,7 +356,7 @@ test("Zero-Mock Local Hygiene MCP Lab: real HTTP restart, tool pinning, approval
   assert.ok(res.storedEvents >= 10);
 });
 
-test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./report.log refs, cross-workspace collisions & crash recovery", async () => {
+test("Zero-Mock Hygiene Guards: symlinked _to-clean, root+space static refs, cross-instance lock, link/unlink & intent-mismatch recovery", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "mcp-hygiene-guards-"));
   const wsA = path.join(dir, "wsA");
   const wsB = path.join(dir, "wsB");
@@ -263,20 +364,26 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
   const sharedStateDir = path.join(dir, "shared-state");
 
   await mkdir(path.join(wsA, "cache", "nested"), { recursive: true });
+  await mkdir(path.join(wsA, "scripts"), { recursive: true });
   await mkdir(path.join(wsB, "cache"), { recursive: true });
   await mkdir(outsideTarget, { recursive: true });
   await mkdir(sharedStateDir, { recursive: true });
 
-  // Root-level static reference `./report.log` in package.json MUST be protected
+  // Script in `scripts/start.sh` references `./report.log` AND `"./my report.log"`.
+  // Even when `scripts/report.log` ALSO exists, BOTH `scripts/report.log` AND root `report.log` MUST be protected!
   await writeFile(
-    path.join(wsA, "package.json"),
-    JSON.stringify({ name: "ws-a", scripts: { check: "cat ./report.log" } }),
+    path.join(wsA, "scripts", "start.sh"),
+    'cat ./report.log\ncat "./my report.log"\n',
     "utf8"
   );
+  await writeFile(path.join(wsA, "scripts", "report.log"), "script-dir-log\n", "utf8");
   await writeFile(path.join(wsA, "report.log"), "critical-root-log\n", "utf8");
+  await writeFile(path.join(wsA, "my report.log"), "space-named-log\n", "utf8");
   await writeFile(path.join(wsA, "cache", "nested", "a.tmp"), "payload-a", "utf8");
   await writeFile(path.join(wsA, "cache", "task.log"), "wsA-log", "utf8");
   await writeFile(path.join(wsB, "cache", "task.log"), "wsB-log", "utf8");
+  await writeFile(path.join(wsB, "cache", "conc1.tmp"), "conc-1", "utf8");
+  await writeFile(path.join(wsB, "cache", "conc2.tmp"), "conc-2", "utf8");
 
   // Pre-create a symlinked parent inside `_to-clean/cache` pointing OUTSIDE wsA!
   await mkdir(path.join(wsA, "_to-clean"), { recursive: true });
@@ -292,15 +399,24 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
     serverVersion: "1.0.0",
     tools: createWorkspaceHygieneTools({ workspaceRoot: wsB, stateDir: sharedStateDir }),
   });
+  // Second independent tool instance pointing at the SAME `(wsB, sharedStateDir)`
+  const serverB2 = await startMcpHttpServer({
+    serverName: "guard-b2",
+    serverVersion: "1.0.0",
+    tools: createWorkspaceHygieneTools({ workspaceRoot: wsB, stateDir: sharedStateDir }),
+  });
 
   try {
     const clientA = new StatelessMcpHttpClient(serverA.url);
     const clientB = new StatelessMcpHttpClient(serverB.url);
+    const clientB2 = new StatelessMcpHttpClient(serverB2.url);
 
-    // 1. Root `./report.log` is detected as protected and refused by stage_for_cleanup
+    // 1. Both root `report.log`, `scripts/report.log`, and space-named `my report.log` MUST be protected
     const audit = await collectWorkspaceData(wsA);
-    const reportEntry = audit.entries.find((e) => e.path === "report.log");
-    assert.equal(reportEntry?.category, "protected");
+    assert.equal(audit.entries.find((e) => e.path === "report.log")?.category, "protected");
+    assert.equal(audit.entries.find((e) => e.path === "scripts/report.log")?.category, "protected");
+    assert.equal(audit.entries.find((e) => e.path === "my report.log")?.category, "protected");
+
     const refuseRoot = await clientA.callTool("stage_for_cleanup", {
       path: "report.log",
       operationId: "op-root-ref",
@@ -323,8 +439,6 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
       escapedSubdirCreated = false;
     }
     assert.equal(escapedSubdirCreated, false, "MUST NOT create directories through symlinked _to-clean parent");
-
-    // Remove the adversarial symlink so normal wsA staging works
     await rm(path.join(wsA, "_to-clean", "cache"));
 
     // 3. Cross-workspace isolation + unique operationId + conflict rejection
@@ -334,7 +448,6 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
     });
     assert.equal(stageA.isError, false);
 
-    // wsB sharing the SAME stateDir & SAME operationId MUST actually stage wsB's file!
     const stageB = await clientB.callTool("stage_for_cleanup", {
       path: "cache/task.log",
       operationId: "op-shared-name-1",
@@ -342,7 +455,6 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
     assert.equal(stageB.isError, false);
     assert.equal(await readFile(path.join(wsB, "_to-clean", "cache", "task.log"), "utf8"), "wsB-log");
 
-    // Reusing wsA's committed operationId for a DIFFERENT path MUST return IDEMPOTENCY_CONFLICT
     const conflict = await clientA.callTool("stage_for_cleanup", {
       path: "cache/nested/a.tmp",
       operationId: "op-shared-name-1",
@@ -350,11 +462,45 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
     assert.equal(conflict.isError, true);
     assert.match(conflict.output, /IDEMPOTENCY_CONFLICT/);
 
-    // 4. Write-ahead intent crash recovery:
-    // Simulate a crash after intent was persisted and file moved to `_to-clean/`, before receipt saved.
+    // 4. Cross-instance concurrent staging against the SAME `(wsB, sharedStateDir)` preserves BOTH receipts!
+    const [conc1, conc2] = await Promise.all([
+      clientB.callTool("stage_for_cleanup", { path: "cache/conc1.tmp", operationId: "op-conc-1" }),
+      clientB2.callTool("stage_for_cleanup", { path: "cache/conc2.tmp", operationId: "op-conc-2" }),
+    ]);
+    assert.equal(conc1.isError, false);
+    assert.equal(conc2.isError, false);
+    const replay1 = await clientB2.callTool("stage_for_cleanup", { path: "cache/conc1.tmp", operationId: "op-conc-1" });
+    const replay2 = await clientB.callTool("stage_for_cleanup", { path: "cache/conc2.tmp", operationId: "op-conc-2" });
+    assert.equal(replay1.isError, false);
+    assert.equal(replay2.isError, false);
+
+    // 5. Root-safe non-writable stateDir check (regular file path -> ENOTDIR even if CI runs as root)
+    const badStateFile = path.join(dir, "not-a-dir");
+    await writeFile(badStateFile, "file", "utf8");
+    await writeFile(path.join(wsB, "cache", "enotdir.tmp"), "stay-put", "utf8");
+    const badStateSrv = await startMcpHttpServer({
+      serverName: "bad-state",
+      serverVersion: "1.0.0",
+      tools: createWorkspaceHygieneTools({ workspaceRoot: wsB, stateDir: badStateFile }),
+    });
+    try {
+      const badClient = new StatelessMcpHttpClient(badStateSrv.url);
+      const failRes = await badClient.callTool("stage_for_cleanup", {
+        path: "cache/enotdir.tmp",
+        operationId: "op-enotdir",
+      });
+      assert.equal(failRes.isError, true);
+      assert.equal(await readFile(path.join(wsB, "cache", "enotdir.tmp"), "utf8"), "stay-put");
+    } finally {
+      await badStateSrv.close();
+    }
+
+    // 6. Crash recovery windows: (a) between link() and unlink(), (b) intent saved then source replaced
     const crashStateDir = path.join(dir, "crash-state");
     await mkdir(crashStateDir, { recursive: true });
-    await writeFile(path.join(wsB, "cache", "recover.tmp"), "recover-payload", "utf8");
+    await writeFile(path.join(wsB, "cache", "halfmove.tmp"), "halfmove-bytes", "utf8");
+    await writeFile(path.join(wsB, "cache", "mutated.tmp"), "original-bytes", "utf8");
+
     const crashServer = await startMcpHttpServer({
       serverName: "crash-test",
       serverVersion: "1.0.0",
@@ -362,28 +508,20 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
     });
     try {
       const crashClient = new StatelessMcpHttpClient(crashServer.url);
-      // Read-only stateDir aborts BEFORE moving the file (no orphaned move!)
-      await chmod(crashStateDir, 0o555);
-      const roFail = await crashClient.callTool("stage_for_cleanup", {
-        path: "cache/recover.tmp",
-        operationId: "op-ro-abort",
-      });
-      assert.equal(roFail.isError, true);
-      await chmod(crashStateDir, 0o755);
-      // Source file MUST still be intact!
-      assert.equal(await readFile(path.join(wsB, "cache", "recover.tmp"), "utf8"), "recover-payload");
 
-      // Now stage cleanly, then delete ONLY the receipt key from checkpoint to simulate crash between move & receipt save
-      const okStage = await crashClient.callTool("stage_for_cleanup", {
-        path: "cache/recover.tmp",
-        operationId: "op-crash-recover",
+      // Stage halfmove.tmp, then recreate source as hard-link to staged dest AND remove receipt -> simulates crash right between link() and unlink()
+      const stagedOk = await crashClient.callTool("stage_for_cleanup", {
+        path: "cache/halfmove.tmp",
+        operationId: "op-halfmove",
       });
-      assert.equal(okStage.isError, false);
+      assert.equal(stagedOk.isError, false);
 
-      // Strip the receipt from disk while leaving the write-ahead intent intact
+      const srcHalf = path.join(wsB, "cache", "halfmove.tmp");
+      const dstHalf = path.join(wsB, "_to-clean", "cache", "halfmove.tmp");
+      await link(dstHalf, srcHalf);
+
       const store = new FileCheckpointStore(crashStateDir);
-      const cpFiles = await (await import("node:fs/promises")).readdir(crashStateDir);
-      const cpFile = cpFiles.find((f) => f.endsWith(".checkpoint.json"))!;
+      const cpFile = (await readdir(crashStateDir)).find((f) => f.endsWith(".checkpoint.json"))!;
       const cpRaw = JSON.parse(await readFile(path.join(crashStateDir, cpFile), "utf8")) as {
         sessionId: string;
         status: "running";
@@ -391,30 +529,65 @@ test("Zero-Mock Hygiene Guards: blocks symlinked _to-clean pre-creation, root ./
         completedEffects: Record<string, { output: string }>;
         updatedAt: string;
       };
-      delete cpRaw.completedEffects["receipt:op-crash-recover"];
+      delete cpRaw.completedEffects["receipt:op-halfmove"];
+      // Also inject a pending intent for `cache/mutated.tmp` (with original hash) and replace file on disk
+      const origHash = (await import("node:crypto"))
+        .createHash("sha256")
+        .update("original-bytes")
+        .digest("hex");
+      cpRaw.completedEffects["intent:op-mutated"] = {
+        output: JSON.stringify({
+          kind: "pending_stage_intent",
+          workspaceRoot: await (await import("node:fs/promises")).realpath(wsB),
+          operationId: "op-mutated",
+          relPosix: "cache/mutated.tmp",
+          sourceSha256: origHash,
+          bytes: 14,
+          destRel: "_to-clean/cache/mutated.tmp",
+        }),
+      };
       await store.save(cpRaw);
+      await writeFile(path.join(wsB, "cache", "mutated.tmp"), "REPLACED-NEW-CONTENT", "utf8");
 
-      // Retrying the same operationId MUST reconcile against the staged file hash and succeed with recovered:true
-      const recovered = await crashClient.callTool("stage_for_cleanup", {
-        path: "cache/recover.tmp",
-        operationId: "op-crash-recover",
+      // (a) Retry of `op-halfmove` MUST unlink duplicate source, backfill receipt, and return recovered:true
+      const recHalf = await crashClient.callTool("stage_for_cleanup", {
+        path: "cache/halfmove.tmp",
+        operationId: "op-halfmove",
       });
-      assert.equal(recovered.isError, false);
-      const recObj = JSON.parse(recovered.output) as { staged: boolean; recovered?: boolean };
-      assert.equal(recObj.staged, true);
-      assert.equal(recObj.recovered, true);
+      assert.equal(recHalf.isError, false);
+      assert.equal((JSON.parse(recHalf.output) as { recovered?: boolean }).recovered, true);
+      let srcStillThere = false;
+      try {
+        await lstat(srcHalf);
+        srcStillThere = true;
+      } catch {
+        srcStillThere = false;
+      }
+      assert.equal(srcStillThere, false);
+
+      // (b) Retry of `op-mutated` MUST refuse to move replaced content (`[INTENT_SOURCE_MISMATCH]`)
+      const recMutated = await crashClient.callTool("stage_for_cleanup", {
+        path: "cache/mutated.tmp",
+        operationId: "op-mutated",
+      });
+      assert.equal(recMutated.isError, true);
+      assert.match(recMutated.output, /INTENT_SOURCE_MISMATCH/);
+      assert.equal(
+        await readFile(path.join(wsB, "cache", "mutated.tmp"), "utf8"),
+        "REPLACED-NEW-CONTENT"
+      );
     } finally {
-      await chmod(crashStateDir, 0o755).catch(() => {});
       await crashServer.close();
     }
   } finally {
     await serverA.close();
     await serverB.close();
+    await serverB2.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforces single-use server approval grants", async () => {
+test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, enforces single-use grants & supports post-intent crash retry", async () => {
   assert.throws(() => parseCliArgs(["--porrt", "3877"]), /Unknown CLI option/);
   assert.throws(() => parseCliArgs(["--port"]), /requires a value/);
   assert.throws(() => parseCliArgs(["--enable-staging"]), /requires --approval-grants/);
@@ -427,6 +600,7 @@ test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforce
   await mkdir(stateDir, { recursive: true });
   await writeFile(path.join(ws, "cache", "one.tmp"), "one", "utf8");
   await writeFile(path.join(ws, "cache", "two.tmp"), "two", "utf8");
+  await writeFile(path.join(ws, "cache", "retry-after-intent.tmp"), "intent-retry-body", "utf8");
 
   // Default CLI toolset is strictly read-only (`audit_workspace` only)
   const roTools = createWorkspaceHygieneTools({
@@ -439,7 +613,6 @@ test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforce
     ["audit_workspace"]
   );
 
-  // Server-side bound single-use approval grants
   await writeFile(
     grantsPath,
     JSON.stringify([
@@ -448,6 +621,12 @@ test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforce
         path: "cache/one.tmp",
         operationId: "op-cli-1",
         approvalToken: "secret-single-use-token-1",
+      },
+      {
+        workspaceRoot: ws,
+        path: "cache/retry-after-intent.tmp",
+        operationId: "op-cli-crash",
+        approvalToken: "secret-crash-retry-token",
       },
     ]),
     "utf8"
@@ -466,6 +645,7 @@ test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforce
 
   try {
     const client = new StatelessMcpHttpClient(server.url);
+
     // Missing token -> refused fail-closed on server side
     const noToken = await client.callTool("stage_for_cleanup", {
       path: "cache/one.tmp",
@@ -500,6 +680,85 @@ test("Zero-Mock CLI Security: rejects bad flags, defaults read-only, and enforce
     });
     assert.equal(reused.isError, true);
     assert.match(reused.output, /SERVER_APPROVAL_REQUIRED/);
+
+    // Simulate CLI crash AFTER approval consumed + intent persisted, BEFORE link():
+    // Seed consumed grant + pending intent (with approvalTokenHash) while file is still in source
+    const verifier = createFileBackedApprovalVerifier(grantsPath, stateDir);
+    const canonicalWs = await (await import("node:fs/promises")).realpath(ws);
+    const consumedOk = await verifier({
+      workspaceRoot: canonicalWs,
+      path: "cache/retry-after-intent.tmp",
+      operationId: "op-cli-crash",
+      approvalToken: "secret-crash-retry-token",
+    });
+    assert.equal(consumedOk, true);
+
+    const cryptoMod = await import("node:crypto");
+    const store = new FileCheckpointStore(stateDir);
+    const wsSessId = `mcp-hygiene:${cryptoMod.createHash("sha256").update(canonicalWs).digest("hex").slice(0, 24)}`;
+    const cp = (await store.load(wsSessId))!;
+    await store.save({
+      ...cp,
+      completedEffects: {
+        ...cp.completedEffects,
+        "intent:op-cli-crash": {
+          output: JSON.stringify({
+            kind: "pending_stage_intent",
+            workspaceRoot: canonicalWs,
+            operationId: "op-cli-crash",
+            relPosix: "cache/retry-after-intent.tmp",
+            sourceSha256: cryptoMod.createHash("sha256").update("intent-retry-body").digest("hex"),
+            bytes: 17,
+            destRel: "_to-clean/cache/retry-after-intent.tmp",
+            approvalTokenHash: cryptoMod
+              .createHash("sha256")
+              .update("secret-crash-retry-token")
+              .digest("hex"),
+          }),
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    });
+
+    // Retry WITHOUT token MUST fail
+    const unauthRetry = await client.callTool("stage_for_cleanup", {
+      path: "cache/retry-after-intent.tmp",
+      operationId: "op-cli-crash",
+    });
+    assert.equal(unauthRetry.isError, true);
+    assert.match(unauthRetry.output, /SERVER_APPROVAL_REQUIRED/);
+
+    // Retry WITH original token MUST recover and move the file even though the grant was already consumed!
+    const authRetry = await client.callTool("stage_for_cleanup", {
+      path: "cache/retry-after-intent.tmp",
+      operationId: "op-cli-crash",
+      approvalToken: "secret-crash-retry-token",
+    });
+    assert.equal(authRetry.isError, false);
+    assert.equal((JSON.parse(authRetry.output) as { recovered?: boolean }).recovered, true);
+    assert.equal(
+      await readFile(path.join(ws, "_to-clean", "cache", "retry-after-intent.tmp"), "utf8"),
+      "intent-retry-body"
+    );
+
+    // Fresh non-existent stateDir (like default CLI `--state-dir`) MUST auto-create on first staging call
+    const freshStateDir = path.join(dir, "brand-new-state-dir");
+    await writeFile(path.join(ws, "cache", "fresh-state.tmp"), "fresh-body", "utf8");
+    const freshTools = createWorkspaceHygieneTools({
+      workspaceRoot: ws,
+      stateDir: freshStateDir,
+      enableStaging: true,
+    });
+    const freshStage = freshTools.find((t) => t.definition.name === "stage_for_cleanup")!;
+    const freshRes = await freshStage.execute(
+      { path: "cache/fresh-state.tmp", operationId: "op-fresh-state" },
+      { sessionId: "s-fresh", step: 1 }
+    );
+    assert.equal(Boolean(freshRes.isError), false);
+    assert.equal(
+      await readFile(path.join(ws, "_to-clean", "cache", "fresh-state.tmp"), "utf8"),
+      "fresh-body"
+    );
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });

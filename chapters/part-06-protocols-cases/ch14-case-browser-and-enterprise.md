@@ -99,7 +99,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 整条流水线中，有两段最值得一线架构师盯紧的业务级防错契约。第一段位于 `issue_refund`（`sideEffect: "irreversible"`）的执行体内：**幂等键必须锚定不可变的业务工单号 `requestId`，绝不把可被篡改或重算的 `amountUsd` 拼进键名**，否则一旦模型或重试逻辑把金额改成不同数字就会穿透幂等表造成二次扣款：
 
 ```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L78–L88)
+// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L79–L89)
         async execute(args) {
           // Key by immutable business request ID—NOT by mutable amount—so amount tampering cannot create a second refund.
           const key = `refund-req:${String(args.requestId)}`;
@@ -113,10 +113,10 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
         },
 ```
 
-第二段位于 Phase 2 恢复执行完成之后：演示先断言 `run2.stopReason === "completed"`，再新建第三个全新磁盘存储实例 `storeC` 重载检查点（L242–L247 校验 `completedEffects[refundKey]` 已落盘），随后传入一个**一旦执行即抛错的崩溃重试守卫回调**调用 `executeIdempotentEffect`，确认 `replayCheck.replayed === true` 后才把检查点原子收口为 `status: "completed"` 并清空挂起状态：
+第二段位于 Phase 2 恢复执行完成之后：演示先断言 `run2.stopReason === "completed"`，再新建第三个全新磁盘存储实例 `storeC` 重载检查点（L243–L248 校验 `completedEffects[refundKey]` 已落盘），随后传入一个**一旦执行即抛错的崩溃重试守卫回调**调用 `executeIdempotentEffect`，确认 `replayCheck.replayed === true` 后才把检查点原子收口为 `status: "completed"` 并清空挂起状态：
 
 ```ts
-// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L248–L269)
+// 摘自 code-examples/src/examples/enterprise-agent-demo.ts (L249–L270)
     const replayCheck = await executeIdempotentEffect(
       storeC,
       reloadedAfterRun2,

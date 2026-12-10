@@ -118,7 +118,7 @@ docker compose up -d
 docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 ```
 
-> 安全说明：`docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；初始化脚本 `02-init-app-role.sh` 会创建非超级用户角色 `agent_app`（`NOSUPERUSER`）并仅授予三张运行时表的 `SELECT / INSERT / UPDATE` 权限。
+> 安全说明：`docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；每次 `docker compose up` 会通过 `postgres-migrate` 幂等执行 `02-init-app-role.sh`（兼顾全新库与旧卷原地升级），自动补齐 `rejected` 状态约束并创建非超级用户角色 `agent_app`（`NOSUPERUSER`），对只追加表 `agent_events` / `idempotent_effects` 仅授予 `SELECT / INSERT`（禁止改写历史），对 `agent_checkpoints` 授予 `SELECT / INSERT / UPDATE`。
 
 ### 接入真实 LLM 供应商
 

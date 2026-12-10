@@ -73,12 +73,12 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 | **前馈与静态前缀** | `loadAgentsContract` + `buildStablePrefix`（调用见 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)） | 固定系统指令、`AGENTS.md` 契约与按 UTF-16 码点排序的工具 Schema，生成 `prefixHash` 防止 KV Cache 漂移 |
 | **ACI 与受限沙箱** | [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) + [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts) | `read_file` / `edit_file` / `grep_files` 锁死工作区根目录；`LocalRestrictedSandbox` 白名单仅允许 `process.execPath` |
 | **循环与观测账本** | `runAgentLoop` + `EventBus` + `GenAiTelemetryCollector` + `SessionCostTracker` | 通过 `EventBus` 解耦挂接 OTel GenAI 追踪 [15] 与 `$0.50` 缓存感知预算护栏（`asBudgetGuardHook()`） |
-| **循环外独立验真** | [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)（L164–L183） | 脱离 `runAgentLoop` 独立重跑单测并直读磁盘源码断言，彻底封死「读测试文件回显字符串」导致的假绿漏洞 |
+| **循环外独立验真** | [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)（L165–L184） | 脱离 `runAgentLoop` 独立重跑单测并直读磁盘源码断言，彻底封死「读测试文件回显字符串」导致的假绿漏洞 |
 
 全链路中有两处最容易被初版原型忽略的硬核细节，值得直接对照源码核验。第一处是 `run_tests` 工具的**副作用分级与取消信号透传**——执行仓库测试脚本本身可能修改临时文件或写入工作区，绝不能误标为 `read_only`：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (L63–L84)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (L64–L85)
     const runTestsTool: RegisteredTool = {
       definition: {
         name: "run_tests",
@@ -106,7 +106,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 第二处是**循环外独立终态验证（Independent Post-Loop Verification）**。演示刻意不靠在对话历史里搜索工具文本 `"ALL_TESTS_PASSED"` 来判绿——如果模型只调 `read_file("math.test.mjs")`，测试源码本身就会把 `"ALL_TESTS_PASSED"` 回显进工具消息，制造致命的**假绿漏洞**。因此 Harness 在 `runAgentLoop` 结束后脱离 Agent 独立重跑 `math.test.mjs`，同时断言退出码、标准输出与磁盘源码均达标后才算通过：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (L164–L183)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (L165–L184)
     // Independent post-loop final-state verification (never trust model text or read_file echoes)
     const independentVerify = await sandbox.exec({
       command: process.execPath,

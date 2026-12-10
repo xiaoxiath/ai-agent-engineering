@@ -186,7 +186,7 @@ export class StatelessMcpHandler {
       return {
         status: 200,
         headers: responseHeaders,
-        body: { jsonrpc: "2.0", id: req.id, result: { tools: list } },
+        body: { jsonrpc: "2.0", id: req.id, result: { resultType: "complete", tools: list } },
       };
     }
 
@@ -250,6 +250,63 @@ export class StatelessMcpHandler {
         };
       }
 
+      // Validate `Mcp-Param-*` headers for any schema property declaring `x-mcp-header` (MCP 2026-07-28)
+      const expectedParamHeaders = new Map<string, { propName: string; headerName: string; expected: string }>();
+      for (const { propName, headerName } of extractXMcpHeaders(tool.definition.parameters)) {
+        if (!Object.prototype.hasOwnProperty.call(args, propName)) continue;
+        const val = args[propName];
+        if (
+          typeof val === "string" ||
+          typeof val === "boolean" ||
+          (typeof val === "number" && Number.isInteger(val))
+        ) {
+          expectedParamHeaders.set(`mcp-param-${headerName.toLowerCase()}`, {
+            propName,
+            headerName,
+            expected: String(val),
+          });
+        }
+      }
+      for (const [lowerKey, { propName, headerName, expected }] of expectedParamHeaders) {
+        const actual = getHeaderCaseInsensitive(requestHeaders, lowerKey);
+        if (actual === undefined || actual !== expected) {
+          return {
+            status: 400,
+            headers: responseHeaders,
+            body: {
+              jsonrpc: "2.0",
+              id: req.id,
+              error: {
+                code: -32020,
+                message:
+                  actual === undefined
+                    ? `Missing required header Mcp-Param-${headerName} for parameter "${propName}"`
+                    : `Header Mcp-Param-${headerName} ("${actual}") does not match argument "${propName}" ("${expected}")`,
+              },
+            },
+          };
+        }
+      }
+      if (requestHeaders) {
+        for (const key of Object.keys(requestHeaders)) {
+          const lower = key.toLowerCase();
+          if (lower.startsWith("mcp-param-") && !expectedParamHeaders.has(lower)) {
+            return {
+              status: 400,
+              headers: responseHeaders,
+              body: {
+                jsonrpc: "2.0",
+                id: req.id,
+                error: {
+                  code: -32020,
+                  message: `Unexpected header ${key} does not match any mirrored parameter in arguments`,
+                },
+              },
+            };
+          }
+        }
+      }
+
       try {
         const result = await tool.execute(args, {
           sessionId: `stateless-${req.id}`,
@@ -262,6 +319,7 @@ export class StatelessMcpHandler {
             jsonrpc: "2.0",
             id: req.id,
             result: {
+              resultType: "complete",
               content: [{ type: "text", text: result.output }],
               isError: Boolean(result.isError),
             },
@@ -275,6 +333,7 @@ export class StatelessMcpHandler {
             jsonrpc: "2.0",
             id: req.id,
             result: {
+              resultType: "complete",
               content: [
                 {
                   type: "text",
@@ -298,4 +357,44 @@ export class StatelessMcpHandler {
       },
     };
   }
+}
+
+/**
+ * Extracts statically reachable `x-mcp-header` parameter bindings from a JSON Schema
+ * so MCP 2026-07-28 clients and servers can mirror/validate `Mcp-Param-{name}` headers.
+ */
+export function extractXMcpHeaders(
+  schema: unknown
+): Array<{ readonly propName: string; readonly headerName: string }> {
+  if (!schema || typeof schema !== "object") return [];
+  const out: Array<{ readonly propName: string; readonly headerName: string }> = [];
+  const seen = new Set<string>();
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    const rec = node as Record<string, unknown>;
+    if (rec.properties && typeof rec.properties === "object" && !Array.isArray(rec.properties)) {
+      for (const [propName, propSchema] of Object.entries(
+        rec.properties as Record<string, unknown>
+      )) {
+        if (propSchema && typeof propSchema === "object") {
+          const hdr = (propSchema as Record<string, unknown>)["x-mcp-header"];
+          if (typeof hdr === "string" && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(hdr)) {
+            const key = `${propName}\0${hdr.toLowerCase()}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              out.push({ propName, headerName: hdr });
+            }
+          }
+        }
+      }
+    }
+    for (const branchKey of ["allOf", "anyOf", "oneOf"] as const) {
+      const branches = rec[branchKey];
+      if (Array.isArray(branches)) {
+        for (const b of branches) visit(b);
+      }
+    }
+  };
+  visit(schema);
+  return out;
 }

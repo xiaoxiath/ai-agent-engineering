@@ -22,6 +22,7 @@ import { startMcpHttpServer } from "../protocols/mcp-http-server.js";
 import { FileCheckpointStore, type SessionCheckpoint } from "../runtime/durable-runner.js";
 import {
   createWorkspaceHygieneTools,
+  withDurableFileLock,
   type ServerApprovalRequest,
 } from "./local-hygiene-mcp-demo.js";
 
@@ -110,16 +111,9 @@ export function createFileBackedApprovalVerifier(
 ): (req: ServerApprovalRequest) => Promise<boolean> {
   const store = new FileCheckpointStore(stateDir);
   const consumedSessionId = "mcp-cli-consumed-grants";
-  let grantMutex: Promise<void> = Promise.resolve();
 
   return async (req) => {
-    const prev = grantMutex;
-    let release!: () => void;
-    grantMutex = new Promise<void>((r) => {
-      release = r;
-    });
-    await prev;
-    try {
+    return withDurableFileLock(stateDir, consumedSessionId, async () => {
       if (!req.approvalToken) return false;
       const raw = await readFile(grantsPath, "utf8");
       const parsed = JSON.parse(raw) as unknown;
@@ -179,9 +173,7 @@ export function createFileBackedApprovalVerifier(
         updatedAt: new Date().toISOString(),
       });
       return true;
-    } finally {
-      release();
-    }
+    });
   };
 }
 

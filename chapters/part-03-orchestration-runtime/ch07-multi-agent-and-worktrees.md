@@ -197,6 +197,7 @@ export interface SubagentDispatcherConfig {
 | 方案 / 项目 | 核心定位与特色原语 | 主力语言栈 | 状态机控制粒度 | 供应商锁定度 | 最适合的场景 | 什么时候别选它 |
 |---|---|---|---|---|---|---|
 | **自建薄 Harness**（如本书 `code-examples/`） | 透明主循环、Hook、事件流与自定义压缩 | 任意 | **最高**（每一行可控） | 极低 | 核心产品差异化就在上下文、缓存、安全与成本极致优化 | 团队缺工程人力，只想两天跑通标准客服或内部小工具 |
+| **Pi（`earendil-works/pi`）** [17] | 极简可嵌入开源 Harness：6 文件核心循环、4 默认工具、DAG 树形 JSONL、TypeScript Extension 钩子与 Headless LF-JSONL RPC | TypeScript (Node) | **极高**（核心中立、扩展可替换） | 极低（多模型统一协议层） | 需要现成极薄的多模型编码/本地 Harness，或由外层控制面（如 T3 Code）零侵入托管 | 期望开箱自带多租户工作流引擎、内置企业 RBAC 权限界面或 Python 原生生态 |
 | **Claude Agent SDK** [8] | 复用 Claude Code 同源执行 Harness、Hook 与 MCP 能力 | TypeScript（及多语言封装） | 中（偏托管循环） | 高（Claude 生态） | 快速构建编码/仓库操作/文件处理类高自主 Agent | 必须多模型混用或频繁热切换非 Claude 底座 |
 | **OpenAI Agents SDK** [9][16] | 轻量级 Agent 循环、原生 Handoff 路由（含可配置输入过滤）、Guardrails 护栏及基于 `RunState` 序列化的审批中断恢复 | JS/TS & Python | 中（轻量显式） | 中高（偏 OpenAI 接口约定） | 清晰的多专员 Handoff 分流、需序列化恢复的人工审批、轻量工具调用与内置追踪 | 需要复杂有向图回环或分布式持久作业自动拉起调度 |
 | **LangGraph** [10] | 显式有向状态图、Checkpointer 持久化与 `interrupt()` 人工中断 | Python & JS/TS | **高**（节点/边级可控） | 低（模型无关） | 复杂多分支审批流、需要细粒度状态快照与回放的业务 Agent | 简单单循环任务（画图定义节点和 Reducer 反成样板负担） |
@@ -207,7 +208,7 @@ export interface SubagentDispatcherConfig {
 
 面对这张表，用四把务实的尺子就能迅速定案（架构推断）：
 
-1. **先问自己需不需要框架**：如果你的核心竞争力在于精细掌控 Prompt Prefix 以保住 KV Cache 命中率（第 3 章）、执行自定义数据污点防外泄策略（第 9 章），或者灵活裁剪多模态工具返回，**用 Vercel AI SDK [12]（或官方原生 HTTP SDK）配 300 行自建薄 Harness** 往往是阻力最小的终点。
+1. **先问自己需不需要重型框架**：如果你的核心竞争力在于精细掌控 Prompt Prefix 以保住 KV Cache 命中率（第 3 章）、执行自定义数据污点防外泄策略（第 9 章），或者灵活裁剪多模态工具返回，**用 Vercel AI SDK [12]（或官方原生 HTTP SDK）配 300 行自建薄 Harness**，或者在 TypeScript 栈直接嵌入 **Pi（`earendil-works/pi`）[17]** 这类把策略与权限彻底留给扩展钩子的极简开源 Harness，往往是阻力最小的终点。
 2. **明确绑定单家前沿编码/对话生态求快**：直接选 **Claude Agent SDK** [8] 或 **OpenAI Agents SDK** [9]，少造一轮基础工具循环的轮子，把精力留给业务工具契约和评测集。
 3. **业务本身就是显式状态机 + 人工审批分支**：Python 栈首选 **LangGraph** [10]，全栈 TypeScript 团队看 **Mastra** [11]；若偏好纯代码与强类型而不爱图 DSL，Python 后端看 **Pydantic AI** [14]。
 4. **跨组织异构协作**：需要与其他团队的黑盒 Agent 互通能力时，考虑 **Google ADK** [13] 或在薄 Harness 之外补一层 A2A 协议网关 [15]。
@@ -238,7 +239,7 @@ export interface SubagentDispatcherConfig {
 
 > **2026 生态版本快照**
 >
-> 截至 2026 年底，Multi-Agent 工程已从早期炫技拓扑收敛为四条硬原语：**强耦合写入守单线程主干**（Cognition 2025-06）、**只读上下文隔离 Subagent**（Anthropic 2025 研究系统较单 Opus 4 提升 90.2%，消耗约普通聊天 15× Token）、**`git worktree` 并行写隔离**（需叠加第 6 章沙箱防护共享 `.git`）与**独立验证器 / 异构对抗评审**。选型侧形成薄 Harness（含 Vercel AI SDK）、单生态托管 SDK（Claude Agent SDK / OpenAI Agents SDK 含 `RunState` 审批恢复）、显式状态图/类型框架（LangGraph / Mastra / Pydantic AI）与跨组织 **A2A** 互操作（Google ADK 原生集成）四条清晰赛道。完整文献与规范索引见 [附录 B](../../appendix/appendix-b-references.md)。
+> 截至 2026 年底，Multi-Agent 工程已从早期炫技拓扑收敛为四条硬原语：**强耦合写入守单线程主干**（Cognition 2025-06）、**只读上下文隔离 Subagent**（Anthropic 2025 研究系统较单 Opus 4 提升 90.2%，消耗约普通聊天 15× Token）、**`git worktree` 并行写隔离**（需叠加第 6 章沙箱防护共享 `.git`）与**独立验证器 / 异构对抗评审**。选型侧形成薄 Harness（含 Vercel AI SDK 与极简可嵌入内核 Pi）、单生态托管 SDK（Claude Agent SDK / OpenAI Agents SDK 含 `RunState` 审批恢复）、显式状态图/类型框架（LangGraph / Mastra / Pydantic AI）与跨组织 **A2A** 互操作（Google ADK 原生集成）四条清晰赛道。完整文献与规范索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 多 Agent 解决的是“单窗口注意力稀释”和“并行吞吐”，但它解决不了一个更底层的问题：当整个进程在执行到一半时崩溃重启、或者需要休眠 12 小时等待人工批复，内存里所有的消息历史、子任务状态与外部扣款记录该怎么办？下一章，我们从单会话执行循环跨进真正的生产级骨架——Control Plane 与持久执行。
 
@@ -285,3 +286,5 @@ export interface SubagentDispatcherConfig {
 [15] Agent2Agent (A2A) Protocol Specification. https://a2a-protocol.org/latest/ — 面向跨平台、跨组织异构 Agent 间能力发现（Agent Card）与任务委派的开放互操作协议。
 
 [16] OpenAI. *Human-in-the-loop — OpenAI Agents SDK (JS/TS)*. https://openai.github.io/openai-agents-js/guides/human-in-the-loop/ — 官方文档说明如何通过 `RunState` 序列化挂起工具审批状态并在人工批准或拒绝后恢复执行。
+
+[17] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`, commit `cb45898`)*. https://github.com/earendil-works/pi — 极简可嵌入开源 Agent Harness（6 文件核心循环、4 默认工具、DAG 树形 JSONL、TypeScript Extension 钩子与 Headless LF-JSONL RPC），代表 2026 年“薄核心 + 外部控制面托管”路线。

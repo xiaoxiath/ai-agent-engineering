@@ -112,7 +112,7 @@
 89. **Microsoft Playwright MCP:** https://github.com/microsoft/playwright-mcp （第 4、14 章）
 90. **Microsoft FreeHand:** https://github.com/microsoft/FreeHand （第 1、13 章）
 91. **SWE-agent `mini-swe-agent`:** https://github.com/SWE-agent/mini-swe-agent （第 13 章）
-92. **Pi Coding Agent (`earendil-works/pi`, anchored at commit `cb45898`):** https://github.com/earendil-works/pi （第 4、8、9 章）
+92. **Pi Coding Agent (`earendil-works/pi`, anchored at commit `cb45898`):** https://github.com/earendil-works/pi （第 4、7、8、9 章）
 93. **T3 Code (`pingdotgg/t3code`):** https://github.com/pingdotgg/t3code （第 8 章）
 94. **T3 Code Commit Snapshot (`pingdotgg/t3code@42444929`):** https://github.com/pingdotgg/t3code/tree/42444929 （第 9 章）
 95. **Microsoft OmniParser:** https://github.com/microsoft/OmniParser （第 14 章）

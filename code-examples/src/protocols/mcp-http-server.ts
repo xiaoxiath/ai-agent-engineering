@@ -16,6 +16,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { RegisteredTool, ToolDefinition } from "../core/types.js";
 import {
+  extractXMcpHeaders,
   MCP_PROTOCOL_VERSION,
   StatelessMcpHandler,
   type JsonRpcRequest,
@@ -320,14 +321,15 @@ export interface McpDiscoverResult {
 }
 
 /**
- * Parses a `text/event-stream` SSE response per MCP Streamable HTTP spec and returns
- * the JSON-RPC response object matching `expectedId` (or the final JSON-RPC message).
+ * Parses a `text/event-stream` SSE response per WHATWG SSE + MCP Streamable HTTP spec
+ * (supporting CRLF, standalone CR, and LF line endings) and returns the JSON-RPC response
+ * object matching `expectedId` (or the final JSON-RPC message).
  */
 export function parseMcpSseResponse(
   rawSse: string,
   expectedId?: string | number
 ): Record<string, unknown> {
-  const normalized = rawSse.replaceAll("\r\n", "\n");
+  const normalized = rawSse.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const blocks = normalized.split(/\n\n+/);
   const messages: Record<string, unknown>[] = [];
 
@@ -367,6 +369,7 @@ export class StatelessMcpHttpClient {
   private readonly endpointUrl: string;
   private readonly protocolVersion: string;
   private readonly clientCapabilities: Record<string, unknown>;
+  private readonly toolSchemas = new Map<string, unknown>();
   private nextId = 1;
 
   constructor(
@@ -462,14 +465,32 @@ export class StatelessMcpHttpClient {
       throw new Error(`MCP tools/list failed (${resp.status}): ${JSON.stringify(resp.body)}`);
     }
     const result = resp.body.result as { tools?: McpRemoteToolDescriptor[] };
-    return result.tools ?? [];
+    const tools = result.tools ?? [];
+    for (const t of tools) {
+      this.toolSchemas.set(t.name, t.inputSchema);
+    }
+    return tools;
   }
 
   async callTool(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    inputSchemaOverride?: unknown
   ): Promise<{ output: string; isError: boolean }> {
     const id = this.nextId++;
+    const paramHeaders: Record<string, string> = {};
+    const schema = inputSchemaOverride ?? this.toolSchemas.get(name);
+    for (const { propName, headerName } of extractXMcpHeaders(schema)) {
+      if (!Object.prototype.hasOwnProperty.call(args, propName)) continue;
+      const val = args[propName];
+      if (
+        typeof val === "string" ||
+        typeof val === "boolean" ||
+        (typeof val === "number" && Number.isInteger(val))
+      ) {
+        paramHeaders[`mcp-param-${headerName.toLowerCase()}`] = String(val);
+      }
+    }
     const resp = await this.rawPost(
       {
         jsonrpc: "2.0",
@@ -485,6 +506,7 @@ export class StatelessMcpHttpClient {
         "mcp-method": "tools/call",
         "mcp-name": name,
         "mcp-protocol-version": this.protocolVersion,
+        ...paramHeaders,
       }
     );
     if (resp.status !== 200 || resp.body.error) {
@@ -525,7 +547,7 @@ export function createMcpRemoteTool(
       sideEffect: trustedSideEffect,
     },
     async execute(args) {
-      const res = await client.callTool(descriptor.name, args);
+      const res = await client.callTool(descriptor.name, args, descriptor.inputSchema);
       return { output: res.output, isError: res.isError };
     },
   };

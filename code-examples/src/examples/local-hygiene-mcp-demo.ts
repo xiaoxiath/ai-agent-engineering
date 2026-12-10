@@ -38,6 +38,7 @@ import {
   rm,
   symlink,
   unlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -190,16 +191,34 @@ function parseLockPayload(raw: string): LockFilePayload | undefined {
   return undefined;
 }
 
+async function tryAtomicLinkCreate(
+  dir: string,
+  targetPath: string,
+  content: string
+): Promise<boolean> {
+  const tmpPath = path.join(dir, `.tmp-lock-${process.pid}-${randomUUID()}`);
+  await writeFile(tmpPath, content, { encoding: "utf8", flag: "wx" });
+  try {
+    await link(tmpPath, targetPath);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      return false;
+    }
+    throw err;
+  } finally {
+    await unlink(tmpPath).catch(() => {});
+  }
+}
+
 /**
  * Serializes mutations across BOTH multiple in-process tool instances AND separate OS processes
- * sharing the same `(stateDir, lockName)` via an in-process queue plus a 2-scan Lamport Bakery
- * lock directory (`.lockdir-<hash>`).
- *
- * Why Lamport Bakery instead of a single shared `.lock` file + `.reclaim` file?
- * Every process ONLY creates and deletes its own UUID-suffixed files (`choosing.<pid>.<uuid>` and
- * `ticket.<12-digit-seq>.<pid>.<uuid>`). Because dead-process cleanup unlinks a globally unique
- * `<deadUuid>` filename, two concurrent reclaimers can NEVER delete a living process's lock or
- * reclaim guard, and a live owner's lock is NEVER stolen regardless of age.
+ * sharing the same `(stateDir, lockName)` via:
+ * 1. An in-process FIFO queue (always released in `finally` even if `mkdir(lockDir)` fails);
+ * 2. Outer 2-scan Lamport Bakery lock directory (`.lockdir-<hash>`), where every process ONLY
+ *    creates/deletes its own UUID-suffixed files so same-version dead-ticket cleanup is race-free;
+ * 3. Inner legacy `.lock-<hash>` sentinel published by the sole Bakery winner (with live-PID check
+ *    and 5s heartbeat) so mixed-version processes sharing `stateDir` are ALSO mutually excluded.
  */
 export async function withDurableFileLock<T>(
   stateDir: string,
@@ -218,31 +237,26 @@ export async function withDurableFileLock<T>(
   const chained = prev.then(() => current);
   inProcessLocks.set(memKey, chained);
 
-  await prev;
-  const lockHash = sha256Hex(lockName).slice(0, 20);
-  const lockDir = path.join(canonicalStateDir, `.lockdir-${lockHash}`);
-  const legacyLockPath = path.join(canonicalStateDir, `.lock-${lockHash}`);
-  await mkdir(lockDir, { recursive: true });
-
-  const token = randomUUID().replaceAll("-", "");
-  const pidStr = String(process.pid).padStart(10, "0");
-  const myChoosingName = `choosing.${pidStr}.${token}`;
-  const choosingPath = path.join(lockDir, myChoosingName);
+  let choosingPath: string | undefined;
   let choosingCreated = false;
   let ticketPath: string | undefined;
-
-  const isLegacyLiveLockHeld = async (): Promise<boolean> => {
-    let raw: string;
-    try {
-      raw = await readFile(legacyLockPath, "utf8");
-    } catch {
-      return false;
-    }
-    const meta = parseLockPayload(raw);
-    return Boolean(meta && isPidAlive(meta.pid));
-  };
+  let legacyLockPath: string | undefined;
+  let legacyPayload: string | undefined;
+  let legacyLockAcquired = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
 
   try {
+    await prev;
+    const lockHash = sha256Hex(lockName).slice(0, 20);
+    const lockDir = path.join(canonicalStateDir, `.lockdir-${lockHash}`);
+    legacyLockPath = path.join(canonicalStateDir, `.lock-${lockHash}`);
+    await mkdir(lockDir, { recursive: true });
+
+    const token = randomUUID().replaceAll("-", "");
+    const pidStr = String(process.pid).padStart(10, "0");
+    const myChoosingName = `choosing.${pidStr}.${token}`;
+    choosingPath = path.join(lockDir, myChoosingName);
+
     // Phase 1: announce choosing, compute strictly greater sequence number, publish ticket, clear choosing.
     await writeFile(choosingPath, "", { encoding: "utf8", flag: "wx" });
     choosingCreated = true;
@@ -298,13 +312,11 @@ export async function withDurableFileLock<T>(
     // Phase 2: 2-scan Bakery wait (two consecutive scans close the POSIX concurrent-readdir window).
     const deadline = Date.now() + timeoutMs;
     while (true) {
-      if (!(await isLegacyLiveLockHeld())) {
-        const blocked1 = await scanBlocking(await readdir(lockDir));
-        if (!blocked1) {
-          const blocked2 = await scanBlocking(await readdir(lockDir));
-          if (!blocked2 && !(await isLegacyLiveLockHeld())) {
-            break;
-          }
+      const blocked1 = await scanBlocking(await readdir(lockDir));
+      if (!blocked1) {
+        const blocked2 = await scanBlocking(await readdir(lockDir));
+        if (!blocked2) {
+          break;
         }
       }
       if (Date.now() >= deadline) {
@@ -313,9 +325,56 @@ export async function withDurableFileLock<T>(
       await new Promise((r) => setTimeout(r, 15));
     }
 
+    // Phase 3: Sole Bakery winner acquires legacy `.lock-<hash>` sentinel for mixed-version mutex.
+    legacyPayload = JSON.stringify({ pid: process.pid, token });
+    while (true) {
+      if (await tryAtomicLinkCreate(canonicalStateDir, legacyLockPath, legacyPayload)) {
+        legacyLockAcquired = true;
+        break;
+      }
+      let reclaimedLegacy = false;
+      try {
+        const [st, raw] = await Promise.all([
+          lstat(legacyLockPath),
+          readFile(legacyLockPath, "utf8"),
+        ]);
+        const meta = parseLockPayload(raw);
+        const shouldReclaim = meta ? !isPidAlive(meta.pid) : Date.now() - st.mtimeMs > 30_000;
+        if (shouldReclaim) {
+          const recheck = await readFile(legacyLockPath, "utf8").catch(() => undefined);
+          if (recheck === raw) {
+            await unlink(legacyLockPath).catch(() => {});
+            reclaimedLegacy = true;
+          }
+        }
+      } catch {
+        // Legacy lock disappeared concurrently; re-check deadline and retry
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for durable state lock: ${legacyLockPath}`);
+      }
+      if (!reclaimedLegacy) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    }
+
+    const activeLegacyPath = legacyLockPath;
+    heartbeat = setInterval(() => {
+      const now = new Date();
+      void utimes(activeLegacyPath, now, now).catch(() => {});
+    }, 5_000);
+    heartbeat.unref?.();
+
     return await fn();
   } finally {
-    if (choosingCreated) {
+    if (heartbeat) clearInterval(heartbeat);
+    if (legacyLockAcquired && legacyLockPath && legacyPayload) {
+      const onDisk = await readFile(legacyLockPath, "utf8").catch(() => undefined);
+      if (onDisk === legacyPayload) {
+        await unlink(legacyLockPath).catch(() => {});
+      }
+    }
+    if (choosingCreated && choosingPath) {
       await unlink(choosingPath).catch(() => {});
     }
     if (ticketPath) {

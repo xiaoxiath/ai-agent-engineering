@@ -948,6 +948,31 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
     const bakeryLogLines = (await readFile(logFile, "utf8")).trim().split("\n").sort();
     assert.deepEqual(bakeryLogLines, ["worker-A", "worker-B"]);
     assert.deepEqual(await readdir(raceLockDir), []);
+
+    // Mixed-version lock visibility: while holding the Bakery lock, `.lock-<hash>` MUST exist
+    // with `{ pid, token }` so legacy processes are mutually excluded, and be cleaned on exit.
+    const mixedName = "mixed-version-sentinel";
+    const mixedHash = createHash("sha256").update(mixedName).digest("hex").slice(0, 20);
+    const mixedLegacyPath = path.join(stateDir, `.lock-${mixedHash}`);
+    await withDurableFileLock(stateDir, mixedName, async () => {
+      const sentinel = JSON.parse(await readFile(mixedLegacyPath, "utf8")) as {
+        pid: number;
+        token: string;
+      };
+      assert.equal(sentinel.pid, process.pid);
+      assert.ok(sentinel.token.length > 0);
+    });
+    await assert.rejects(() => lstat(mixedLegacyPath));
+
+    // Lock-dir init failure MUST release the in-process queue so same-key retries succeed immediately!
+    const retryName = "mkdir-obstacle-retry";
+    const retryHash = createHash("sha256").update(retryName).digest("hex").slice(0, 20);
+    const obstaclePath = path.join(stateDir, `.lockdir-${retryHash}`);
+    await writeFile(obstaclePath, "blocking-file", "utf8");
+    await assert.rejects(() => withDurableFileLock(stateDir, retryName, async () => "blocked"));
+    await rm(obstaclePath, { force: true });
+    const recoveredVal = await withDurableFileLock(stateDir, retryName, async () => "ok-after-clear", 50);
+    assert.equal(recoveredVal, "ok-after-clear");
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

@@ -160,6 +160,9 @@ export class StatelessMcpHandler {
           jsonrpc: "2.0",
           id: req.id,
           result: {
+            resultType: "complete",
+            ttlMs: 0,
+            cacheScope: "private",
             supportedVersions: [MCP_PROTOCOL_VERSION],
             capabilities: {
               tools: { listChanged: false },
@@ -186,7 +189,16 @@ export class StatelessMcpHandler {
       return {
         status: 200,
         headers: responseHeaders,
-        body: { jsonrpc: "2.0", id: req.id, result: { resultType: "complete", tools: list } },
+        body: {
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            resultType: "complete",
+            ttlMs: 0,
+            cacheScope: "private",
+            tools: list,
+          },
+        },
       };
     }
 
@@ -250,26 +262,26 @@ export class StatelessMcpHandler {
         };
       }
 
-      // Validate `Mcp-Param-*` headers for any schema property declaring `x-mcp-header` (MCP 2026-07-28)
-      const expectedParamHeaders = new Map<string, { propName: string; headerName: string; expected: string }>();
-      for (const { propName, headerName } of extractXMcpHeaders(tool.definition.parameters)) {
-        if (!Object.prototype.hasOwnProperty.call(args, propName)) continue;
-        const val = args[propName];
-        if (
-          typeof val === "string" ||
-          typeof val === "boolean" ||
-          (typeof val === "number" && Number.isInteger(val))
-        ) {
+      // Validate `Mcp-Param-*` headers for any statically reachable `x-mcp-header` property (MCP 2026-07-28 SEP-2243)
+      const expectedParamHeaders = new Map<
+        string,
+        { pathLabel: string; headerName: string; expected: string }
+      >();
+      for (const { path: propPath, headerName } of extractXMcpHeaders(tool.definition.parameters)) {
+        const val = valueAtOwnPath(args, propPath);
+        if (val === undefined || val === null) continue;
+        const stringVal = mcpParamPrimitiveToString(val);
+        if (stringVal !== undefined) {
           expectedParamHeaders.set(`mcp-param-${headerName.toLowerCase()}`, {
-            propName,
+            pathLabel: propPath.join("."),
             headerName,
-            expected: String(val),
+            expected: stringVal,
           });
         }
       }
-      for (const [lowerKey, { propName, headerName, expected }] of expectedParamHeaders) {
+      for (const [lowerKey, { pathLabel, headerName, expected }] of expectedParamHeaders) {
         const actual = getHeaderCaseInsensitive(requestHeaders, lowerKey);
-        if (actual === undefined || actual !== expected) {
+        if (actual === undefined || !matchesMcpParamHeader(actual, expected)) {
           return {
             status: 400,
             headers: responseHeaders,
@@ -280,8 +292,8 @@ export class StatelessMcpHandler {
                 code: -32020,
                 message:
                   actual === undefined
-                    ? `Missing required header Mcp-Param-${headerName} for parameter "${propName}"`
-                    : `Header Mcp-Param-${headerName} ("${actual}") does not match argument "${propName}" ("${expected}")`,
+                    ? `Missing required header Mcp-Param-${headerName} for parameter "${pathLabel}"`
+                    : `Header Mcp-Param-${headerName} ("${actual}") does not match argument "${pathLabel}"`,
               },
             },
           };
@@ -359,42 +371,116 @@ export class StatelessMcpHandler {
   }
 }
 
+const BASE64_SENTINEL_PREFIX = "=?base64?";
+const BASE64_SENTINEL_SUFFIX = "?=";
+
 /**
- * Extracts statically reachable `x-mcp-header` parameter bindings from a JSON Schema
- * so MCP 2026-07-28 clients and servers can mirror/validate `Mcp-Param-{name}` headers.
+ * Extracts statically reachable `x-mcp-header` parameter bindings via nested `properties` chains
+ * per MCP 2026-07-28 (SEP-2243), so clients and servers mirror/validate `Mcp-Param-{name}` headers
+ * at any nesting depth (and never under non-reachable keywords like `items`/`oneOf`/`anyOf`/`allOf`).
  */
 export function extractXMcpHeaders(
   schema: unknown
-): Array<{ readonly propName: string; readonly headerName: string }> {
+): Array<{ readonly path: readonly string[]; readonly headerName: string }> {
   if (!schema || typeof schema !== "object") return [];
-  const out: Array<{ readonly propName: string; readonly headerName: string }> = [];
-  const seen = new Set<string>();
-  const visit = (node: unknown) => {
+  const out: Array<{ readonly path: readonly string[]; readonly headerName: string }> = [];
+  const seenLower = new Set<string>();
+
+  const visit = (node: unknown, propPath: readonly string[]) => {
     if (!node || typeof node !== "object") return;
     const rec = node as Record<string, unknown>;
+    if (propPath.length > 0 && "x-mcp-header" in rec) {
+      const hdr = rec["x-mcp-header"];
+      if (typeof hdr === "string" && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(hdr)) {
+        const lower = hdr.toLowerCase();
+        if (!seenLower.has(lower)) {
+          seenLower.add(lower);
+          out.push({ path: propPath, headerName: hdr });
+        }
+      }
+    }
     if (rec.properties && typeof rec.properties === "object" && !Array.isArray(rec.properties)) {
       for (const [propName, propSchema] of Object.entries(
         rec.properties as Record<string, unknown>
       )) {
-        if (propSchema && typeof propSchema === "object") {
-          const hdr = (propSchema as Record<string, unknown>)["x-mcp-header"];
-          if (typeof hdr === "string" && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(hdr)) {
-            const key = `${propName}\0${hdr.toLowerCase()}`;
-            if (!seen.has(key)) {
-              seen.add(key);
-              out.push({ propName, headerName: hdr });
-            }
-          }
-        }
-      }
-    }
-    for (const branchKey of ["allOf", "anyOf", "oneOf"] as const) {
-      const branches = rec[branchKey];
-      if (Array.isArray(branches)) {
-        for (const b of branches) visit(b);
+        visit(propSchema, [...propPath, propName]);
       }
     }
   };
-  visit(schema);
+
+  visit(schema, []);
+  return out;
+}
+
+function valueAtOwnPath(root: unknown, propPath: readonly string[]): unknown {
+  let node: unknown = root;
+  for (const key of propPath) {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return undefined;
+    if (!Object.prototype.hasOwnProperty.call(node, key)) return undefined;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+
+function mcpParamPrimitiveToString(val: unknown): string | undefined {
+  if (typeof val === "string") return val;
+  if (typeof val === "boolean") return val ? "true" : "false";
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return undefined;
+    if (Number.isInteger(val) && !Number.isSafeInteger(val)) return undefined;
+    return String(val);
+  }
+  return undefined;
+}
+
+function needsBase64HeaderEncoding(s: string): boolean {
+  if (s.length === 0) return true;
+  if (s.startsWith(BASE64_SENTINEL_PREFIX) && s.endsWith(BASE64_SENTINEL_SUFFIX)) return true;
+  if (s !== s.trim()) return true;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.codePointAt(i)!;
+    if (c === 9 || (c >= 32 && c <= 126)) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Encodes a mirrored parameter value per MCP 2026-07-28 SEP-2243 (`=?base64?...?=` when non-ASCII/special). */
+export function encodeMcpParamValue(value: string): string {
+  return needsBase64HeaderEncoding(value)
+    ? `${BASE64_SENTINEL_PREFIX}${Buffer.from(value, "utf8").toString("base64")}${BASE64_SENTINEL_SUFFIX}`
+    : value;
+}
+
+/** Validates an inbound `Mcp-Param-*` header value (plain ASCII or `=?base64?...?=` UTF-8 sentinel). */
+export function matchesMcpParamHeader(actual: string, expected: string): boolean {
+  if (actual.startsWith(BASE64_SENTINEL_PREFIX) && actual.endsWith(BASE64_SENTINEL_SUFFIX)) {
+    const b64 = actual.slice(BASE64_SENTINEL_PREFIX.length, -BASE64_SENTINEL_SUFFIX.length);
+    if (b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) return false;
+    const buf = Buffer.from(b64, "base64");
+    if (buf.toString("base64") !== b64) return false;
+    try {
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      return decoded === expected;
+    } catch {
+      return false;
+    }
+  }
+  return !needsBase64HeaderEncoding(expected) && actual === expected;
+}
+
+/** Builds `mcp-param-*` headers for a `tools/call` invocation (handling nested paths and Base64 UTF-8). */
+export function buildMcpParamHeaders(
+  schema: unknown,
+  args: Record<string, unknown>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const { path: propPath, headerName } of extractXMcpHeaders(schema)) {
+    const val = valueAtOwnPath(args, propPath);
+    if (val === undefined || val === null) continue;
+    const str = mcpParamPrimitiveToString(val);
+    if (str === undefined) continue;
+    out[`mcp-param-${headerName.toLowerCase()}`] = encodeMcpParamValue(str);
+  }
   return out;
 }

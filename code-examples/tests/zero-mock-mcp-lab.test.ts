@@ -19,6 +19,7 @@ import {
   collectWorkspaceData,
   createWorkspaceHygieneTools,
   runLocalHygieneMcpDemo,
+  withDurableFileLock,
 } from "../src/examples/local-hygiene-mcp-demo.js";
 import {
   createFileBackedApprovalVerifier,
@@ -49,13 +50,27 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, resultType, x-
             description: "Target region",
             ...({ "x-mcp-header": "Region" } as Record<string, unknown>),
           },
+          filter: {
+            type: "object",
+            description: "Optional nested filter",
+            ...({
+              properties: {
+                tenant: {
+                  type: "string",
+                  description: "Nested tenant ID",
+                  "x-mcp-header": "Tenant",
+                },
+              },
+            } as Record<string, unknown>),
+          },
         },
         required: ["region"],
       },
       sideEffect: "read_only",
     },
     async execute(args) {
-      return { output: `region=${String(args.region)}` };
+      const tenant = (args.filter as { tenant?: string } | undefined)?.tenant;
+      return { output: `region=${String(args.region)}${tenant ? `,tenant=${tenant}` : ""}` };
     },
   };
 
@@ -92,7 +107,14 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, resultType, x-
       }
     );
     assert.equal(rawList.status, 200);
-    assert.equal((rawList.body.result as { resultType?: string }).resultType, "complete");
+    const rawListResult = rawList.body.result as {
+      resultType?: string;
+      ttlMs?: number;
+      cacheScope?: string;
+    };
+    assert.equal(rawListResult.resultType, "complete");
+    assert.equal(rawListResult.ttlMs, 0);
+    assert.equal(rawListResult.cacheScope, "private");
 
     const tools = await client.listTools();
     assert.deepEqual(
@@ -100,10 +122,17 @@ test("Zero-Mock HTTP MCP Server: enforces MCP 2026-07-28 headers, resultType, x-
       ["audit_workspace", "regional_ping", "stage_for_cleanup"]
     );
 
-    // 1b. `x-mcp-header` -> `Mcp-Param-Region` auto-mirroring by client & `-32020` server validation
+    // 1b. `x-mcp-header` -> `Mcp-Param-*` auto-mirroring (ASCII, Base64 UTF-8 Chinese, AND nested object paths)
     const regionalOk = await client.callTool("regional_ping", { region: "us-west1" });
     assert.equal(regionalOk.isError, false);
     assert.equal(regionalOk.output, "region=us-west1");
+
+    const regionalUtf8NestedOk = await client.callTool("regional_ping", {
+      region: "北京",
+      filter: { tenant: "华东租户" },
+    });
+    assert.equal(regionalUtf8NestedOk.isError, false);
+    assert.equal(regionalUtf8NestedOk.output, "region=北京,tenant=华东租户");
 
     const missingParamHdr = await client.rawPost(
       {
@@ -369,16 +398,17 @@ test("Zero-Mock Hygiene Guards: symlinked _to-clean, root+space static refs, cro
   await mkdir(outsideTarget, { recursive: true });
   await mkdir(sharedStateDir, { recursive: true });
 
-  // Script in `scripts/start.sh` references `./report.log` AND `"./my report.log"`.
+  // Script in `scripts/start.sh` references `./report.log`, `"./my report.log"`, AND `"./yesterday's report.log"`.
   // Even when `scripts/report.log` ALSO exists, BOTH `scripts/report.log` AND root `report.log` MUST be protected!
   await writeFile(
     path.join(wsA, "scripts", "start.sh"),
-    'cat ./report.log\ncat "./my report.log"\n',
+    'cat ./report.log\ncat "./my report.log"\ncat "./yesterday\'s report.log"\n',
     "utf8"
   );
   await writeFile(path.join(wsA, "scripts", "report.log"), "script-dir-log\n", "utf8");
   await writeFile(path.join(wsA, "report.log"), "critical-root-log\n", "utf8");
   await writeFile(path.join(wsA, "my report.log"), "space-named-log\n", "utf8");
+  await writeFile(path.join(wsA, "yesterday's report.log"), "apostrophe-log\n", "utf8");
   await writeFile(path.join(wsA, "cache", "nested", "a.tmp"), "payload-a", "utf8");
   await writeFile(path.join(wsA, "cache", "task.log"), "wsA-log", "utf8");
   await writeFile(path.join(wsB, "cache", "task.log"), "wsB-log", "utf8");
@@ -411,11 +441,12 @@ test("Zero-Mock Hygiene Guards: symlinked _to-clean, root+space static refs, cro
     const clientB = new StatelessMcpHttpClient(serverB.url);
     const clientB2 = new StatelessMcpHttpClient(serverB2.url);
 
-    // 1. Both root `report.log`, `scripts/report.log`, and space-named `my report.log` MUST be protected
+    // 1. Root `report.log`, `scripts/report.log`, space-named & apostrophe-named quoted paths MUST all be protected
     const audit = await collectWorkspaceData(wsA);
     assert.equal(audit.entries.find((e) => e.path === "report.log")?.category, "protected");
     assert.equal(audit.entries.find((e) => e.path === "scripts/report.log")?.category, "protected");
     assert.equal(audit.entries.find((e) => e.path === "my report.log")?.category, "protected");
+    assert.equal(audit.entries.find((e) => e.path === "yesterday's report.log")?.category, "protected");
 
     const refuseRoot = await clientA.callTool("stage_for_cleanup", {
       path: "report.log",
@@ -822,6 +853,48 @@ test("Zero-Mock OS Process Restart & Fail-Closed Remote Tool: real child process
       phase: "execute",
     });
     assert.equal(decision.action, "ask_human");
+
+    // Cross-process live-lock durability: even if a living holder's `.lock-*` mtime is >30s old,
+    // a concurrent process MUST NOT steal the lock and drop receipts.
+    const lockOrderFile = path.join(stateDir, "lock-order.txt");
+    const readyFlag = path.join(stateDir, "child-holding-lock.flag");
+    const lockName = "live-lock-durability";
+    const lockHolderScript = `
+      import { readdir, utimes, writeFile } from "node:fs/promises";
+      import path from "node:path";
+      import { withDurableFileLock } from ${JSON.stringify(path.join(distDir, "src/examples/local-hygiene-mcp-demo.js"))};
+      const dir = ${JSON.stringify(stateDir)};
+      await withDurableFileLock(dir, ${JSON.stringify(lockName)}, async () => {
+        const entries = await readdir(dir);
+        const lockFile = entries.find((e) => e.startsWith(".lock-"));
+        const oldTime = new Date(Date.now() - 120_000);
+        await utimes(path.join(dir, lockFile), oldTime, oldTime);
+        await writeFile(${JSON.stringify(readyFlag)}, "held", "utf8");
+        await new Promise((r) => setTimeout(r, 250));
+        await writeFile(${JSON.stringify(lockOrderFile)}, "child-first\\n", "utf8");
+      });
+    `;
+    const childPromise = execFileAsync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      lockHolderScript,
+    ]);
+    // Wait until child holds the lock and has backdated its mtime by 120s
+    while (true) {
+      try {
+        await lstat(readyFlag);
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    }
+    // Parent tries to acquire the SAME lock while child is still alive with a 120s-old mtime
+    await withDurableFileLock(stateDir, lockName, async () => {
+      const prev = await readFile(lockOrderFile, "utf8");
+      await writeFile(lockOrderFile, `${prev}parent-second\n`, "utf8");
+    });
+    await childPromise;
+    assert.equal(await readFile(lockOrderFile, "utf8"), "child-first\nparent-second\n");
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

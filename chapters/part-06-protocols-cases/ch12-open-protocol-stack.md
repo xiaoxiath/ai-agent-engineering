@@ -61,11 +61,11 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ### 架构与契约剖析：无状态 Streamable HTTP 四道入站校验
 
-本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L400，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler` 与 `extractXMcpHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 12-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
+本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L486，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler`、`extractXMcpHeaders` 与 `buildMcpParamHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 12-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
 
 ![图 12-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch12-mcp-stateless-validation.svg)
 
-`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L57–L359）的每一道校验闸门与标准响应语义对照如下：
+`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L57–L371）的每一道校验闸门与标准响应语义对照如下：
 
 | 流水线阶段 | 源码位置 | 校验规则 / 行为 | 失败或异常返回语义 |
 | :--- | :--- | :--- | :--- |
@@ -73,8 +73,8 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 | **闸门 1：方法头匹配** | L89–L106 | 所有 POST 请求必填 `Mcp-Method` 头且严格等于 `req.method` | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
 | **闸门 2：双通道版本一致** | L108–L133 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
 | **闸门 3：支持版本检查** | L135–L153 | 对全部请求（含 `server/discover`）统一校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
-| **闸门 4：`tools/call` 校验** | L193–L308 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性、`validateToolArgs()` Schema 与声明了 `x-mcp-header` 的 `Mcp-Param-*` 头 | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
-| **无状态分发与异常捕获** | L155–L191、L310–L358 | `server/discover` 返回发现元数据；`tools/list` 按码点排序并附 `resultType: "complete"`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
+| **闸门 4：`tools/call` 校验** | L205–L320 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性、`validateToolArgs()` Schema 与递归 `properties` 上声明了 `x-mcp-header` 的 `Mcp-Param-*` 头（含 `=?base64?...?=` UTF-8 哨兵） | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
+| **无状态分发与异常捕获** | L155–L203、L322–L370 | `server/discover` 与 `tools/list` 按 UTF-16 码元排序并附 `resultType: "complete"`、`ttlMs` / `cacheScope`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
 
 以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“对所有方法的过旧或未知版本统一回报 `-32022` 与支持列表”的契约：
 
@@ -102,11 +102,11 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 ```
 
 结合完整源码 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，留意五处与生产运维和安全直接相关的设计细节：
-- **零连接状态（L46–L55、L155–L176）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
-- **必填入站路由头校验，堵死网关绕过（L57–L64、L89–L106、L193–L211）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
+- **零连接状态（L46–L55、L155–L179）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `resultType: "complete"`、`ttlMs`、`cacheScope`、`supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
+- **必填入站路由头校验，堵死网关绕过（L57–L64、L89–L106、L205–L223）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
 - **每请求必填双通道版本校验与标准错误码 `-32022`（L108–L153）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L329）。
-- **保护调用方 KV Cache（L178–L191）**：`tools/list` 输出前按 UTF-16 码点顺序稳定排序（L180），跨容器、跨区域 locale 字节序完全确定——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
-- **参数校验与规范的 JSON-RPC 错误捕获（L213–L358）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，声明了 `x-mcp-header` 的工具参数则同步核验 `Mcp-Param-*` 入站头（缺失、伪造或未匹配参数的额外 `Mcp-Param-*` 头均返回 `400 / -32020`）；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具执行结果与 `tools/list` 均按线缆契约携带 `resultType: "complete"`，工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
+- **保护调用方 KV Cache 与缓存元数据（L181–L203）**：`tools/list` 输出前按 UTF-16 码元顺序稳定排序（L183），跨容器、跨区域 locale 字节序完全确定，并按 MCP `2026-07-28` 缓存规范返回 `resultType: "complete"`、`ttlMs: 0` 与 `cacheScope: "private"`——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
+- **参数校验与规范的 JSON-RPC 错误捕获（L225–L370）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，静态可达 `properties` 链（含任意嵌套层级）上声明了 `x-mcp-header` 的工具参数则同步核验 `Mcp-Param-*` 入站头（自动兼容非 ASCII/含首尾空白的 `=?base64?...?=` 哨兵编码，缺失、伪造或未匹配参数的额外 `Mcp-Param-*` 头均返回 `400 / -32020`）；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具执行结果按线缆契约携带 `resultType: "complete"`，工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
 
 进程内分发器只能帮你把协议字段看清楚；一旦真的拉起 TCP 监听端口、甚至把 MCP Server 挂上 OAuth 2.1 对外服务，传输层与认证状态机的坑会密集冒出来。
 

@@ -16,7 +16,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { RegisteredTool, ToolDefinition } from "../core/types.js";
 import {
-  extractXMcpHeaders,
+  buildMcpParamHeaders,
   MCP_PROTOCOL_VERSION,
   StatelessMcpHandler,
   type JsonRpcRequest,
@@ -478,19 +478,8 @@ export class StatelessMcpHttpClient {
     inputSchemaOverride?: unknown
   ): Promise<{ output: string; isError: boolean }> {
     const id = this.nextId++;
-    const paramHeaders: Record<string, string> = {};
     const schema = inputSchemaOverride ?? this.toolSchemas.get(name);
-    for (const { propName, headerName } of extractXMcpHeaders(schema)) {
-      if (!Object.prototype.hasOwnProperty.call(args, propName)) continue;
-      const val = args[propName];
-      if (
-        typeof val === "string" ||
-        typeof val === "boolean" ||
-        (typeof val === "number" && Number.isInteger(val))
-      ) {
-        paramHeaders[`mcp-param-${headerName.toLowerCase()}`] = String(val);
-      }
-    }
+    const paramHeaders = buildMcpParamHeaders(schema, args);
     const resp = await this.rawPost(
       {
         jsonrpc: "2.0",

@@ -12,12 +12,19 @@
 #   (append-only SELECT/INSERT on `agent_events` & `idempotent_effects`; SELECT/INSERT/UPDATE
 #   on `agent_checkpoints`).
 #
-# Quick start:
+# Quick start (fresh empty volume):
 #   cd code-examples/infra
 #   export AGENT_PG_ADMIN_PASSWORD="$(openssl rand -base64 24)"
 #   export AGENT_APP_PASSWORD="$(openssl rand -base64 24)"
 #   docker compose up -d
+#   docker compose wait postgres-migrate
 #   docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
+#
+# In-place upgrade of an EXISTING volume (important per official postgres image behavior):
+#   PostgreSQL only applies POSTGRES_PASSWORD when initializing an empty data directory.
+#   When upgrading an existing volume, set AGENT_PG_ADMIN_PASSWORD (and AGENT_PG_ADMIN_USER
+#   if not `agent`) to that volume's ORIGINAL admin password instead of generating a new one;
+#   otherwise `postgres-migrate` will fail authentication with exit code 2.
 
 services:
   postgres:

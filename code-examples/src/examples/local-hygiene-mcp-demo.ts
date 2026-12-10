@@ -26,7 +26,7 @@
  *      `_to-clean/` while referenced files stay untouched, and confirms idempotent HTTP replay.
  */
 
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   link,
   lstat,
@@ -39,6 +39,7 @@ import {
   rm,
   symlink,
   unlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -151,14 +152,49 @@ function workspaceSessionId(canonicalRoot: string): string {
   return `mcp-hygiene:${sha256Hex(canonicalRoot).slice(0, 24)}`;
 }
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+interface LockFilePayload {
+  readonly pid: number;
+  readonly token: string;
+}
+
+function parseLockPayload(raw: string): LockFilePayload | undefined {
+  try {
+    const parsed = JSON.parse(raw) as Partial<LockFilePayload>;
+    if (
+      typeof parsed.pid === "number" &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0 &&
+      typeof parsed.token === "string" &&
+      parsed.token.length > 0
+    ) {
+      return { pid: parsed.pid, token: parsed.token };
+    }
+  } catch {
+    // Partially written or legacy lock file
+  }
+  return undefined;
+}
+
 /**
  * Serializes mutations across BOTH multiple in-process tool instances AND separate OS processes
- * sharing the same `(stateDir, lockName)` via an in-process queue plus an exclusive `.lock` file.
+ * sharing the same `(stateDir, lockName)` via an in-process queue plus a PID-checked,
+ * heartbeat-refreshed exclusive `.lock` file. A live owner's lock is NEVER stolen regardless of age.
  */
 export async function withDurableFileLock<T>(
   stateDir: string,
   lockName: string,
-  fn: () => Promise<T>
+  fn: () => Promise<T>,
+  timeoutMs = 15_000
 ): Promise<T> {
   await mkdir(path.resolve(stateDir), { recursive: true });
   const canonicalStateDir = await realpath(path.resolve(stateDir));
@@ -173,14 +209,49 @@ export async function withDurableFileLock<T>(
 
   await prev;
   const lockPath = path.join(canonicalStateDir, `.lock-${sha256Hex(lockName).slice(0, 20)}`);
+  const reclaimPath = `${lockPath}.reclaim`;
+  const ownerToken = randomUUID();
+  const payload = JSON.stringify({ pid: process.pid, token: ownerToken });
   let lockHandle: Awaited<ReturnType<typeof open>> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  const tryReclaimDeadLock = async (expectedRaw: string): Promise<void> => {
+    let guard: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      guard = await open(reclaimPath, "wx");
+      await guard.writeFile(`${process.pid}\n`, "utf8");
+    } catch {
+      // Another process is reclaiming; check if reclaim guard itself is orphaned (>5s)
+      try {
+        const gStat = await lstat(reclaimPath);
+        if (Date.now() - gStat.mtimeMs > 5_000) {
+          await unlink(reclaimPath).catch(() => {});
+        }
+      } catch {
+        // already gone
+      }
+      return;
+    }
+    try {
+      const currentRaw = await readFile(lockPath, "utf8").catch(() => undefined);
+      if (currentRaw === expectedRaw) {
+        const currentMeta = parseLockPayload(currentRaw);
+        if (!currentMeta || !isPidAlive(currentMeta.pid)) {
+          await unlink(lockPath).catch(() => {});
+        }
+      }
+    } finally {
+      await guard.close().catch(() => {});
+      await unlink(reclaimPath).catch(() => {});
+    }
+  };
 
   try {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + timeoutMs;
     while (true) {
       try {
         lockHandle = await open(lockPath, "wx");
-        await lockHandle.writeFile(`${process.pid}\n`, "utf8");
+        await lockHandle.writeFile(payload, "utf8");
         break;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
@@ -188,11 +259,18 @@ export async function withDurableFileLock<T>(
           // e.g., read-only stateDir (EACCES/EROFS) or non-directory (ENOTDIR) -> propagate cleanly
           throw err;
         }
-        // Reclaim stale lock older than 30s (e.g., hard SIGKILL crash)
+        // Check lock owner liveness: NEVER steal a lock held by a living process.
         try {
-          const st = await lstat(lockPath);
-          if (Date.now() - st.mtimeMs > 30_000) {
-            await unlink(lockPath).catch(() => {});
+          const [st, raw] = await Promise.all([lstat(lockPath), readFile(lockPath, "utf8")]);
+          const meta = parseLockPayload(raw);
+          if (meta) {
+            if (!isPidAlive(meta.pid)) {
+              await tryReclaimDeadLock(raw);
+              continue;
+            }
+          } else if (Date.now() - st.mtimeMs > 30_000) {
+            // Uninitialized/corrupt lock file left behind by a crash between open("wx") and writeFile
+            await tryReclaimDeadLock(raw);
             continue;
           }
         } catch {
@@ -201,14 +279,25 @@ export async function withDurableFileLock<T>(
         if (Date.now() >= deadline) {
           throw new Error(`Timed out waiting for durable state lock: ${lockPath}`);
         }
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 15));
       }
     }
+
+    heartbeat = setInterval(() => {
+      const now = new Date();
+      void utimes(lockPath, now, now).catch(() => {});
+    }, 5_000);
+    heartbeat.unref?.();
+
     return await fn();
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
     if (lockHandle) {
       await lockHandle.close().catch(() => {});
-      await unlink(lockPath).catch(() => {});
+      const onDisk = await readFile(lockPath, "utf8").catch(() => undefined);
+      if (onDisk === payload) {
+        await unlink(lockPath).catch(() => {});
+      }
     }
     releaseMem();
     if (inProcessLocks.get(memKey) === chained) {
@@ -370,18 +459,27 @@ export async function collectWorkspaceData(workspaceRoot: string): Promise<Works
   // 1) Explicit relative paths (`./report.log`, `../foo.txt`, `./assets/needed.log`)
   // 2) Multi-segment paths (`assets/needed.log`)
   // 3) Bare filename tokens (`cat report.log`)
-  // 4) Quoted strings (including paths containing spaces, e.g. `"./my report.log"`)
+  // 4) Delimiter-matched quoted strings (supporting spaces and nested quotes like `"./yesterday's report.log"`)
   const referencedSet = new Set<string>();
   const explicitRelRe = /(?:^|[\s"'`(=:])((?:\.\.?\/)+[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)/g;
   const multiSegRe = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)/g;
   const filenameTokenRe = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)(?=$|[\s"'`),;:])/g;
-  const quotedPathRe = /["'`]([^"'`\r\n]{1,200})["'`]/g;
+  const doubleQuotedRe = /"([^"\r\n]{1,200})"/g;
+  const singleQuotedRe = /'([^'\r\n]{1,200})'/g;
+  const backtickQuotedRe = /`([^`\r\n]{1,200})`/g;
 
   for (const f of files) {
     const ext = path.extname(f.rel).toLowerCase();
     if (!SCAN_TEXT_EXTS.has(ext) || f.bytes > 256 * 1024) continue;
     const text = await readFile(f.abs, "utf8");
-    for (const re of [explicitRelRe, multiSegRe, filenameTokenRe, quotedPathRe]) {
+    for (const re of [
+      explicitRelRe,
+      multiSegRe,
+      filenameTokenRe,
+      doubleQuotedRe,
+      singleQuotedRe,
+      backtickQuotedRe,
+    ]) {
       re.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = re.exec(text)) !== null) {

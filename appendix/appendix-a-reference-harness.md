@@ -112,13 +112,17 @@ npm run mcp:server -- --workspace . --port 3877
 
 ```bash
 cd code-examples/infra
+# 首次初始化全新空卷时生成并妥善保存口令：
 export AGENT_PG_ADMIN_PASSWORD="$(openssl rand -base64 24)"
 export AGENT_APP_PASSWORD="$(openssl rand -base64 24)"
 docker compose up -d
+docker compose wait postgres-migrate
 docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 ```
 
-> 安全说明：`docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；每次 `docker compose up` 会通过 `postgres-migrate` 幂等执行 `02-init-app-role.sh`（兼顾全新库与旧卷原地升级），自动补齐 `rejected` 状态约束并创建非超级用户角色 `agent_app`（`NOSUPERUSER`），对只追加表 `agent_events` / `idempotent_effects` 仅授予 `SELECT / INSERT`（禁止改写历史），对 `agent_checkpoints` 授予 `SELECT / INSERT / UPDATE`。
+> 安全与旧卷升级说明：
+> 1. `docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；每次 `docker compose up` 会通过 `postgres-migrate` 幂等执行 `02-init-app-role.sh`，自动补齐 `rejected` 状态约束并创建非超级用户角色 `agent_app`（`NOSUPERUSER`），对只追加表 `agent_events` / `idempotent_effects` 仅授予 `SELECT / INSERT`（禁止改写历史），对 `agent_checkpoints` 授予 `SELECT / INSERT / UPDATE`。
+> 2. **复用已有数据卷做原地升级时**：遵循官方 `postgres` Docker 镜像行为，`POSTGRES_PASSWORD` **仅在数据卷为空的首次初始化时生效**。因此原地升级已有旧卷时，**切勿**重新随机生成 `AGENT_PG_ADMIN_PASSWORD`，而应填入该旧卷初始化时设定的原管理员口令（若原管理员用户名不是默认的 `agent`，同步指定 `AGENT_PG_ADMIN_USER`），`AGENT_APP_PASSWORD` 则可正常设置或轮换；否则 `postgres-migrate` 会因管理员认证失败返回退出码 `2`。
 
 ### 接入真实 LLM 供应商
 

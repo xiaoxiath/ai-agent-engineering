@@ -1,5 +1,5 @@
 /**
- * AG-UI Protocol Event Stream Adapter (Ch12).
+ * AG-UI Protocol Event Stream Adapter (Ch13).
  *
  * Bridges internal Agent Harness events (`AgentEvent`) to AG-UI 1.0 aligned
  * Server-Sent Events (SSE) frames:
@@ -231,6 +231,61 @@ export function createAgUiTranslator(runId: string): (event: AgentEvent) => AgUi
   };
 }
 
-export function encodeSseFrame(ev: AgUiEvent): string {
-  return `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
+export interface AgUiCursorFrame {
+  readonly cursor: string;
+  readonly seq: number;
+  readonly frameIndex: number;
+  readonly event: AgUiEvent;
+}
+
+export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
+  const idLine = cursorId ? `id: ${cursorId}\n` : "";
+  return `${idLine}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
+}
+
+/**
+ * Bounded frame-level replay buffer for AG-UI SSE reconnection (Ch12/Ch13).
+ * Because a single internal AgentEvent (`seq`) can emit multiple AG-UI frames
+ * (e.g. `TOOL_CALL_END` + `TOOL_CALL_RESULT`), cursors use `${seq}:${frameIndex}`
+ * so a client disconnecting between sibling frames replays with zero frame loss.
+ */
+export class AgUiReplayBuffer {
+  private readonly frames: AgUiCursorFrame[] = [];
+  private readonly maxFrames: number;
+
+  constructor(maxFrames = 512) {
+    this.maxFrames = maxFrames;
+  }
+
+  push(seq: number, events: readonly AgUiEvent[]): readonly AgUiCursorFrame[] {
+    const added: AgUiCursorFrame[] = [];
+    for (let i = 0; i < events.length; i++) {
+      const frame: AgUiCursorFrame = {
+        cursor: `${seq}:${i}`,
+        seq,
+        frameIndex: i,
+        event: events[i]!,
+      };
+      this.frames.push(frame);
+      added.push(frame);
+    }
+    if (this.frames.length > this.maxFrames) {
+      this.frames.splice(0, this.frames.length - this.maxFrames);
+    }
+    return added;
+  }
+
+  replayAfter(lastEventId?: string): {
+    readonly frames: readonly AgUiCursorFrame[];
+    readonly requiresSnapshot: boolean;
+  } {
+    if (!lastEventId) {
+      return { frames: [...this.frames], requiresSnapshot: false };
+    }
+    const idx = this.frames.findIndex((f) => f.cursor === lastEventId);
+    if (idx === -1) {
+      return { frames: [], requiresSnapshot: true };
+    }
+    return { frames: this.frames.slice(idx + 1), requiresSnapshot: false };
+  }
 }

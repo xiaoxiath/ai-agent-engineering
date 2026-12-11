@@ -1,7 +1,7 @@
 /**
  * Real Local Streamable HTTP MCP Server & Client (Zero-Mock, Node.js standard library).
  *
- * Wraps `StatelessMcpHandler` (Ch12, MCP 2026-07-28) over a real `node:http` TCP server
+ * Wraps `StatelessMcpHandler` (Ch13, MCP 2026-07-28) over a real `node:http` TCP server
  * bound strictly to loopback (`127.0.0.1`), adding transport-layer security controls:
  * - Loopback-only binding by default + strict `Host` & `Origin` format validation (DNS-rebinding mitigation)
  * - Strict `POST /mcp` routing (`405` / `404`), `application/json` enforcement (`415`)

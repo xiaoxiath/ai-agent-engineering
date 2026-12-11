@@ -3,7 +3,7 @@ import test from "node:test";
 import { runCodingAgentScenario } from "../src/examples/coding-agent-demo.js";
 import { runEnterpriseRefundScenario } from "../src/examples/enterprise-agent-demo.js";
 
-test("Ch13 end-to-end coding agent fixes bug and passes independent final-state test verification", async () => {
+test("Ch14 end-to-end coding agent fixes bug and passes independent final-state test verification", async () => {
   const res = await runCodingAgentScenario();
   assert.equal(res.passed, true);
   assert.equal(res.steps, 4);
@@ -11,7 +11,7 @@ test("Ch13 end-to-end coding agent fixes bug and passes independent final-state 
   assert.equal(res.totalCostUsd, 0.011625);
 });
 
-test("Ch14 end-to-end enterprise refund agent pauses, reloads from disk, verifies bound approval, and executes idempotently", async () => {
+test("Ch15 end-to-end enterprise refund agent pauses, reloads from disk, verifies bound approval, and executes idempotently", async () => {
   const res = await runEnterpriseRefundScenario();
   assert.equal(res.firstStopReason, "interrupted_for_approval");
   assert.equal(res.secondStopReason, "completed");

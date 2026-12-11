@@ -19,6 +19,15 @@ export interface BeforeModelCallResult {
   readonly messages?: readonly Message[];
 }
 
+export type TurnEndDecision =
+  | { readonly action: "end" }
+  | {
+      readonly action: "continue";
+      /** Optional user/system reminder message injected before the continuation turn. */
+      readonly injectMessage?: Message;
+      readonly reason?: string;
+    };
+
 export interface HarnessHooks {
   /** Called before invoking a tool. Can inspect, mutate args, deny, or pause for HITL. */
   preToolUse?(ctx: {
@@ -49,6 +58,19 @@ export interface HarnessHooks {
     step: number;
     messages: readonly Message[];
   }): Promise<BeforeModelCallResult> | BeforeModelCallResult;
+
+  /**
+   * Called when the assistant produces a terminal non-tool response (`finishReason="stop"`).
+   * Enables Stop-Hook / self-verification loops; `stopHookActive` signals that the previous
+   * turn already continued via `onTurnEnd` so hooks can bound retries and prevent infinite loops.
+   */
+  onTurnEnd?(ctx: {
+    sessionId: string;
+    step: number;
+    assistantMessage: Message;
+    messages: readonly Message[];
+    stopHookActive: boolean;
+  }): Promise<TurnEndDecision> | TurnEndDecision;
 }
 
 /** Composes multiple hook implementations in registration order. */
@@ -90,6 +112,15 @@ export function composeHooks(...hookList: readonly HarnessHooks[]): HarnessHooks
         if (out.messages) currentMessages = out.messages;
       }
       return { messages: currentMessages };
+    },
+
+    async onTurnEnd(ctx) {
+      for (const h of hookList) {
+        if (!h.onTurnEnd) continue;
+        const decision = await h.onTurnEnd(ctx);
+        if (decision.action === "continue") return decision;
+      }
+      return { action: "end" };
     },
   };
 }

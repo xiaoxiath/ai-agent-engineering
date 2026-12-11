@@ -198,6 +198,12 @@ export interface LocalSandboxPolicy {
 
 > **失效边界**：再次重申，`LocalRestrictedSandbox` 的 `isolationLevel` 是 `"process_restricted"`——它的定位是**本地受控环境的受信命令包装器与自动化测试替身，而非 OS 文件系统监狱**。因为它依然运行在宿主机 OS UID 权限之下，无法阻挡白名单命令通过参数（如 `cat /etc/hosts`）或子命令钩子（如 `git -c`、`npm run`）访问宿主资源。只要你的产品面向多租户用户，或允许 Agent 执行不可信输入驱动的任意脚本，上线时就必须将 `SandboxProvider` 背后的实现替换为基于 Firecracker MicroVM、gVisor 或强 OS 沙箱的隔离运行时，并叠加 6.4 节的 TLS 终结型出站代理凭证注入与 Default-Deny 网络策略。
 
+### 进阶延伸：持久交互终端（PTY）与集群化热池调度
+
+上面的 `SandboxProvider.exec` 解决的是**一次性短命令**，但真实 Coding Agent 常遇到两类超出一招 `spawn` 边界的场景：
+1. **持久交互终端（PTY）与后台长驻进程**：运行 `npm run dev`、`pytest --watch` 或需要交互确认的 CLI 时，一次性命令要么被长驻进程挂死到超时，要么丢掉环境变量与目录上下文。成熟系统（如 Codex App Server 的 `command/exec` 配合 `/write`、`/resize`、`/outputDelta`、`/terminate`，以及 T3 Code 的 `NodePtyAdapter`）把终端抽象为**带唯一 ID、有界回滚缓冲、支持窗口缩放与断线重连、并在回合或会话结束时统一回收进程树的 PTY 会话**；同时对百 MB 级构建日志实行“截断返回摘要 + 完整输出落盘返回 `full_output_path`”，杜绝撑爆上下文。
+2. **从“单个沙箱”到“一群沙箱上云”**：当并发会话规模增长后，每次从零拉代码、装依赖的冷启动与空转 VM 账单会成为新瓶颈——而 6.4 节建立的**零密钥 Egress Proxy** 恰好是同质预热池（Warm Pool）能成立的前提，我们将在[第 12 章 §12.3](../part-05-eval-observability/ch12-production-platform.md)完整展开云端沙箱预热、回合末检查点与孤儿回收体系。
+
 至此，第二部分从上下文、工具、记忆文件系统到执行沙箱，已经把单个 Agent 运转所需的“感知、记忆与手脚”全部装配完毕。当单个 Agent 面临跨越数小时的长程流程、多角色协作分工与进程崩溃恢复时，一套简单的**有界 Agent 循环**就不够用了——下一部分，我们将进入编排架构与持久化运行时的核心深水区。
 
 > **2026 生态版本快照**

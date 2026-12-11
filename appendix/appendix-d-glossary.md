@@ -21,7 +21,16 @@
 | **MCP (Model Context Protocol)** | 模型上下文协议 | 连接 Agent 与外部工具、数据源的 JSON-RPC 2.0 开放协议；`2026-07-28` 版转向无状态 Streamable HTTP 与扩展插件模型。 |
 | **A2A (Agent2Agent Protocol)** | Agent 间互操作协议 | 面向异构、跨系统 Agent 间能力发现（Agent Card）与任务委派的开放协议（原 IBM ACP 已并入此体系）。 |
 | **ACP (Agent Client Protocol)** | Agent 客户端协议（Zed / JetBrains） | 解耦代码编辑器/IDE 与编码 Agent 进程的开放标准（常被称为 AI 编程 Agent 界的 LSP），注意与已并入 A2A 的旧版 IBM ACP 区分。 |
-| **AG-UI** | Agent-用户交互协议 | 由 CopilotKit 发起的交互层协议：采用 Agent → Client 单向事件流（SSE / WebSocket）推送工具状态与增量状态补丁（`STATE_SNAPSHOT` / `STATE_DELTA`），并配合客户端 HTTP 请求输入实现人工审批与中途纠偏。 |
+| **AG-UI** | Agent-用户交互协议 | 由 CopilotKit 发起的交互层协议：采用 Agent → Client 单向事件流（SSE / WebSocket）推送工具状态与增量状态补丁（`STATE_SNAPSHOT` / `STATE_DELTA`），配合帧级复合游标断线续传与客户端 HTTP 请求输入实现人工审批与中途纠偏。 |
+| **A2UI (Agent to User Interface)** | 声明式生成式 UI 协议（Google） | 坚持 "Data, not code" 的声明式界面载荷规范（v1.0，Apache 2.0）：Agent 流式输出 `createSurface` / `updateComponents` / `updateDataModel` 纯 JSON 与 `@path` 绑定，由客户端信任目录渲染原生组件，杜绝模型生成 JS/HTML 带来的 XSS 风险。 |
+| **MCP Elicitation** | MCP 结构化人机追问 | MCP `2026-07-28` 客户端原语，允许工具服务端在活跃请求内按 Form Mode（JSON Schema 表单）或 URL Mode（外带 OAuth/支付页）暂停收集用户输入，与高危密码学审批凭证严格解耦。 |
+| **Steering / Follow-Up** | 运行中抢占引导 / 回合尾续接 | 在长周期 Agent 循环中向 `SteeringQueue` 投递用户新指令的两种语义：`steer` 在当前工具批安全闭合后插入纠偏，`followUp` 待当前主任务收束后再延续执行。 |
+| **Native Passthrough** | 原生协议透传（模型网关） | 模型网关「只观测不篡改」的核心原则：直通厂商原生端点、版本头、推理加密签名与缓存断点，避免强转统一格式导致的协议降级与签名失效。 |
+| **Cache-Affinity Routing** | 缓存亲和粘滞路由 | 在合规与能力硬过滤之后，按会话或稳定前缀指纹（如 HRW 哈希 + 租约 TTL）将同一多轮对话稳定路由到同一上游部署/账号，保住 Prompt Caching 90% 读折扣。 |
+| **SSE Commit Point** | 流式响应提交点 | 模型网关区分 `PRE_COMMIT`（尚未向客户端吐出正文，可安全切换备用上游）与 `COMMITTED`（已发帧，严禁静默重放造成双写或内容拼接）的故障处理边界。 |
+| **Turn-End Checkpoint** | 回合末检查点 | 云端 Agent 在每回合工具批收束后同步落盘「事件流/对话状态 + 工作区增量快照」的策略，兼顾断线/Spot 抢占恢复能力与快照写入开销。 |
+| **Warm Pool** | 预热沙箱池 | 云端沙箱平台预先启动好基础镜像、仓库增量快照与依赖缓存的同质 MicroVM / 容器池；结合外部零凭证 Egress Proxy 使池内实例不带租户密钥，实现秒级认领。 |
+| **Harness Bundle** | 不可变 Harness 发布包 | 将系统提示词、工具 Schema、压缩阈值、缓存 TTL 与模型版本打包为单一不可变版本标识，配合灰度评测与在途会话钉住（Session Pinning）实现可回滚发布。 |
 | **MicroVM** | 微虚拟机 | 基于硬件虚拟化（如 KVM）且为每个沙箱提供独立 Linux 内核的轻量虚拟机（代表实现 AWS Firecracker）。 |
 | **Git Worktree** | Git 工作树隔离 | Git 原生支持从同一仓库检出多个独立工作目录与分支的机制，用于防止多写 Worker 并发修改同一代码库时产生文件覆盖冲突。 |
 | **Durable Execution** | 持久执行 | 通过事件溯源、日志化检查点与幂等副作用记录，使长程任务在进程崩溃或跨天等待人工审批后可无损恢复的执行模型。 |

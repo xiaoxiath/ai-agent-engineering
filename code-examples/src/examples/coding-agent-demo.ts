@@ -1,5 +1,5 @@
 /**
- * End-to-End Case Study 1: Minimal Coding Agent with Independent Final-State Verification (Ch13).
+ * End-to-End Case Study 1: Minimal Coding Agent with Independent Final-State Verification (Ch14).
  *
  * Demonstrates how `Agent = Model + Harness` works in software engineering:
  * 1. Builds a KV-cache-stable prefix incorporating repository `AGENTS.md`.

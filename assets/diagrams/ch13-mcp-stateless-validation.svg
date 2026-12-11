@@ -3,7 +3,7 @@
 <rect x="1" y="1" width="1118" height="688" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
 <path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#D97706" opacity="0.9" />
 <rect x="32" y="22" width="136" height="24" rx="12" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
-<text x="100.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#92400E">图 12-2 · 校验流程图</text>
+<text x="100.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#92400E">图 13-2 · 校验流程图</text>
 <text x="180" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">MCP 2026-07-28 无状态 Streamable HTTP 请求校验流水线</text>
 <text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">前置 L7 网关免解析 Body 按头路由限流 · MCP Server 四道强制入站校验闸门 · 确定性码点排序与异常隔离</text>
 <line x1="28" y1="78" x2="1092" y2="78" stroke="#94A3B8" stroke-width="1" />

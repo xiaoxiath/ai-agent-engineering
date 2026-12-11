@@ -54,7 +54,19 @@
 - **带坐标头与严格越界校验的切片读取**（`read_file`, L64–L109）：默认最多返回 200 行（`start + 199`），顶部标明 `lines ${start}-${end} of ${lines.length}`，对 `startLine > lines.length` 显式返回 `[READ_OUT_OF_RANGE]`、对 `endLine < startLine` 返回 `[INVALID_RANGE]`，再由 `truncateToolOutput(..., 8000)` 兜底，避免静默返回空内容误导模型以为文件为空。
 - **宁可拒改也不盲改的唯一片段替换**（`edit_file`, L111–L158）：先拒绝空字符串 `oldText`（防止 `indexOf("") === 0` 导致静默往文件头部错插内容），再同时校验未命中（`firstIdx === -1`）与多处歧义命中（`indexOf(oldText, firstIdx + 1) !== -1`）；失败时文件毫发无损，并直接告诉模型调用 `read_file` 或补充上下文重新定位。
 - **零 ReDoS 与防爆仓的线性字面量搜索**（`grep_files`, L160–L229）：刻意采用**纯线性时间的字面量精确子串匹配**（`line.includes(pattern)`），完全不暴露主线程同步 JavaScript `RegExp` 入口，从根源上杜绝模型生成的灾难性回溯正则（ReDoS）把 Node.js 单线程事件循环直接冻死（生产环境若确需正则检索，应交由保证线性时间复杂度的 RE2 引擎或受控 `ripgrep` 子进程执行）；遍历时自动跳过符号链接与 `.git`/`node_modules`/`dist`、忽略超过 256KB 的大文件、响应 `ctx.signal?.aborted` 取消信号，并将总命中硬限在 30 条（单行预览限 140 字符）。
-- **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L393–L404、L435）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
+- **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L494–L505、L536）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
+
+### 生产代码编辑引擎：匹配回退、格式保真与并发写锁
+
+上面的 `edit_file` 立住了“宁可拒改也不盲改”的最小安全底线，但真实代码仓库里还有四个高频坑会让朴素精确匹配频频卡壳：模型输出的智能引号/全角字符或尾随空白导致命中失败、Windows CRLF 文件被静默改写成 LF 引发整文件 Diff 污染、UTF-8 BOM 丢失，以及同轮多处编辑或并行工具同时写同一个文件造成丢更新。
+
+2026 年主流 Coding Agent 在编辑引擎上沉淀出三类成熟机制（工程对照可参考开源 `pi` 的 `edit-diff.ts` / `file-mutation-queue.ts` 与 Codex `apply_patch`）：
+
+| 维度 | 最小精确替换（本书 `edit_file`） | 生产级增强编辑引擎（Pi / Claude Code / Codex 实践） |
+|---|---|---|
+| **匹配策略** | 严格精确唯一子串匹配 | **两级回退**：先精确匹配，未命中再对引号/破折号/NFKC 与尾随空白做归一模糊匹配；Codex 采用带上下文锚点的 `apply_patch`（`*** Begin Patch`）格式 |
+| **编码与换行保真** | 原样读写 UTF-8 | 匹配前剥离 BOM 与归一化换行，写回时**精确恢复原始 BOM 与 CRLF 偏移**，杜绝制造整文件脏 Diff |
+| **过期与并发防线** | 单次串行执行 | Claude Code 强制**先 `Read` 后 `Edit`** 校验防基于过期内容盲改；多处 `edits[]` 校验区间互不重叠；按 `realpath` 建立进程内写锁队列，**同文件串行、不同文件并行** |
 
 > **一线手记（Keith）：面向消费者契约开放能力，以及 222 GB 清理的四道防误删闸门**
 >
@@ -87,6 +99,8 @@
 - 只把高频核心工具（如文件读写、搜索）以及一对极简元工具 **`tool_search` + `tool_invoke`** 放进每轮固定的静态前缀；
 - 其余几百个长尾业务工具（如 `stripe_create_invoice`、`jira_transition_issue`）在注册时全部标上 `deferred: true`，平时**完全不出现在模型的 `tools` 参数中**；
 - 当任务真的需要开具账单时，模型先调用 `tool_search({ query: "stripe invoice" })` 查回匹配工具的精确 JSON Schema，再调用 `tool_invoke` 传参执行。
+
+> **进阶变体：尾部增量工具声明（不改写已缓存前缀的动态工具切换）**。当系统需要在会话中途按模式切换可用工具集（例如进出 Plan Mode）时，直接删改请求顶部的 `tools` 列表会立刻击穿 KV Cache。开源内核 `pi` 的 `declareToolChanges` 给出了另一条折中路径：运行时可执行工具集允许变化，但不在顶部重写工具表，而是把变更差量（`toolsAdded` / `toolsRemoved`）作为系统消息**追加到对话尾部**，在支持增量声明的 Anthropic / OpenAI Responses 路径下既改变模型可见工具又保住早期缓存前缀，而实际权限边界仍由执行层 Hook 强把关。
 
 更妙的是它与第 3 章 KV Cache 经济性的完美契合：`tool_search` 查回的 Schema 是作为普通 `tool` 消息追加到**对话尾部**的，整个过程**丝毫没有修改顶部的静态 `tools` 前缀**！在 [registry.ts](../../code-examples/src/tools/registry.ts) 中，`getActiveTools()`（L113–L117）仅过滤非 `deferred` 工具并按与 Locale 无关的确定性码点序 `compareCodePoint` 排序，直接守护前缀缓存稳定；`searchDeferred()`（L127–L144）则将返回条数钳制在 `1–20` 之间，同样按得分与码点序稳定输出。
 

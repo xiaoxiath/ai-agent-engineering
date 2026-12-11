@@ -126,11 +126,11 @@ for (const mdPath of docFiles) {
   }
 }
 
-// 4. SVG diagram integrity (all 36 bespoke SVGs)
+// 4. SVG diagram integrity (all 42 bespoke SVGs)
 const svgDir = path.join(ROOT, "assets/diagrams");
 const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
-if (svgFiles.length !== 36) {
-  errors.push(`[SVG] Expected 36 diagrams in assets/diagrams/, found ${svgFiles.length}`);
+if (svgFiles.length !== 42) {
+  errors.push(`[SVG] Expected 42 diagrams in assets/diagrams/, found ${svgFiles.length}`);
 }
 for (const svgPath of svgFiles) {
   const raw = readFileSync(svgPath, "utf8").trim();
@@ -175,7 +175,7 @@ console.log(
     `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
     `  - Relative links: ${linksChecked} checked (0 broken)`,
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
-    `  - Bespoke SVG diagrams: ${svgFiles.length}/36 valid`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/42 valid`,
     `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1`,
   ].join("\n")
 );

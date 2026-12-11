@@ -78,7 +78,7 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 1. **Model 层（概率推理内核）**：只负责一件事——接收结构化的 `ModelRequest`（系统提示词、历史消息、工具定义），输出结构化的 `ModelResponse`（自然语言回复、工具调用请求、Token 用量）。它不关心工具怎么执行、文件放哪、会话要不要落库，也不应该把任何厂商私有 SDK 的类型泄漏到上层。
 2. **Harness 层（单会话执行框架）**：围绕「跑好这一个任务」构建的所有确定性基础设施。它包含最小主循环（第 2 章）、前缀稳定与两级上下文压缩（第 3 章）、防错工具契约与技能按需披露（第 4 章）、记忆与受限沙箱（第 5–6 章），以及挂载在 Hook 上的最小权限与防注入门禁（第 9 章）。Harness 必须做到**无界面依赖、可纯内存离线单测**。
-3. **Control Plane 层（多会话生产控制面）**：当 Agent 从个人电脑上的 Demo 变成多人并发使用的企业系统，单会话 Harness 之上自然长出控制面。它处理多任务隔离（如 `git worktree` 并行工作区，第 7 章）、事件溯源与审批挂起后的断点恢复（第 8 章）、OpenTelemetry 追踪与预算治理（第 11 章），以及面向 IDE 与前端的开放协议适配（如 Zed/JetBrains 推动的 ACP [12]、面向前端实时流的 AG-UI [13] 与工具连接标准 MCP [14]，第 12 章）。
+3. **Control Plane 层（多会话生产控制面）**：当 Agent 从个人电脑上的 Demo 变成多人并发使用的企业系统，单会话 Harness 之上自然长出控制面。它处理多任务隔离（如 `git worktree` 并行工作区，第 7 章）、事件溯源与审批挂起后的断点恢复（第 8 章）、OpenTelemetry 追踪与预算治理（第 11 章），以及面向 IDE 与前端的开放协议适配（如 Zed/JetBrains 推动的 ACP [12]、面向前端实时流的 AG-UI [13] 与工具连接标准 MCP [14]，第 13 章）。
 
 **三层解耦的失效边界**：如果你只是写一个给自己本地跑一次的数据清洗小脚本，强行搭建完整的 Control Plane（事件库、队列、多租户网关）属于典型的过度设计。**架构推断**：正确做法是**先用极轻的类型接口把三层边界立稳**，早期只运行 Model + 最小 Harness，等出现长时挂起审批、多人并发或多端复用需求时，再往 Control Plane 逐块挂载模块，而不必重构内核。
 
@@ -141,21 +141,22 @@ Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指�
 
 架构原则如果只停留在框图里，落地时很容易走样。全书配套的零第三方依赖 TypeScript 工程（`code-examples/`）从第一行代码起，就在 [types.ts](../../code-examples/src/core/types.ts) 与 [mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中用严格的类型契约把 Model、Harness 和 Control Plane 的边界钉死。
 
-下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L136`）中跨越全书的核心契约与架构预埋字段：
+下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L155`）中跨越全书的核心契约与架构预埋字段：
 
 | 核心类型 | 源码位置 | 关键字段 | 跨章工程职责 |
 |---|---|---|---|
 | `ToolCall` | `L9–L15` | `id`, `name`, `arguments`, `rawArgumentsError?` | 归一化工具调用；畸形 JSON 参数通过 `rawArgumentsError` 交由主循环转成可恢复错误喂回模型 |
-| `TokenUsage` | `L24–L29` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWriteTokens?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），对齐 OpenAI `prompt_tokens` 与 OTel GenAI 规范 |
-| `Message` | `L31–L46` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `compactedToolNames?` | 贯穿上下文压缩（可逆落盘指针）与安全策略（来源标签与单调污点继承） |
-| `ToolDefinition` / `ToolResult` | `L61–L85` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
-| `ModelRequest` / `ModelResponse` | `L92–L105` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断误判为成功 |
-| `AgentRunResult` | `L123–L136` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与累计账单，彻底告别解析异常字符串 |
+| `TokenUsage` | `L24–L32` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWrite5mTokens?`, `cacheWrite1hTokens?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），并支持按 5m / 1h TTL 拆分缓存写入成本 |
+| `OpaqueReasoningBlock` | `L40–L45` | `providerFamily`, `kind`, `opaque`, `signature?` | 同供应商族内原样透传 Anthropic `thinking` 签名、OpenAI 加密推理与 Gemini `thoughtSignature`，跨厂商时显式剥离（第 12 章） |
+| `Message` | `L47–L64` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `reasoningBlocks?` | 贯穿上下文压缩（可逆落盘指针）、推理态保留与安全策略（来源标签与单调污点继承） |
+| `ToolDefinition` / `ToolResult` | `L79–L103` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
+| `ModelRequest` / `ModelResponse` | `L110–L123` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断误判为成功 |
+| `AgentRunResult` | `L141–L155` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与累计账单，彻底告别解析异常字符串 |
 
-其中，[types.ts](../../code-examples/src/core/types.ts) 的 `Message` 契约直接承载了全书上下文管理与安全防线的元数据地基：
+其中，[types.ts](../../code-examples/src/core/types.ts) 的 `Message` 契约直接承载了全书上下文管理、推理态与安全防线的元数据地基：
 
 ```ts
-// code-examples/src/core/types.ts (L31-L46)
+// code-examples/src/core/types.ts (L47-L64)
 export interface Message {
   readonly role: Role;
   readonly content: string;
@@ -171,6 +172,8 @@ export interface Message {
   readonly taintedPrivateData?: boolean;
   /** Tool names absorbed into a compacted summary (for monotonic security auditing). */
   readonly compactedToolNames?: readonly string[];
+  /** Optional provider-native opaque reasoning state carried across same-provider turns. */
+  readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
 }
 ```
 
@@ -183,7 +186,7 @@ export interface Message {
 再看把三层边界彻底立住的两段核心契约——单方法模型供应商接口 `ModelProvider` 与九态显式终态 `StopReason`：
 
 ```ts
-// code-examples/src/core/types.ts (L107-L121)
+// code-examples/src/core/types.ts (L125-L139)
 export interface ModelProvider {
   readonly name: string;
   generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse>;
@@ -209,7 +212,7 @@ export type StopReason =
 有了 `ModelProvider` 这道隔离墙，我们立刻获得一个对工程质量至关重要的副产品：**全离线、100% 确定性的 Harness 单元测试能力**。真实大模型响应慢、花钱且带采样随机性；为此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 同时提供了测试替身与生产适配器两套实现：
 
 1. **`ScriptedModelProvider`（`L8–L38`）——可控故障注入与不可变录像**：接收静态响应或动态回调构成的 `ScriptedTurn` 序列，可在毫秒级离线单测中精确编排「非法工具名 → 连续三次重复报错 → 触发外泄拦截」及 `AbortSignal` 抛出 `AbortError` 的全部分支；每次 `generate()` 在录制前会先执行 `structuredClone(request)` 深拷贝写入 `recordedRequests`，确保主循环后续向 `messages` 追加消息绝不污染早期录像，便于精准断言 `tools` 顺序逐字节一致、拒绝消息按 `toolCallId` 正确回填以及压缩后 Token 确实下降。
-2. **`OpenAICompatibleProvider`（`L50–L196`）——零依赖真实模型适配器**：基于 Node.js 原生 `fetch` 实现同一个 `ModelProvider` 接口，可直接对接 OpenAI、OpenRouter、vLLM 或任意兼容网关。它透传 `AbortSignal`，提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，对工具参数的 `JSON.parse` 做安全包裹（畸形或非对象 JSON 写入 `rawArgumentsError` 而非抛异常炸毁会话），并原样保留上游真实的 `finish_reason`。从测试替身切到生产模型，只需替换配置里的一个 `provider` 实例，Harness 内核代码一行不用改。
+2. **`OpenAICompatibleProvider`（`L50–L196`）——零依赖教学与快速对接适配器**：基于 Node.js 原生 `fetch` 实现同一个 `ModelProvider` 接口，可快速对接 OpenAI Chat Completions、vLLM 或兼容网关。它透传 `AbortSignal`，提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，对工具参数的 `JSON.parse` 做安全包裹（畸形或非对象 JSON 写入 `rawArgumentsError` 而非抛异常炸毁会话），并原样保留上游真实的 `finish_reason`。**生产协议降级警示**：该适配器采用非流式 `/chat/completions` 最小公约数格式，便于理解最小闭环，但在真实多轮深度思考 Agent 中，把 Anthropic Messages（`thinking` 签名、`cache_control` 断点）、OpenAI Responses（加密推理项）或 Gemini（`thoughtSignature`）强行压成 Chat Completions 会触发 `400` 校验失败或缓存命中归零——生产环境应优先走各厂商原生协议透传（配合 `Message.reasoningBlocks` 保留不透明推理态），详见[第 12 章](../part-05-eval-observability/ch12-production-platform.md)。
 
 **`ScriptedModelProvider` 的失效边界**：脚本化 Mock 只能验证 **Harness 的确定性代码逻辑**（循环控制、Hook 拦截、事件发射、压缩算法），绝不能替代面向真实模型的端到端能力评测。模型到底能不能看懂你写的工具描述、面对真实脏数据会不会犯糊涂，必须留给第 10 章的真实模型评测套件来回答。
 
@@ -226,7 +229,8 @@ export type StopReason =
 | **记忆与隔离执行** | 第 5–6 章 | 文件系统优先记忆、混合检索与沙箱隔离执行 | `src/memory/`, `src/sandbox/` |
 | **多会话控制面** | 第 7–8 章 | 上下文隔离 Subagent、`git worktree` 并行、事件溯源与持久恢复 | `src/multi-agent/`, `src/runtime/` |
 | **安全与质量防线** | 第 9–11 章 | 最小代理权、防外泄策略、工具指纹、`pass^k` 评测与 OTel 可观测 | `src/security/`, `src/eval/`, `src/observability/` |
-| **协议与端到端实战** | 第 12–14 章 | 无状态 MCP、AG-UI 流式协议、Coding Agent 与企业级退款 Agent 闭环 | `src/protocols/`, `src/examples/` |
+| **生产基础设施平台** | 第 12 章 | 原生透传模型网关（中转代理）、Agent 上云预热与检查点、Harness 版本灰度 | `src/gateway/` |
+| **协议与端到端实战** | 第 13–15 章 | 无状态 MCP、AG-UI / A2UI 协议、Coding Agent 引导模式与企业退款闭环 | `src/protocols/`, `src/examples/` |
 
 地基已经打好，下一章我们直接掀开引擎盖，拆解 `runAgentLoop` 这套四百余行核心循环的每一颗螺丝。
 
@@ -241,9 +245,9 @@ export type StopReason =
 
 以下练习全部锚定本书零依赖配套工程，请在 `code-examples/` 目录下以 `npm test` 验证每一步改动（先保证原始测试套件全绿，再开始动手）：
 
-1. **验证非正常终态绝不误判为 `completed`**：打开 [types.ts](../../code-examples/src/core/types.ts)（`L101–L121`）对照 `ModelResponse.finishReason` 与九态 `StopReason` 契约，再到 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L212–L228`）查看无工具调用分支的终态分流逻辑。随后在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中仿照 `finishReason: "length"` 的用例（`L79–L92`），新增一条返回 `finishReason: "content_filter"` 的 `ScriptedModelProvider` 断言，验证结果必为 `stopReason === "error"` 且 `errorMessage` 包含 `content_filter`。**验收目标**：运行 `npm test`，全部测试（含新增用例）通过。
-2. **锁定入口 Guides 前馈约束（重名拒绝 + 码点排序 + 延迟隔离）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L79–L91`），确认初始化阶段如何校验工具名唯一性、按码点排序并过滤 `deferred: true`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增一条离线单测：（a）传入两个同名 `RegisteredTool`，用 `assert.rejects` 断言抛出 `Duplicate tool registration`；（b）按 `[zeta, alpha]` 乱序注册两个普通工具和一个 `deferred: true` 的工具，通过 `provider.recordedRequests[0].tools` 断言实际发往模型的工具名严格为 `["alpha", "zeta"]`。**验收目标**：运行 `npm test` 全绿，体会如何用确定性单测零成本守住前馈契约。
-3. **亲手走一遍「证据阶梯」差异**：对照 [types.ts](../../code-examples/src/core/types.ts)（`L17–L29`）的归一化 `TokenUsage` 契约，在本地临时改动 `AgentRunResult` 里的一个字段名（例如把 `totalUsage` 的某个属性改名），依次执行 `npm run typecheck` → `npm run build` → `npm test`，观察每一级究竟捕获了哪类错误；接着故意只修改一处运行时逻辑（例如把 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) `L215` 的 `"truncated"` 临时改为 `"completed"`），观察 `npm run typecheck` 和 `npm run build` 如何“一路绿灯”却在 `npm test` 处立刻翻红。**验收目标**：还原所有临时改动后重新执行 `npm test` 恢复全绿，亲手验证为什么“编译过了”远不等于“行为正确”。
+1. **验证非正常终态绝不误判为 `completed`**：打开 [types.ts](../../code-examples/src/core/types.ts)（`L119–L139`）对照 `ModelResponse.finishReason` 与九态 `StopReason` 契约，再到 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L219–L292`）查看截断工具拒执行与无工具调用分支的终态分流逻辑。随后在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中仿照 `finishReason: "length"` 的用例（`L79–L92`），新增一条返回 `finishReason: "content_filter"` 的 `ScriptedModelProvider` 断言，验证结果必为 `stopReason === "error"` 且 `errorMessage` 包含 `content_filter`。**验收目标**：运行 `npm test`，全部测试（含新增用例）通过。
+2. **锁定入口 Guides 前馈约束（重名拒绝 + 码点排序 + 延迟隔离）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L82–L94`），确认初始化阶段如何校验工具名唯一性、按码点排序并过滤 `deferred: true`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增一条离线单测：（a）传入两个同名 `RegisteredTool`，用 `assert.rejects` 断言抛出 `Duplicate tool registration`；（b）按 `[zeta, alpha]` 乱序注册两个普通工具和一个 `deferred: true` 的工具，通过 `provider.recordedRequests[0].tools` 断言实际发往模型的工具名严格为 `["alpha", "zeta"]`。**验收目标**：运行 `npm test` 全绿，体会如何用确定性单测零成本守住前馈契约。
+3. **亲手走一遍「证据阶梯」差异**：对照 [types.ts](../../code-examples/src/core/types.ts)（`L17–L32`）的归一化 `TokenUsage` 契约，在本地临时改动 `AgentRunResult` 里的一个字段名（例如把 `totalUsage` 的某个属性改名），依次执行 `npm run typecheck` → `npm run build` → `npm test`，观察每一级究竟捕获了哪类错误；接着故意只修改一处运行时逻辑（例如把 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) `L243` 的 `"truncated"` 临时改为 `"completed"`），观察 `npm run typecheck` 和 `npm run build` 如何“一路绿灯”却在 `npm test` 处立刻翻红。**验收目标**：还原所有临时改动后重新执行 `npm test` 恢复全绿，亲手验证为什么“编译过了”远不等于“行为正确”。
 
 ---
 

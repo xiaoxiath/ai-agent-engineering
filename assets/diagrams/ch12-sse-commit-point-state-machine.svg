@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 540" width="1120" height="540" role="img" aria-label="长推理 SSE 代理的「提交点（Commit Point）」状态机与断流止损">
+<defs>
+  <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker>
+  <marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker>
+  <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#B45309" /></marker>
+  <marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#BE123C" /></marker>
+  <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#6D28D9" /></marker>
+</defs>
+<rect x="1" y="1" width="1118" height="538" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#D97706" opacity="0.92" />
+<rect x="32" y="22" width="174" height="24" rx="12" fill="#FEF3C7" stroke="#D97706" stroke-width="1" />
+<text x="119" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#92400E">图 12-2 · 流式提交点状态机</text>
+<text x="220" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18.5" font-weight="700" fill="#0F172A">长推理 SSE 代理的「提交点（Commit Point）」状态机与断流止损</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">以向客户端写出首个语义 Delta 为硬分界：提交前可有限切换上游；提交后严禁静默重试，必须透传错误并由检查点恢复</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#CBD5E1" stroke-width="1" />
+<rect x="36" y="112" width="210" height="120" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="37" y="118" width="4" height="108" rx="2" fill="#4F46E5" />
+<text x="52" y="135" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E1B4B">INIT · 收到客户端请求</text>
+<text x="52" y="156" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 抽取 session 亲和键</text>
+<text x="52" y="174" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 绑定下游 close → Abort</text>
+<text x="52" y="192" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 选定合规亲和部署</text>
+<text x="52" y="210" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 向上游发起原生 SSE</text>
+<path d="M 246 172 L 296 172" fill="none" stroke="#4F46E5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-indigo)" />
+<rect x="298" y="102" width="292" height="140" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="299" y="108" width="4" height="128" rx="2" fill="#B45309" />
+<text x="314" y="125" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#78350F">PRE_COMMIT · 未提交缓冲态</text>
+<rect x="504" y="110" width="76" height="19" rx="9.5" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9" />
+<text x="542" y="123" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#92400E">可安全切换</text>
+<text x="314" y="146" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 有界缓冲 message_start / ping</text>
+<text x="314" y="164" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  （上限 64 KB 防慢源撑爆内存）</text>
+<text x="314" y="182" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 上游返回 503 / 529 / 建连失败 /</text>
+<text x="314" y="200" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  首包前 SSE error：</text>
+<text x="314" y="218" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  → 取消旧连接，切换健康上游并重 Pin</text>
+<text x="314" y="236" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 400 / 401 非重试错误直接原样透传</text>
+<path d="M 444 242 L 444 294 L 348 294 L 348 244" fill="none" stroke="#B45309" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-amber)" />
+<rect x="284" y="295" width="224" height="22" rx="11" fill="#FFFFFF" stroke="#B45309" stroke-width="1" />
+<text x="396" y="309.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">503 / 529 切换上游（≤ maxFailovers）</text>
+<path d="M 590 172 L 664 172" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)" />
+<rect x="579" y="137" width="96" height="22" rx="11" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="627" y="151.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">首个语义 Delta</text>
+<rect x="666" y="102" width="418" height="140" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="667" y="108" width="4" height="128" rx="2" fill="#059669" />
+<text x="682" y="125" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">COMMITTED · 已提交透传态（不可逆点）</text>
+<rect x="988" y="110" width="86" height="19" rx="9.5" fill="#FFE4E6" stroke="#E11D48" stroke-width="0.9" />
+<text x="1031" y="123" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#881337">禁止静默重试</text>
+<text x="682" y="146" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 写出 HTTP 200 + x-accel-buffering: no + 冲刷缓冲帧</text>
+<text x="682" y="164" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 每 ~15s 发送 ': keepalive' 注释防 ALB(60s)/CF(125s) 掐断</text>
+<text x="682" y="182" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 遵循下游 write() 背压（等 drain）防慢客户端 OOM</text>
+<text x="682" y="200" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 旁路解析 message_delta，累计 output_tokens 用覆盖不相加</text>
+<text x="682" y="218" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 若此时客户端断开 → 立即触发 upstreamAbort.abort() 止损</text>
+<path d="M 770 242 L 770 332" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)" />
+<rect x="702" y="275" width="136" height="22" rx="11" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="770" y="289.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">正常 EOF + 尾帧完整</text>
+<rect x="656" y="334" width="214" height="120" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="657" y="340" width="4" height="108" rx="2" fill="#059669" />
+<text x="672" y="357" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">TERMINAL · 正常结算</text>
+<text x="672" y="378" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• usageSource = upstream</text>
+<text x="672" y="396" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 按 5m/1h 写入 + 缓存读</text>
+<text x="672" y="414" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">  + 输出精确入账</text>
+<text x="672" y="432" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 释放并发许可与连接</text>
+<path d="M 976 242 L 976 332" fill="none" stroke="#BE123C" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-rose)" />
+<rect x="907" y="275" width="138" height="22" rx="11" fill="#FFFFFF" stroke="#BE123C" stroke-width="1" />
+<text x="976" y="289.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">流中 error / 异常 EOF</text>
+<rect x="886" y="334" width="202" height="120" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="887" y="340" width="4" height="108" rx="2" fill="#BE123C" />
+<text x="902" y="357" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#881337">TERMINAL · 截断告警</text>
+<text x="902" y="378" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 严禁静默切上游重发！</text>
+<text x="902" y="396" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 透传结构化 event: error</text>
+<text x="902" y="414" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 标 estimated_truncated</text>
+<text x="902" y="432" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 交第 8 章检查点恢复</text>
+<rect x="36" y="334" width="596" height="120" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="37" y="340" width="4" height="108" rx="2" fill="#475569" />
+<text x="52" y="357" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#0F172A">提交点后严禁静默重试的三条铁律（NativeModelGateway 已实测验证）</text>
+<text x="52" y="378" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">1. 生成非确定性：把半截响应和重试生成拼在一起会产生语义撕裂的乱码或损坏 JSON。</text>
+<text x="52" y="396" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">2. 副作用放大：已吐出的半截 tool_use 与新调用叠加，极易触发重复写文件或重复扣款。</text>
+<text x="52" y="414" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">3. 健康度失真：200 后的流中 overloaded_error 须计入熔断率，否则坏上游不被摘除。</text>
+<rect x="36" y="476" width="1052" height="42" rx="9" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.1" />
+<text x="562" y="501" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#1E3A8A">进阶防重复生成：将已提交流写入带游标的事件存储（如 (seq, frameIndex)），客户端断线带 Last-Event-ID 续传，零重跑、零二次计费</text>
+</svg>

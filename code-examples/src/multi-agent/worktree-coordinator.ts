@@ -1,5 +1,5 @@
 /**
- * Git Worktree Isolation Coordinator for Parallel Write Workers (Ch07 & Ch13).
+ * Git Worktree Isolation Coordinator for Parallel Write Workers (Ch07 & Ch14).
  *
  * BOUNDARY NOTE:
  * Git worktrees prevent concurrent working-tree file collisions across workers,

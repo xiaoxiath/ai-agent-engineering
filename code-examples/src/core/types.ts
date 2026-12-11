@@ -26,6 +26,22 @@ export interface TokenUsage {
   readonly outputTokens: number;
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
+  /** Optional TTL-split cache writes (Anthropic 5m = 1.25x, 1h = 2.0x). */
+  readonly cacheWrite5mTokens?: number;
+  readonly cacheWrite1hTokens?: number;
+}
+
+/**
+ * Provider-native opaque reasoning block (Ch01 / Ch13):
+ * preserves Anthropic `thinking`/`redacted_thinking` signatures, OpenAI Responses
+ * `reasoning.encrypted_content`, or Gemini `thoughtSignature` within the same
+ * provider family—and MUST be stripped when crossing provider families.
+ */
+export interface OpaqueReasoningBlock {
+  readonly providerFamily: "anthropic" | "openai_responses" | "gemini" | string;
+  readonly kind: "thinking" | "redacted_thinking" | "encrypted_reasoning" | "thought_signature";
+  readonly opaque: unknown;
+  readonly signature?: string;
 }
 
 export interface Message {
@@ -43,6 +59,8 @@ export interface Message {
   readonly taintedPrivateData?: boolean;
   /** Tool names absorbed into a compacted summary (for monotonic security auditing). */
   readonly compactedToolNames?: readonly string[];
+  /** Optional provider-native opaque reasoning state carried across same-provider turns. */
+  readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
 }
 
 export interface JsonSchemaProperty {

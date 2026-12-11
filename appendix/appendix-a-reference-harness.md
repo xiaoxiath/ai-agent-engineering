@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **27 项自动化测试**（含真实本地回环 HTTP MCP 服务端、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
+本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **34 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与粘滞路由实测、双队列运行中引导、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -12,7 +12,7 @@
 
 1. **纯 Node.js 标准库**：仅使用 Node.js `>= 22` 内置的 `node:fs/promises`、`node:crypto`、`node:child_process`、`node:test`、`node:assert/strict` 与原生 `fetch`，开发期仅依赖 `typescript` 与 `@types/node`。
 2. **严格类型纪律**：`tsconfig.json` 开启 `strict: true`、`noUncheckedIndexedAccess: true` 与 `noFallthroughCasesInSwitch: true`，确保接口契约清晰无歧义。
-3. **离线可复现 + 真模型可插拔**：所有核心逻辑均面向 `ModelProvider` 接口编程；测试与演示默认注入确定性的 `ScriptedModelProvider`，但第 6 章的受限子进程沙箱、第 4/13 章的真实文件编辑、第 7 章的真实 `git worktree` 隔离以及第 8/14 章的磁盘 JSONL 事件日志均为**真实系统调用实测**。
+3. **离线可复现 + 真模型可插拔**：所有核心逻辑均面向 `ModelProvider` 接口编程；测试与演示默认注入确定性的 `ScriptedModelProvider`，但第 6 章的受限子进程沙箱、第 4/14 章的真实文件编辑、第 7 章的真实 `git worktree` 隔离、第 12 章的真实 `node:http` 原生模型网关以及第 8/15 章的磁盘 JSONL 事件日志均为**真实系统调用实测**。
 
 ---
 
@@ -25,18 +25,19 @@ code-examples/
 ├── tsconfig.json
 ├── src/
 │   ├── core/
-│   │   ├── types.ts                # 第 1-2 章：Message / ToolDefinition / ModelProvider / StopReason
-│   │   ├── events.ts               # 第 2/8/12 章：结构化 AgentEvent 与 EventBus
-│   │   ├── hooks.ts                # 第 2 章：PreToolUse / PostToolUse / BeforeModelCall 组合管道
+│   │   ├── types.ts                # 第 1-2 章：Message / ToolDefinition / OpaqueReasoningBlock / 5m+1h 缓存用量 / StopReason
+│   │   ├── events.ts               # 第 2/8/13 章：结构化 AgentEvent 与 EventBus
+│   │   ├── hooks.ts                # 第 2 章：PreToolUse / PostToolUse / BeforeModelCall / OnTurnEnd(Stop Hook) 组合管道
+│   │   ├── steering-queue.ts       # 第 2/8 章：SteeringQueue 双队列（steer/followUp）与 Layer-1.5 错误分级器
 │   │   ├── mock-provider.ts        # 第 1/10 章：ScriptedModelProvider 与 OpenAICompatibleProvider
-│   │   └── agent-loop.ts           # 第 1-2 章：最小主循环、批前预鉴权、截断/取消处理与死循环检测
+│   │   └── agent-loop.ts           # 第 1-2 章：最小主循环、截断工具调用整批拦截、Steering/Stop Hook 与批中 Abort 配对
 │   ├── context/
 │   │   ├── context-manager.ts      # 第 3 章：KV Cache 稳定前缀构建、保守 CJK 估算与失效守卫
 │   │   └── compactor.ts            # 第 3 章：Tier 1 工具输出裁剪 + Tier 2 保留污点结构化交接压缩
 │   ├── tools/
 │   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 与 tool_invoke 鉴权
 │   │   ├── ptc-runner.ts           # 第 4 章：ProgrammaticToolBridge（allowedCallers + Hook/审计 + 旁路上下文）
-│   │   └── workspace-tools.ts      # 第 4/13 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
+│   │   └── workspace-tools.ts      # 第 4/14 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
 │   ├── memory/
@@ -46,35 +47,37 @@ code-examples/
 │   │   └── sandbox-runner.ts       # 第 6 章：SandboxProvider 抽象与进程组超时/取消受限本地执行器
 │   ├── multi-agent/
 │   │   ├── subagent-runner.ts      # 第 7 章：自动剥离写工具的只读上下文隔离 Subagent
-│   │   └── worktree-coordinator.ts # 第 7/13 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
+│   │   └── worktree-coordinator.ts # 第 7/14 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
 │   ├── runtime/
 │   │   ├── event-store.ts          # 第 8 章：追加写 JSONL 事件溯源存储（跨重启延续单调序号）
-│   │   └── durable-runner.ts       # 第 8/14 章：hex 命名原子检查点落盘（Fail-Closed）与会话串行跨实例幂等日志
+│   │   └── durable-runner.ts       # 第 8/15 章：hex 命名原子检查点落盘（Fail-Closed）与会话串行跨实例幂等日志
 │   ├── security/
 │   │   ├── policy-engine.ts        # 第 9 章：Fail-Closed 策略引擎、单调 Lethal Trifecta 阻断与绑定单次审批
-│   │   └── tool-pinning.ts         # 第 9/12 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
+│   │   └── tool-pinning.ts         # 第 9/13 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
 │   ├── eval/
 │   │   ├── graders.ts              # 第 10 章：真实确定性 stateAssertionGrader、读未压缩事件流 trajectoryPolicyGrader 与 finalOutputContains
 │   │   └── eval-runner.ts          # 第 10 章：防浮点溢出迭代组合数 pass@k / pass^k 与多试验评测器
 │   ├── observability/
 │   │   ├── telemetry.ts            # 第 11 章：OpenTelemetry GenAI (gen_ai.*) 追踪采集器
-│   │   └── cost-tracker.ts         # 第 11 章：Anthropic 用量归一化、Prompt Cache 0.1x/1.25x 账本与预算熔断
+│   │   └── cost-tracker.ts         # 第 11 章：Anthropic 用量归一化、5m(1.25x)/1h(2.0x) 缓存写账本与预算熔断
+│   ├── gateway/
+│   │   └── model-gateway.ts        # 第 12 章：零依赖 node:http 原生透传模型网关（HRW 缓存亲和、ZDR 过滤、SSE 提交点、Abort 透传）
 │   ├── protocols/
-│   │   ├── mcp-stateless-http.ts   # 第 12 章：MCP 2026-07-28 无状态 Streamable HTTP（含 -32020 路由头校验）
-│   │   ├── mcp-http-server.ts      # 第 12 章：零 Mock 回环 node:http MCP 服务端（防 DNS 重绑定/体量限流）与 fetch 客户端
-│   │   └── ag-ui-stream.ts         # 第 12 章：AG-UI 1.0 SSE 适配器（STATE_SNAPSHOT + 审批/硬拒绝分离 + interrupt 终态）
+│   │   ├── mcp-stateless-http.ts   # 第 13 章：MCP 2026-07-28 无状态 Streamable HTTP（含 -32020 路由头校验）
+│   │   ├── mcp-http-server.ts      # 第 13 章：零 Mock 回环 node:http MCP 服务端（防 DNS 重绑定/体量限流）与 fetch 客户端
+│   │   └── ag-ui-stream.ts         # 第 13 章：AG-UI 1.0 SSE 适配器（STATE_SNAPSHOT + 审批/硬拒绝分离 + (seq,frameIndex) 重放缓冲）
 │   └── examples/
-│       ├── coding-agent-demo.ts    # 第 13 章：Coding Agent 离线闭环修复与循环外独立终态验证
-│       ├── enterprise-agent-demo.ts# 第 14 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
-│       ├── local-hygiene-mcp-demo.ts# 第 4/8/12/14 章：零 Mock 工作区安全体检 + 真实 HTTP MCP 重启 + 写前意图恢复与 _to-clean/ 暂存审批
-│       └── mcp-server-cli.ts       # 第 12 章：可直连的独立本地 127.0.0.1 HTTP MCP 服务端 CLI（默认只读，写入需服务端绑定授权）
+│       ├── coding-agent-demo.ts    # 第 14 章：Coding Agent 离线闭环修复与循环外独立终态验证
+│       ├── enterprise-agent-demo.ts# 第 15 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
+│       ├── local-hygiene-mcp-demo.ts# 第 4/8/13/15 章：零 Mock 工作区安全体检 + 真实 HTTP MCP 重启 + 写前意图恢复与 _to-clean/ 暂存审批
+│       └── mcp-server-cli.ts       # 第 13 章：可直连的独立本地 127.0.0.1 HTTP MCP 服务端 CLI（默认只读，写入需服务端绑定授权）
 ├── templates/
 │   └── local-first-assistant/      # 第 3/5/9/11 章：0 代码本地优先 Markdown 个人工程助理开箱模板
 ├── infra/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 6 个测试文件，共 27 项单元、真实 HTTP MCP、子进程重启与端到端测试
+└── tests/                          # 7 个测试文件，共 34 项单元、真实 HTTP 网关/MCP、子进程重启与端到端测试
 ```
 
 ---
@@ -88,7 +91,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 27 项自动化测试
+# 2. 编译并执行全部 34 项自动化测试
 npm test
 
 # 3. 单独运行三个端到端演示（含零 Mock 本地真实 HTTP MCP 重启实验）
@@ -100,7 +103,7 @@ npm run demo:mcp-lab
 npm run mcp:server -- --workspace . --port 3877
 ```
 
-在 Node.js `v24.12.0` 下实测 **27/27 项测试全部通过**；三个演示分别输出：
+在 Node.js `v24.12.0` 下实测 **34/34 项测试全部通过**；三个演示分别输出：
 
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`
 - `npm run demo:enterprise`：`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`refundExecutions: 1`、`storedEvents: 17`、`agUiFrames: 17`、`finalCheckpointStatus: "completed"`
@@ -124,9 +127,9 @@ docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 > 1. `docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；每次 `docker compose up` 会通过 `postgres-migrate` 幂等执行 `02-init-app-role.sh`，自动补齐 `rejected` 状态约束并创建非超级用户角色 `agent_app`（`NOSUPERUSER`），对只追加表 `agent_events` / `idempotent_effects` 仅授予 `SELECT / INSERT`（禁止改写历史），对 `agent_checkpoints` 授予 `SELECT / INSERT / UPDATE`。
 > 2. **复用已有数据卷做原地升级时**：遵循官方 `postgres` Docker 镜像行为，`POSTGRES_PASSWORD` **仅在数据卷为空的首次初始化时生效**。因此原地升级已有旧卷时，**切勿**重新随机生成 `AGENT_PG_ADMIN_PASSWORD`，而应填入该旧卷初始化时设定的原管理员口令（若原管理员用户名不是默认的 `agent`，同步指定 `AGENT_PG_ADMIN_USER`），`AGENT_APP_PASSWORD` 则可正常设置或轮换；否则 `postgres-migrate` 会因管理员认证失败返回退出码 `2`。
 
-### 接入真实 LLM 供应商
+### 接入真实 LLM 供应商（注意原生协议边界）
 
-`src/core/mock-provider.ts` 内置了零依赖的 `OpenAICompatibleProvider`，可直接对接 OpenAI API 或任何兼容 `/v1/chat/completions` 的网关（如 OpenRouter、vLLM、LiteLLM Proxy），并挂载真实的工作区工具供模型检视源码与测试文件：
+`src/core/mock-provider.ts` 内置了零依赖的 `OpenAICompatibleProvider`，适合**教学验证与快速原型**对接 `/v1/chat/completions` 兼容端点（如 OpenAI、OpenRouter、vLLM、LiteLLM Proxy），并挂载真实的工作区工具供模型检视源码与测试文件。**但面向生产环境务必牢记第 12 章 §12.2 的硬教训**：跨厂商强转成统一 Chat Completions 会丢弃 Anthropic `thinking` 签名、Gemini `thoughtSignature`、显式 `cache_control` 断点与 OpenAI Responses API 推理项；生产接入请直接使用官方原生 SDK 或走**原生协议透传网关**（参考 [model-gateway.ts](../code-examples/src/gateway/model-gateway.ts)）：
 
 ```ts
 import path from "node:path";
@@ -158,13 +161,14 @@ console.log(result.stopReason, result.finalOutput);
 
 ---
 
-## A.4 从参考骨架走向生产环境的四个替换点
+## A.4 从参考骨架走向生产环境的五个替换点
 
-本参考工程刻意保持轻薄，便于读者看清每一层职责；真正部署到多租户生产环境时，通常需要沿着相同接口替换四个基础设施实现（工程经验）：
+本参考工程刻意保持轻薄，便于读者看清每一层职责；真正部署到多租户生产环境时，通常需要沿着相同接口替换五个基础设施实现（工程经验）：
 
 | 层次 | 本书参考实现 | 生产环境典型替换 |
 |---|---|---|
-| **执行沙箱**（第 6 章） | `LocalRestrictedSandbox`（本机进程白名单封装） | Firecracker MicroVM（E2B）、gVisor（Modal）或容器/可选 VM 工作区（Daytona） |
+| **执行沙箱**（第 6 / 12 章） | `LocalRestrictedSandbox`（本机进程白名单封装） | Firecracker MicroVM（E2B）、gVisor（Modal）或 K8s `Agent Sandbox` / Daytona 预热池 |
+| **模型流量与成本网关**（第 12 章） | `NativeModelGateway` + `StickyAffinityRouter` | 1 档直连 → 2 档 `yetone/magpie` 或单机 New API → 3 档 LiteLLM / Bifrost / Agent Router / agentgateway 集群 |
 | **事件与检查点存储**（第 8 章） | `JsonlEventStore` + `FileCheckpointStore` | PostgreSQL + DBOS、Temporal 集群或 Restate Virtual Objects |
 | **混合检索索引**（第 5 章） | 内存版 `hybridSearchRRF` | PostgreSQL `pgvector` + BM25（ParadeDB）、Elasticsearch 或专用时序记忆服务（Zep / Graphiti） |
 | **遥测后端**（第 11 章） | 内存版 `GenAiTelemetryCollector` | 标准 OpenTelemetry SDK OTLP 导出至 Langfuse、Arize Phoenix、Datadog 或 Honeycomb |

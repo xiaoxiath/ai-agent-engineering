@@ -1,5 +1,5 @@
 /**
- * Durable Execution Primitives: Atomic Checkpoint Store & Local Idempotency Journal (Ch08 & Ch14).
+ * Durable Execution Primitives: Atomic Checkpoint Store & Local Idempotency Journal (Ch08 & Ch15).
  *
  * Delivery semantics (precise distributed-systems contract):
  * - Locally provides **at-least-once execution with serialized deduplication** backed by

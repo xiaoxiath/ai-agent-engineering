@@ -43,7 +43,7 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 两家主流模型平台都把这条底层物理规律写进了计费与 API 架构中，但**前缀匹配的层级细节略有不同**：
 
 - **Anthropic Prompt Caching** [5]：按固定的 **`tools → system → messages`** 层级顺序校验缓存前缀（且需满足平台最小缓存 Token 门槛并在断点处写入或启用自动缓存）。命中缓存读取（Cache Read）的单价仅为基准输入单价的 **0.1×**（直接省去 90% 的输入费用）；首次写入缓存时，5 分钟 TTL 的 Cache Write 为 **1.25×**，1 小时 TTL 的 Cache Write 为 **2×**。由于 `tools` 排在 `system` 之前，若在 `tools` 处设置了有效缓存断点且满足最小门槛，改动 `system` 仍可保住上游 `tools` 前缀缓存，但一旦改动 `tools`，其后的 `system` 与 `messages` 缓存会级联失效。
-- **OpenAI Prompt Caching** [6]：采用针对完整序列化输入前缀的自动匹配（raw-prefix caching），超过平台最小长度门槛（如 1,024 tokens）后按固定步长自动复用。只要把静态不变的内容放在 Prompt 最前面、易变内容放在后面，即可自动命中前缀缓存，同时压低输入费用和首 Token 延迟（TTFT）。
+- **OpenAI Prompt Caching** [6]：采用针对完整序列化输入前缀的自动匹配（raw-prefix caching），超过平台最小长度门槛（如 1,024 tokens）后按模型代际对应的块步长自动复用。只要把静态不变的内容放在 Prompt 最前面、易变内容放在后面，即可自动命中前缀缓存，同时压低输入费用和首 Token 延迟（TTFT）。
 
 光看倍率不够直观，我们用一组严格基于 Anthropic 官方倍率 [5] 的纯理论算例，算一笔 20 轮编码任务的账（简化假设：静态前缀含系统指令与工具 Schema 共 10,000 Token，每轮追加 1,000 Token 新消息；**每一轮均在累计前缀与上一轮消息末尾正确设置缓存断点、满足最小 Token 门槛并实现完整前缀复用**；所有轮次在 5 分钟 TTL 内连续完成，以下仅统计输入等效成本，忽略输出 Token）：
 
@@ -86,7 +86,7 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 
 1. **三段式稳定分层**：`buildStablePrefix` 把基础系统指令、仓库级契约（`AGENTS.md`）和技能轻量索引（仅名称与简介，见第 4 章）按固定顺序与分隔符拼接，天然把高稳定性的全局配置锁在最前面。
 2. **基于确定性码点排序消除工具抖动**：无论外部插件或 MCP Server 以什么顺序注册工具，`compareCodePoint`（`L13–L15`，直接比较码点 `a < b ? -1 : a > b ? 1 : 0`）都会将其归一化为严格且与操作系统区域设置（Locale）无关的字节序；前两章核心执行循环 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L45–L47`、`L87–L90`）在过滤非延迟工具时也采用了完全一致的码点排序契约，避免因跨节点 `localeCompare` 差异或注册顺序抖动导致缓存击穿。
-3. **`prefixHash` 是本地内容漂移检测器，真命中必须看服务端回执**：`prefixHash` 用 `"\0"` 分隔符把 `systemPrompt` 与序列化后的 `sortedTools` 一并做 SHA-256 指纹，供 `PrefixStabilityGuard` 在本地第一时间捕获“有人不小心塞进了时间戳或重排了工具”这类内容漂移并在单元测试或监控里拉红。但务必清醒：**本地 `cacheStable: true` 只说明发出去的内容没变，并不等同于服务端一定命中了缓存**（还受最小 Token 门槛、断点位置、TTL 过期与路由槽位影响）。真实缓存命中率必须以模型服务端返回的 `cacheReadTokens` 用量遥测为准——尤其要注意，本书 [types.ts](../../code-examples/src/core/types.ts)（`L17–L29`）将 `TokenUsage.inputTokens` 统一归一化为**含缓存读写的总输入 Token**（对齐 OpenAI `prompt_tokens` 与 OpenTelemetry GenAI 规范），而 Anthropic 原生 API 返回的 `input_tokens` **不含** `cache_read_input_tokens` 与 `cache_creation_input_tokens`，在 Provider 适配器里必须三者相加后再填入 `inputTokens`，否则缓存命中率与账单统计都会严重失真。
+3. **`prefixHash` 是本地内容漂移检测器，真命中必须看服务端回执与路由亲和**：`prefixHash` 用 `"\0"` 分隔符把 `systemPrompt` 与序列化后的 `sortedTools` 一并做 SHA-256 指纹，供 `PrefixStabilityGuard` 在本地第一时间捕获“有人不小心塞进了时间戳或重排了工具”这类内容漂移并在单元测试或监控里拉红。但务必清醒：**本地 `cacheStable: true` 只说明发出去的内容没变，并不等同于服务端一定命中了缓存**（还受最小 Token 门槛、断点位置、TTL 过期与**上游路由槽位**影响——如果外层中转网关采用轮询把第 1 轮发到账号 A、第 2 轮发到账号 B，即便前缀逐字节一致，命中率依然会归零，详见[第 12 章 §12.2](../part-05-eval-observability/ch12-production-platform.md)的缓存亲和路由）。真实缓存命中率必须以模型服务端返回的 `cacheReadTokens` 用量遥测为准——尤其要注意，本书 [types.ts](../../code-examples/src/core/types.ts)（`L17–L32`）将 `TokenUsage.inputTokens` 统一归一化为**含缓存读写的总输入 Token**（对齐 OpenAI `prompt_tokens` 与 OpenTelemetry GenAI 规范），而 Anthropic 原生 API 返回的 `input_tokens` **不含** `cache_read_input_tokens` 与 `cache_creation_input_tokens`，在 Provider 适配器里必须三者相加后再填入 `inputTokens`，否则缓存命中率与账单统计都会严重失真。
 4. **CJK 感知的本地启发式估算与生产预算边界**：中文字符在主流 BPE 分词器中往往远密于英文，简单按“字符数 / 3.5”会严重低估中文上下文体积。`estimateTokens`（`L22–L40`）将常见 CJK 及全角标点区间保守按约 **1 Token/字**计、其余拉丁字符与代码按约 **3.5 字符/Token**计，再给每条消息加上 6 Token 的角色封装开销。它明确定位为**发起调用前的零开销本地启发式估算**；在生产预算控制中，还必须把系统提示词、工具 Schema 体积以及输出 Token 预留（`maxTokens`）一并纳入总预算，或直接调用模型厂商提供的服务端 Token 计数接口（如 Anthropic `count_tokens`）做精确校验。
 
 > **一线手记（Keith）：启动只读 3 个文件，把上下文预算锁在 3.5K Token 内**

@@ -1,5 +1,5 @@
 /**
- * Zero-Mock Local Infrastructure Lab: Safe Workspace Hygiene over Real HTTP MCP (Appendix A / Ch04 / Ch08 / Ch12).
+ * Zero-Mock Local Infrastructure Lab: Safe Workspace Hygiene over Real HTTP MCP (Appendix A / Ch04 / Ch08 / Ch13).
  *
  * Demonstrates real local infrastructure with zero network/filesystem/HTTP mocks:
  * 1. Real loopback HTTP MCP 2026-07-28 server (`node:http` on `127.0.0.1`) exposing:

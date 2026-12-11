@@ -3,7 +3,7 @@
 <rect x="1" y="1" width="1118" height="682" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
 <path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#2563EB" opacity="0.9" />
 <rect x="32" y="22" width="146" height="24" rx="12" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1" />
-<text x="105.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">图 12-1 · 四层协议栈图</text>
+<text x="105.0" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#1D4ED8">图 13-1 · 四层协议栈图</text>
 <text x="190" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#0F172A">2026 Agent 四层开放协议栈（按连接对象分层）</text>
 <text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">职责正交、彼此互补的工程分层视图：用户交互（AG-UI）· IDE 宿主（ACP）· 对等协同（A2A）· 工具连接（MCP）</text>
 <line x1="28" y1="78" x2="1092" y2="78" stroke="#94A3B8" stroke-width="1" />

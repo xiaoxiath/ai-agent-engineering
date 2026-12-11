@@ -1,4 +1,4 @@
-# 第 12 章 2026 Agent 开放协议栈（MCP / A2A / ACP / AG-UI）
+# 第 13 章 2026 Agent 开放协议栈（MCP / A2A / ACP / AG-UI / A2UI）
 
 周五下午四点，基础设施团队对部署在 Kubernetes 上的内部 MCP 工具集群做了一次常规滚动发布。短短三十秒内，正在运行中的数十个代码与运维 Agent 集体报错中断——不是业务接口挂了，而是旧版有状态 MCP 服务端把 `Mcp-Session-Id` 存在进程内存里，Pod 一重启，所有粘性会话瞬间作废。更让团队头疼的是另一边：Web 前端为了画工具进度条和人工审批弹窗，自己发明了一套私有 WebSocket 字段；IDE 插件组又给三款编码 Agent 各写了一套命令行封装。每换一次底层运行时，整条链路都要推倒重来。
 
@@ -6,11 +6,11 @@
 
 ---
 
-## 12.1 四层互补协议栈：从“协议混战”到分层治理
+## 13.1 四层互补协议栈：从“协议混战”到分层治理
 
 理解 2026 年的 Agent 协议生态，最好的办法是把 **Agent Harness 控制面** 放在圆心，顺着四个方向看它分别与谁对话：向下连接工具与数据，横向连接外部对等 Agent，向开发工具连接代码编辑器/IDE，向上连接最终用户的交互界面。需要说明的是，下图并非某家标准组织颁布的官方层级模型，而是**本书按连接对象组织的工程分层视图**：
 
-![图 12-1：2026 Agent 四层开放协议栈与 AAIF 10 项目厂商中立治理](../../assets/diagrams/ch12-four-layer-protocol-stack.svg)
+![图 13-1：2026 Agent 四层开放协议栈与 AAIF 10 项目厂商中立治理](../../assets/diagrams/ch13-four-layer-protocol-stack.svg)
 
 这四份协议各守一条边界，互不替代：
 
@@ -30,7 +30,7 @@
 
 ---
 
-## 12.2 深度解析 MCP 2026-07-28：走向云原生无状态与安全加固
+## 13.2 深度解析 MCP 2026-07-28：走向云原生无状态与安全加固
 
 MCP（Model Context Protocol）是四层协议中落地最广的一层，负责把五花八门的数据库、代码托管、工单系统与 SaaS API 统一包装成 Agent 可发现、可调用的标准工具契约 [2]。
 
@@ -54,6 +54,7 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 ### 插件化扩展、新攻击面与工具上下文治理
 
 为了防止核心规范无限膨胀，MCP `2026-07-28` 把高阶能力收口为显式声明的插件化扩展 [2]：
+- **`elicitation`（人机追问与表单收集原语）**：当 MCP 工具执行中途发现缺少关键业务参数或需要用户外带确认时，服务端可在当前活跃请求内按 **Form Mode**（下发 `requestedSchema` 由宿主前端原生渲染结构化表单）或 **URL Mode**（引导用户到受控外部页完成 OAuth / 支付 / 敏感输入，敏感凭证完全不经由模型上下文）发起追问，客户端返回 `accept` / `decline` / `cancel` [2]。在 `2026-07-28` 默认无状态模式下，它通过多轮往返（Multi Round-Trip Requests）运行，使「Ask-User」类交互不再依赖某一家宿主私有字段。
 - **`io.modelcontextprotocol/tasks`**：异步长任务扩展。面对编译构建、全库扫描、跨源深度研究等无法在单次 HTTP 请求内返回的耗时工具，服务端返回任务句柄，支持标准化的状态轮询与进度更新，告别同步 HTTP 网关的请求超时断连。
 - **`io.modelcontextprotocol/ui`（MCP Apps）**：允许 MCP Server 向宿主客户端返回内联交互式 UI（如参数表单、图表卡片、局部确认界面）。但交互能力增强也同步放大了安全风险：**OWASP MCP Top 10** [10] 明确列出的 **Tool Poisoning**（工具描述或返回中暗藏诱导指令）与 **Rug Pull**（上线审核后静默篡改工具定义或 UI 载荷）会直接威胁宿主环境。上线外部 MCP Server 前，务必结合第 9 章实现的 `ToolPinRegistry`（[tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts)）对工具名、描述与 Schema 做 SHA-256 哈希钉扎，同时把 MCP Apps 渲染严格关在无宿主凭证权限的沙箱 iframe 中。
 
@@ -61,9 +62,9 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ### 架构与契约剖析：无状态 Streamable HTTP 四道入站校验
 
-本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L486，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler`、`extractXMcpHeaders` 与 `buildMcpParamHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 12-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
+本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L486，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler`、`extractXMcpHeaders` 与 `buildMcpParamHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 13-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
 
-![图 12-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch12-mcp-stateless-validation.svg)
+![图 13-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch13-mcp-stateless-validation.svg)
 
 `StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L57–L371）的每一道校验闸门与标准响应语义对照如下：
 
@@ -132,7 +133,7 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ---
 
-## 12.3 A2A、Zed ACP 与 AG-UI：补齐协同、IDE 与前端交互三块拼图
+## 13.3 A2A、Zed ACP 与 AG-UI：补齐协同、IDE 与前端交互三块拼图
 
 有了 MCP 管住“Agent 如何用工具”，另外三条边界同样需要各自精准的开放标准。
 
@@ -165,15 +166,23 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 由 **CopilotKit** 发起的 **AG-UI（Agent-User Interaction Protocol）** [9] 专门标准化“Agent 后端 ↔ 用户前端”的交互契约：
 - **Agent→Client 单向事件流 + 客户端 HTTP 提交**：服务端通过 **SSE 或 WebSocket** 向前端单向推送标准生命周期与工具事件（如携带 `runId` 的 `RUN_STARTED` 与携带显式 `outcome` 的 `RUN_FINISHED`、`STEP_STARTED`、`TOOL_CALL_START` / `TOOL_CALL_END` / `TOOL_CALL_RESULT`），而客户端的用户新消息、人工审批结果与运行中纠偏指令则通过标准 **HTTP 请求** 提交回宿主后端 [9]。
 - **状态基线（`STATE_SNAPSHOT`）与增量补丁（`STATE_DELTA`）**：先以 `STATE_SNAPSHOT` 下发完整状态基线，再用基于 RFC 6902 JSON Patch 的 `STATE_DELTA` 增量同步 UI 状态，前端无需反复全量拉取即可实时渲染执行面板、待审批卡片与阻断记录 [9]。
-- **与 MCP Apps / 生成式 UI 的协作分工**：MCP Apps（`io.modelcontextprotocol/ui`）[2] 解决的是“远端某个具体工具需要自带一块交互微界面”，而 AG-UI [9] 负责整条 Agent 会话的主干生命线、全局状态同步以及人机中断与恢复，两者在宿主前端内天然互补。
+- **与 MCP Apps / A2UI 生成式 UI 的三层分工**：当产品不仅需要“流式推送状态”，还需要 Agent 动态拼出表单、审批卡或交互图表时，2026 年前端生态已经形成职责正交的三层分工——**AG-UI 管传输管道、Google A2UI 管声明式原生界面载荷、MCP Apps 管远端工具自带的隔离微界面** [2][9][15][16]：
+
+| 协议层 | 职责定位 | 典型载体与安全模型 | 适用边界 |
+| :--- | :--- | :--- | :--- |
+| **AG-UI 1.0** [9] | 传输通道与会话生命周期总线 | SSE / WebSocket 单向事件流 + 客户端 HTTP 提交（`RUN_*`、`TOOL_CALL_*`、`STATE_DELTA`） | 整条会话的主干状态同步、审批中断与运行中纠偏 |
+| **Google A2UI v1.0** [15][16] | 声明式生成式 UI 载荷（"Data, not code"） | Agent 向渲染器流式发送纯 JSON 信封（`createSurface`、`updateComponents`、`updateDataModel`、`deleteSurface`）与 `@path` 数据绑定；客户端仅渲染协商白名单 `catalogId` 内的原生组件（React / Flutter / SwiftUI 等），**绝不执行模型生成的 JS/HTML**，天然免疫 XSS | 跨端（Web / 移动端 / 桌面）需要跟随宿主设计体系、强类型校验的动态表单与业务卡片（可承载于 AG-UI 事件流之上） |
+| **MCP Apps**（`io.modelcontextprotocol/ui`）[2] | 远端 MCP 工具自带的交互微界面 | 沙箱 `iframe` 内联渲染远端工具返回的完整 HTML/JS 交互界面，与宿主凭证严格隔离 | 第三方或独立团队维护的 MCP Server 需要交付自定义复杂可视化（如地图、BI 图表、外部配置器） |
+
+> **选型克制**：普通文本聊天、Diff 审阅与固定样式的审批弹窗，直接用 **AG-UI `STATE_DELTA` + 宿主机固定组件** 最轻最快；只有当 Agent 需要跨多端动态编排业务界面且禁止任意脚本执行时，才值得叠加 **A2UI**；而涉及第三方独立 UI 资产时，才用 **MCP Apps** 放进无凭证沙箱 `iframe` 隔离运行。
 
 下面这张时序图展示了本书 Harness 如何把 `preToolUse` 策略判定（硬拒绝分流 A、人工审批中断分流 B 与异常失败分流 C）经由 `EventBus` 与 AG-UI 适配器无损推送到前端界面，并由前端经 HTTP POST 回传人工审批决策恢复新 Run：
 
-![图 12-3：AG-UI 1.0 实时事件流、审批分流与 interrupt 终态时序](../../assets/diagrams/ch12-agui-interrupt-sequence.svg)
+![图 13-3：AG-UI 1.0 实时事件流、审批分流与 interrupt 终态时序](../../assets/diagrams/ch13-agui-interrupt-sequence.svg)
 
-### 契约与代码剖析：内部 Harness 事件映射为 AG-UI 1.0 最小化 SSE 流
+### 契约与代码剖析：内部 Harness 事件映射为 AG-UI 1.0 最小化 SSE 流与帧级断线续传
 
-配套实现 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)（L16–L236）是对齐 **AG-UI 1.0 核心事件契约的最小化子集**。因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射与 SSE 帧编码（`translateToAgUiEvents`，L84–L213）：
+配套实现 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)（L16–L291）是对齐 **AG-UI 1.0 核心事件契约的最小化子集**。因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射、SSE 帧编码（`translateToAgUiEvents`，L84–L213），以及面向浏览器断线重连的帧级重放缓冲（`AgUiReplayBuffer`，L252–L291）：
 
 | 内部 `AgentEvent` | 译出的 AG-UI 1.0 事件流 | 关键语义与安全不变量 |
 | :--- | :--- | :--- |
@@ -183,10 +192,10 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 | `tool_call_blocked`（L122–L160） | `STATE_DELTA`（RFC 6902 JSON Patch） | `requiresApproval: true` → `replace /pendingApproval`（附原始 `arguments`）；硬拒绝 `false` → `add /blockedToolCalls/-`，绝不误渲染审批按钮 |
 | `run_finished`（L161–L209） | `RUN_FINISHED`（带 `outcome`）或 `RUN_ERROR` | `interrupted_for_approval` → `outcome: interrupt`；`aborted` → `cancelled`；`completed` → `success`；其余异常终态 → **`RUN_ERROR`** |
 
-因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入通过有状态翻译器 `createAgUiTranslator(runId)` 在单次 Run 内记住审批上下文，并通过 `encodeSseFrame` 编码输出标准 SSE 帧：
+因为 `tool_call_blocked` 与随后的 `run_finished` 是两条独立事件，生产接入通过有状态翻译器 `createAgUiTranslator(runId)` 在单次 Run 内记住审批上下文，并通过 `encodeSseFrame` 携带可选 `id:` 游标输出标准 SSE 帧（同时由 `AgUiReplayBuffer` 以 `${seq}:${frameIndex}` 复合游标处理单内部事件展开多帧的断线续传）：
 
 ```ts
-// 源码路径：code-examples/src/protocols/ag-ui-stream.ts (L219–L236)
+// 源码路径：code-examples/src/protocols/ag-ui-stream.ts (L219–L244)
 export function createAgUiTranslator(runId: string): (event: AgentEvent) => AgUiEvent[] {
   let lastApprovalInterrupt: AgUiInterrupt | undefined;
   return (event: AgentEvent): AgUiEvent[] => {
@@ -202,8 +211,16 @@ export function createAgUiTranslator(runId: string): (event: AgentEvent) => AgUi
   };
 }
 
-export function encodeSseFrame(ev: AgUiEvent): string {
-  return `event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
+export interface AgUiCursorFrame {
+  readonly cursor: string;
+  readonly seq: number;
+  readonly frameIndex: number;
+  readonly event: AgUiEvent;
+}
+
+export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
+  const idLine = cursorId ? `id: ${cursorId}\n` : "";
+  return `${idLine}event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`;
 }
 ```
 
@@ -212,13 +229,13 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L90–L98）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
 3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L358–L371 验证）。
 4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L373–L406 验证）。
-5. **最小化子集的生产补全**：真实生产环境部署 AG-UI 1.0 时，除上述子集外，还应补充配对的 `STEP_FINISHED`（与流式文本 `TEXT_MESSAGE_*` 事件）、在用户提交审批后显式下发 `STATE_DELTA` 将 `/pendingApproval` 清空为 `null`，并实现客户端到宿主的审批 HTTP POST 接口以及基于游标（如 `Last-Event-ID`）的断线重连重放。
+5. **复合帧游标 `(seq, frameIndex)` 与生产补全（L234–L291）**：一条内部 `AgentEvent`（单个 `seq`）往往展开成多条 SSE 帧（例如 `tool_call_completed` 会连续发射 `TOOL_CALL_END` 与 `TOOL_CALL_RESULT`）。若客户端恰好在两帧之间断线，仅拿粗粒度 `seq` 做 `Last-Event-ID` 会要么丢掉第二帧、要么重复吐出第一帧；[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts) 中的 `AgUiReplayBuffer`（L252–L291，对应 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 验证）改用 `${seq}:${frameIndex}` 复合游标精确续传，并在历史游标已滚出环形窗口时返回 `requiresSnapshot: true` 触发全量 `STATE_SNAPSHOT` 重同步。完整生产部署还应补齐配对的 `STEP_FINISHED`、流式文本 `TEXT_MESSAGE_*` 帧，以及审批通过后将 `/pendingApproval` 清空为 `null` 的 `STATE_DELTA`。
 
 > **失效边界**：对于无 UI 界面的后台定时巡检、Webhook 自动工单分拣或离线批处理 Agent，引入 AG-UI 毫无收益，直接把事件写进 OTel Trace 与 `JsonlEventStore` 即可。
 
 ---
 
-## 12.4 工程落地决策：别为了“协议齐全”增加无谓跳数
+## 13.4 工程落地决策：别为了“协议齐全”增加无谓跳数
 
 理解了四层协议栈之后，最考验架构师定力的反而是**克制**。Anthropic 在 *Building effective AI agents* 中提醒过一个朴素原则：始终从最简单、最直接的可组合原语起步，只有当复杂度确实带来可验证收益时才引入额外抽象 [13]。下面这份决策表总结了生产落地的选型边界（属于**架构推断与工程经验**）：
 
@@ -228,12 +245,13 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 | 跨团队 / 跨语言共享工具、接入第三方 SaaS 或需 OAuth 2.1 细粒度鉴权 | **MCP `2026-07-28`**（无状态 HTTP 或本地 stdio） | **需要 MCP** | 一次封装多 Agent 复用；入站路由头校验与 RFC 8707 令牌绑定满足企业治理要求 [2][5] |
 | 跨部门、跨组织、不同框架构建的独立 Agent 协同委派 | **A2A v1.0** | **需要 A2A** | 通过 Agent Card 发现与不透明任务边界，守住各自提示词、数据与责任边界 [6] |
 | 打造或接入面向开发者的本地编码 Agent 与 IDE 插件生态 | **Zed/JetBrains ACP** | **需要 ACP** | 用 $M + N$ 替代 $M \times N$ 适配；依托编辑器能力代理提供流畅的文件/Diff/终端协同体验（隔离仍靠沙箱）[8] |
-| 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI** | **需要 AG-UI** | 标准化前后端事件流与 `STATE_DELTA`，摆脱手写私有流协议 [9] |
+| 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI**（复杂动态原生界面按需叠加 **A2UI**） | **需要 AG-UI** | 标准化前后端事件流、帧级游标续传与 `STATE_DELTA`；需跨端声明式动态表单时叠加 A2UI 防 XSS [9][15] |
+| Harness 对接多上游模型供应商与多租户预算配额 | **原生协议透传网关**（见第 12 章） | **走原生端点** | 保留推理签名与缓存亲和，不强转有损统一 Chat Completions 格式 |
 
-一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 12 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
+一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 13 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
 
 > **2026 生态版本快照**
-> 本章确立的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验与结构化状态流，属于不随版本漂移的架构骨架；而 **MCP `2026-07-28`** 的具体请求头与错误码（`-32020` / `-32022`）、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP 与 AG-UI 1.0 的具体字段与生态归属，均属于 2026 年时间截面的协议快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。
+> 本章确立的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验、复合游标断线续传与“声明式数据优先于可执行 UI 代码”的安全分层，属于不随版本漂移的架构骨架；而 **MCP `2026-07-28`** 的具体请求头、错误码（`-32020` / `-32022`）与 `elicitation` 规范、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP、AG-UI 1.0 与 Google **A2UI v1.0** 的具体字段与生态归属，均属于 2026 年时间截面的协议快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。
 
 ---
 
@@ -279,3 +297,7 @@ export function encodeSseFrame(ev: AgUiEvent): string {
 [13] Anthropic (2024-12). *Building effective AI agents*. https://www.anthropic.com/research/building-effective-agents — 支撑本章从最简单可组合原语起步、避免为“协议齐全”引入不必要抽象层的工程选型原则。
 
 [14] Agent Skills Specification. *Agent Skills Open Specification (`SKILL.md`)*. https://agentskills.io/specification — 支撑本章已纳入 Linux Foundation AAIF 治理的开放技能包标准说明。
+
+[15] Google. *A2UI (Agent to User Interface) Specification (v1.0)*. https://a2ui.org — 支撑本章关于声明式生成式 UI 载荷（"Data, not code"、`createSurface` / `updateComponents` / `updateDataModel` / `@path` 绑定与信任组件目录白名单）的规范说明。
+
+[16] Google. *A2UI Open-Source Repository (Apache 2.0)*. https://github.com/google/A2UI — 支撑本章关于 A2UI 开源实现及与 AG-UI、MCP Apps 三层协同分工的参考依据。

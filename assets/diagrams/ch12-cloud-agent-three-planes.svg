@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 650" width="1120" height="650" role="img" aria-label="Agent 上云三平面架构：预热池、回合末检查点与跨机无损接管">
+<defs>
+  <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker>
+  <marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker>
+  <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#B45309" /></marker>
+  <marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#BE123C" /></marker>
+  <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#6D28D9" /></marker>
+</defs>
+<rect x="1" y="1" width="1118" height="648" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#059669" opacity="0.92" />
+<rect x="32" y="22" width="168" height="24" rx="12" fill="#D1FAE5" stroke="#059669" stroke-width="1" />
+<text x="116" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#065F46">图 12-3 · Agent 上云三平面</text>
+<text x="214" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18.5" font-weight="700" fill="#0F172A">Agent 上云三平面架构：预热池、回合末检查点与跨机无损接管</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">云平台休眠约等于销毁——持久化是应用自己的责任；第 6 章零密钥 Egress Proxy 正是同质 Warm Pool 成立的前提</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#CBD5E1" stroke-width="1" />
+<rect x="28" y="92" width="320" height="422" rx="12" fill="#F8FAFC" stroke="#3B82F6" stroke-width="1.4" />
+<rect x="28" y="92" width="320" height="32" rx="12" fill="#DBEAFE" />
+<rect x="28" y="112" width="320" height="12" fill="#DBEAFE" />
+<line x1="28" y1="124" x2="348" y2="124" stroke="#3B82F6" stroke-width="1" />
+<circle cx="44" cy="108" r="4.5" fill="#2563EB" />
+<text x="56" y="112.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">① 连接与入口平面（无状态）</text>
+<rect x="262" y="99" width="76" height="18" rx="9" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1" />
+<text x="300" y="111.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#1E3A8A">可任意扩缩</text>
+<rect x="46" y="140" width="284" height="108" rx="10" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="47" y="146" width="4" height="96" rx="2" fill="#2563EB" />
+<text x="62" y="163" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">多端长连与帧级补帧</text>
+<text x="62" y="184" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• Web / IDE / 移动端多端并发订阅</text>
+<text x="62" y="202" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• SSE/WS 挂在 Edge 或 Durable Object</text>
+<text x="62" y="220" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• 帧级游标 (seq, frameIndex) 补帧</text>
+<text x="62" y="238" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• 客户端断线不取消后台执行任务</text>
+<rect x="46" y="266" width="284" height="112" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="47" y="272" width="4" height="100" rx="2" fill="#2563EB" />
+<text x="62" y="289" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">异步入口统一接单</text>
+<text x="62" y="310" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• Slack / GitHub PR / Sentry / Cron</text>
+<text x="62" y="328" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• 验签 → 按 deliveryId 去重 → 耐久入队</text>
+<text x="62" y="346" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• 权限按“触发人身份”而非 Bot 超管</text>
+<text x="62" y="364" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• 无人值守：失败亦带证据回传线程</text>
+<rect x="46" y="396" width="284" height="100" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="47" y="402" width="4" height="88" rx="2" fill="#4F46E5" />
+<text x="62" y="419" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E1B4B">Local ↔ Cloud Handoff</text>
+<text x="62" y="440" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 代码靠 Git（含隐藏 WIP ref），非 rsync</text>
+<text x="62" y="458" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 环境靠声明式脚本重建，密钥不随行</text>
+<text x="62" y="476" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 同一时刻靠 lease_epoch 守单写者</text>
+<rect x="374" y="92" width="344" height="422" rx="12" fill="#F8FAFC" stroke="#8B5CF6" stroke-width="1.4" />
+<rect x="374" y="92" width="344" height="32" rx="12" fill="#EDE9FE" />
+<rect x="374" y="112" width="344" height="12" fill="#EDE9FE" />
+<line x1="374" y1="124" x2="718" y2="124" stroke="#8B5CF6" stroke-width="1" />
+<circle cx="390" cy="108" r="4.5" fill="#6D28D9" />
+<text x="402" y="112.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#4C1D95">② 编排与耐久状态平面</text>
+<rect x="632" y="99" width="76" height="18" rx="9" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1" />
+<text x="670" y="111.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#4C1D95">恢复真理源</text>
+<rect x="392" y="140" width="308" height="122" rx="10" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="393" y="146" width="4" height="110" rx="2" fill="#6D28D9" />
+<text x="408" y="163" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#4C1D95">三层状态与回合末检查点</text>
+<text x="408" y="184" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">1. 会话事件流（耐久日志 + 租约序号）</text>
+<text x="408" y="202" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">2. 检查点（绑定 baseSha + 快照版本）</text>
+<text x="408" y="220" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">3. 工作区增量快照（含未跟踪文件）</text>
+<text x="408" y="238" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">4. 进程内存默认可弃（重启建终端/连接）</text>
+<text x="408" y="256" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#5B21B6">★ 每逢回合结束/等审批先落盘再释放 VM</text>
+<rect x="392" y="280" width="308" height="102" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="393" y="286" width="4" height="90" rx="2" fill="#B45309" />
+<text x="408" y="303" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#78350F">Graceful Drain 与 Spot 抢占</text>
+<text x="408" y="324" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 滚动发布不靠 30s SIGTERM 强杀：</text>
+<text x="408" y="342" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  新会话进新版，老会话完工具落盘交接</text>
+<text x="408" y="360" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• Spot 仅跑可在中断窗口内落盘的负载</text>
+<text x="408" y="378" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 租约失效的旧 Worker 写入被围栏拒绝</text>
+<rect x="392" y="400" width="308" height="96" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="393" y="406" width="4" height="84" rx="2" fill="#BE123C" />
+<text x="408" y="423" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#881337">TTL Reaper 双向对账与配额</text>
+<text x="408" y="444" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 先写 Outbox 意图再创 VM，防孤儿漏账</text>
+<text x="408" y="462" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 双向对账杀僵尸 VM，绝对上限不可续命</text>
+<text x="408" y="480" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#881337">• 租户级限额：并发数 / VM 秒数 / 带宽</text>
+<rect x="744" y="92" width="348" height="422" rx="12" fill="#F8FAFC" stroke="#059669" stroke-width="1.4" />
+<rect x="744" y="92" width="348" height="32" rx="12" fill="#D1FAE5" />
+<rect x="744" y="112" width="348" height="12" fill="#D1FAE5" />
+<line x1="744" y1="124" x2="1092" y2="124" stroke="#059669" stroke-width="1" />
+<circle cx="760" cy="108" r="4.5" fill="#059669" />
+<text x="772" y="112.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">③ 执行平面（随时可弃沙箱）</text>
+<rect x="1006" y="99" width="76" height="18" rx="9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
+<text x="1044" y="111.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" fill="#064E3B">不持长连接</text>
+<rect x="762" y="140" width="312" height="128" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="763" y="146" width="4" height="116" rx="2" fill="#059669" />
+<text x="778" y="163" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">冷启动治理：三层快照 + 热池</text>
+<text x="778" y="184" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">L1 基础镜像：OS / 工具链（按周建）</text>
+<text x="778" y="202" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">L2 仓库增量快照：定时 clone+依赖+编译</text>
+<text x="778" y="220" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">   失效键=镜像+lockfile+setup+env 版本</text>
+<text x="778" y="238" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">L3 会话增量：git fetch（同步前禁写）</text>
+<text x="778" y="256" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 热门仓配 Warm Pool（认领后用完即焚）</text>
+<rect x="762" y="286" width="312" height="100" rx="10" fill="#FFFFFF" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="763" y="292" width="4" height="88" rx="2" fill="#059669" />
+<text x="778" y="309" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">零密钥 Egress Proxy = 热池前提</text>
+<text x="778" y="330" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• 密钥与 env 绝不烤进预热池镜像</text>
+<text x="778" y="348" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• 凭证留在外侧代理，池内沙箱保持同质</text>
+<text x="778" y="366" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">• 认领后秒级挂载租户代理策略即开工</text>
+<rect x="762" y="404" width="312" height="92" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="763" y="410" width="4" height="80" rx="2" fill="#B45309" />
+<text x="778" y="427" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#78350F">中小企业务实起步版</text>
+<text x="778" y="448" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 初期无需复杂热池：基础预装镜像 +</text>
+<text x="778" y="466" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  回合末自动关机 + 硬超时 = 零空闲账单</text>
+<text x="778" y="484" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 真正并发上来再引入 Warm Pool</text>
+<path d="M 348 210 L 372 210" fill="none" stroke="#2563EB" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-blue)" />
+<path d="M 374 330 L 350 330" fill="none" stroke="#6D28D9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-violet)" />
+<path d="M 718 210 L 742 210" fill="none" stroke="#6D28D9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-violet)" />
+<path d="M 744 330 L 720 330" fill="none" stroke="#059669" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-emerald)" />
+<rect x="28" y="534" width="1064" height="90" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" />
+<text x="48" y="558" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E1B4B">贯穿式上云验收检验（只要扛过这一组故障，架构就算过关）：</text>
+<text x="48" y="582" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#312E81">接单后断开浏览器 → 云端写出未跟踪文件 → 抢占当前 Worker → 新机器从最近检查点 + 增量快照接管 → 重投同一入口 Webhook</text>
+<text x="48" y="606" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#065F46">必须同时满足：① 未跟踪文件找回 ② 多端看到同一终态 ③ 旧 Worker 迟到写入被 lease_epoch 拒绝 ④ 带副作用交付（PR/扣款）仅执行 1 次</text>
+</svg>

@@ -1,5 +1,5 @@
 /**
- * MCP Tool Schema Pinning & Rug-Pull Detector (Ch09 & Ch12).
+ * MCP Tool Schema Pinning & Rug-Pull Detector (Ch09 & Ch13).
  *
  * Addresses OWASP MCP Top 10 "Tool Poisoning" & Trust-on-First-Use (TOFU) drift:
  * - Namespaces pins by `(serverId, toolName)` so separate MCP servers cannot shadow each other

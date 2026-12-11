@@ -1,5 +1,5 @@
 /**
- * Structured event stream emitted by the Agent Harness (Ch02, Ch08, Ch12).
+ * Structured event stream emitted by the Agent Harness (Ch02, Ch08, Ch13).
  * Downstream observers (CLI renderers, EventStore, OTel tracers, AG-UI encoders)
  * subscribe to this append-only stream without coupling to the loop internals.
  */

@@ -4,7 +4,7 @@
  *
  * Outputs:
  *   - dist/ai-agent-engineering-v2.html  (standalone single-file offline HTML with 36 inline vector SVGs)
- *   - dist/ai-agent-engineering-v2.pdf   (print-ready vector PDF via local Chrome/Chromium headless)
+ *   - dist/ai-agent-engineering-v2.pdf   (vector PDF via local Chrome/Chromium headless)
  *
  * Usage:
  *   node scripts/build-book.mjs                # builds both HTML and PDF (when Chrome/Chromium is available)
@@ -30,11 +30,12 @@ const BOOK_MANIFEST = [
   { kind: "chapter", part: "第三部分：多智能体编排与持久运行控制面", file: "chapters/part-03-orchestration-runtime/ch07-multi-agent-and-worktrees.md" },
   { kind: "chapter", part: "第三部分：多智能体编排与持久运行控制面", file: "chapters/part-03-orchestration-runtime/ch08-control-plane-and-durability.md" },
   { kind: "chapter", part: "第四部分：安全边界与治理", file: "chapters/part-04-security-trust/ch09-security-and-least-agency.md" },
-  { kind: "chapter", part: "第五部分：评测体系与生产经济学", file: "chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md" },
-  { kind: "chapter", part: "第五部分：评测体系与生产经济学", file: "chapters/part-05-eval-observability/ch11-observability-and-economics.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch12-open-protocol-stack.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch13-case-coding-agent.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch14-case-browser-and-enterprise.md" },
+  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md" },
+  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch11-observability-and-economics.md" },
+  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch12-production-platform.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch13-open-protocol-stack.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch14-case-coding-agent.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-a-reference-harness.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-b-references.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-c-production-checklist.md" },
@@ -940,16 +941,16 @@ function buildHtmlDocument() {
 <div class="book-shell">
   <section class="cover">
     <div class="cover-top">
-      <div class="cover-edition">Edition 2 · v2-2026-12 · Publication Manuscript</div>
+      <div class="cover-edition">Edition 2 · v2-2026-12 · Open-Source Ebook</div>
       <h1>AI Agent 工程</h1>
       <p class="cover-sub">从 Model + Harness 到生产级控制面（第 2 版 / 2026）</p>
     </div>
     <div class="cover-mid">
       <ul class="cover-highlights">
-        <li><strong>6 大部分 · 14 章 · 4 篇附录</strong>Model + Harness + Control Plane 三层解耦全景架构</li>
-        <li><strong>9,600+ 行零依赖参考代码</strong>27 项自动化测试 · 28 段逐字源码摘录 · 3 套端到端实战</li>
-        <li><strong>36 张定制矢量架构图</strong>WCAG AA+ 黑白灰度印刷高对比度校验</li>
-        <li><strong>97 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
+        <li><strong>6 大部分 · 15 章 · 4 篇附录</strong>Model + Harness + Control Plane 全栈工程与生产基础设施平台</li>
+        <li><strong>11,100+ 行零依赖参考代码</strong>34 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
+        <li><strong>42 张定制矢量架构图</strong>WCAG AA+ 高对比度可读性校验</li>
+        <li><strong>131 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
       </ul>
     </div>
     <div class="cover-footer">
@@ -1017,4 +1018,4 @@ execFileSync(
 );
 
 const pdfMb = (statSync(pdfPath).size / (1024 * 1024)).toFixed(2);
-console.log(`Built print-ready vector PDF: ${pdfPath} (${pdfMb} MB)`);
+console.log(`Built vector PDF: ${pdfPath} (${pdfMb} MB)`);

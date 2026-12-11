@@ -1,12 +1,12 @@
-# 第 14 章 生产案例二：Computer-Use、Browser 与企业级业务 Agent
+# 第 15 章 生产案例二：Computer-Use、Browser 与企业级业务 Agent
 
 刚在代码仓库里尝到甜头的团队，往往会信心十足地把同一套 Agent 架构直接搬进网页采购或售后客服系统——结果第一周就撞上两堵南墙：一边是 Browser Agent 打开外部供应商页面时，被藏在商品评论区的一段隐蔽指令拐跑，顺手把公司内网草稿粘贴进了第三方表单；另一边是退款 Agent 遇到支付网关超时重试，因为缺少审批拦截与幂等保护，对着同一笔 `$180` 订单连退了两次款。
 
-走出 IDE 之后，现实世界不再有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能撤回已经划出的真金白银或已经泄出的客户隐私。浏览器页面充满异步动态 DOM、弹窗劫持与不可信第三方内容，企业交易系统面对的是严苛的业务合规与不可逆资金副作用。先明确本章的工程边界：**§14.1（Browser 与 Computer-Use Agent）为架构与安全防御蓝图**（重点剖析视觉接地、DOM 快照陈旧性、人机交接与浏览器网络出口隔离，不单独附带真实浏览器驱动代码）；**§14.2–§14.3 及配套代码 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 则完整实现企业级交易型退款工作流的端到端闭环**——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等副作用日志与 AG-UI 流式协议装配到一起，并在 §14.4 给出四阶段渐进上线路线图。
+走出 IDE 之后，现实世界不再有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能撤回已经划出的真金白银或已经泄出的客户隐私。浏览器页面充满异步动态 DOM、弹窗劫持与不可信第三方内容，企业交易系统面对的是严苛的业务合规与不可逆资金副作用。先明确本章的工程边界：**§15.1（Browser 与 Computer-Use Agent）为架构与安全防御蓝图**（重点剖析视觉接地、DOM 快照陈旧性、人机交接与浏览器网络出口隔离，不单独附带真实浏览器驱动代码）；**§15.2–§15.3 及配套代码 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 则完整实现企业级交易型退款工作流的端到端闭环**——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等副作用日志与 AG-UI 流式协议装配到一起，并在 §15.4 给出四阶段渐进上线路线图。
 
 ---
 
-## 14.1 第一战场：Computer-Use 与 Browser Agent 架构
+## 15.1 第一战场：Computer-Use 与 Browser Agent 架构
 
 相比读写本地代码文件，驱动浏览器与桌面操作系统面临两个天然难题：**环境观测噪声极高**（完整 HTML 动辄数万字符、屏幕像素充满与任务无关的视觉装饰），且**交互状态极易漂移**（异步加载、弹窗遮挡、列表重排、焦点丢失）。
 
@@ -56,15 +56,15 @@ AgentDojo（Debenedetti et al., 2024）通过 97 个真实工具交互任务与�
 3. **认证、人机校验与不可逆确认强制交人**：凡涉及账号密码登录、二次验证（2FA）、人机验证码（CAPTCHA）、最终下单/表单提交或资金支付确认，一律暂停会话并将控制权移交人类在可见界面亲自完成，严禁把明文凭证塞进上下文或尝试绕过校验。
 4. **控制面单调污点阻断**：在 Harness 策略引擎中对外部网页内容打上 `untrusted_external` 溯源标签，即便触发上下文压缩也通过摘要元数据保留污点记录，实施结构性外发阻断。
 
-把双通道感知（AXTree 首选 + OmniParser / SoM 兜底）、DOM 重排快照复验门禁、高危人工接管、临时沙箱 + Egress Proxy 网络隔离，以及控制面单调污点阻断装配在一起，就构成了图 14-1 所示的浏览器纵深防御蓝图：
+把双通道感知（AXTree 首选 + OmniParser / SoM 兜底）、DOM 重排快照复验门禁、高危人工接管、临时沙箱 + Egress Proxy 网络隔离，以及控制面单调污点阻断装配在一起，就构成了图 15-1 所示的浏览器纵深防御蓝图：
 
-![图 14-1：Browser / Computer-Use Agent 双通道感知与出口代理隔离蓝图](../../assets/diagrams/ch14-browser-agent-blueprint.svg)
+![图 15-1：Browser / Computer-Use Agent 双通道感知与出口代理隔离蓝图](../../assets/diagrams/ch15-browser-agent-blueprint.svg)
 
 控制面的工具级防线由与企业业务 Agent 共享的 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（第 9 章已逐行剖析）实现。其 `preToolUse` 钩子按固定优先级执行四层确定性裁决：① **硬拒名单（`deniedTools`）最高优先**且不可被任何审批覆盖；② **未注册工具默认 Fail-Closed 拒绝**；③ **致命三要素外发阻断排在普通审批放行之前**，对 `sideEffect: "external_network"` 工具调用 `detectLethalTrifectaExposure` 同时核查实时消息与压缩摘要中的 `compactedToolNames` / `taintedPrivateData`（防止上下文压缩「洗白」污点），除非凭证显式携带 `allowTaintedOutbound: true`；④ **所有 `irreversible` 或未声明 `sideEffect` 的工具默认进入 `ask_human`**，仅凭绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的一次性 `ApprovalGrant`（且只在执行阶段 `phase !== "precheck"` 原子消费，避免多工具批次预检误消耗）才可放行。
 
 ---
 
-## 14.2 第二战场：企业级交易型与合规业务 Agent
+## 15.2 第二战场：企业级交易型与合规业务 Agent
 
 如果说 Browser Agent 的头号敌人是“外部网页投毒”，那么企业内部交易型 Agent（售后退款、机票改签、理赔核赔、供应链调单）的头号敌人则是**策略一致性失守**与**不可逆副作用重复执行**。
 
@@ -80,13 +80,13 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ---
 
-## 14.3 端到端实战拆解：`enterprise-agent-demo.ts` 全书支柱总装
+## 15.3 端到端实战拆解：`enterprise-agent-demo.ts` 全书支柱总装
 
 我们通过 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 看一次完整的生产级总装。需要提前说明其运行边界：该演示在单个离线 CLI 脚本中采用确定性 `ScriptedModelProvider` 与内存模拟支付回调，但真实走完了**原子磁盘检查点落盘 → 新实例从磁盘重载 → 密码学绑定一次性审批 → 经由 `runAgentLoop` 与 `createPolicyHook` 恢复执行 → 第三个独立实例跨进程幂等重放**的全链路，将全书五根支柱严丝合缝地拧成一条退款流水线：
 
-![图 14-2：企业级退款 Agent 跨进程持久化审批与幂等重放时序](../../assets/diagrams/ch14-enterprise-refund-sequence.svg)
+![图 15-2：企业级退款 Agent 跨进程持久化审批与幂等重放时序](../../assets/diagrams/ch15-enterprise-refund-sequence.svg)
 
-对照图 14-2 的两阶段跨进程时序，各生产支柱及其完整参考实现收口如下（底层机制已在第 8、9、12 章逐行剖析，此处通过源码链接直达）：
+对照图 15-2 的两阶段跨进程时序，各生产支柱及其完整参考实现收口如下（底层机制已在第 8、9、13 章逐行剖析，此处通过源码链接直达）：
 
 | 生产支柱 | 核心组件与源码链接 | 在退款流水线中的确定性契约 |
 | :--- | :--- | :--- |
@@ -178,11 +178,11 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ---
 
-## 14.4 生产上线渐进自主路线图（Progressive Autonomy Playbook）
+## 15.4 生产上线渐进自主路线图（Progressive Autonomy Playbook）
 
 即使架构图画得无懈可击，没有任何负责任的工程团队会把一个全新的交易型或浏览器 Agent 第一天就直接全自动放上生产核心链路。结合 OpenAI *A Practical Guide to Building Agents*（2025）中关于分层护栏与人机升级触发条件的实践 [18]，以及 Anthropic 的能力评测/回归评测方法论 [12]，工程经验总结出一套四阶段**渐进自主上线路线图（Progressive Autonomy Playbook）**（下图中标注的自主度百分比为工程经验示意梯度，用于表达风险释放节奏，并非公开基准实证指标）：
 
-![图 14-3：高风险企业 Agent 四阶段渐进上线与熔断回滚演进](../../assets/diagrams/ch14-production-rollout-stages.svg)
+![图 15-3：高风险企业 Agent 四阶段渐进上线与熔断回滚演进](../../assets/diagrams/ch15-production-rollout-stages.svg)
 
 | 上线阶段 | 权限边界与运行方式 | 核心观测指标 | 晋级门禁与回退机制（工程经验） |
 | :--- | :--- | :--- | :--- |
@@ -198,9 +198,9 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ---
 
-## 14.5 全书终极架构心法：把不确定性关进确定性的笼子
+## 15.5 全书终极架构心法：把不确定性关进确定性的笼子
 
-横跨两大战场——从拥有密集测试传感器的软件工程（第 13 章），走到直面不可信网页与真金白银的浏览器与企业交易系统（第 14 章）——你会发现，表面业务千差万别，底层决定成败的工程法则却高度一致。把全书十四章浓缩成五条可以贴在架构评审室墙上的铁律：
+横跨两大战场——从拥有密集测试传感器的软件工程（第 14 章），走到直面不可信网页与真金白银的浏览器与企业交易系统（第 15 章）——你会发现，表面业务千差万别，底层决定成败的工程法则却高度一致。把全书十五章浓缩成五条可以贴在架构评审室墙上的铁律：
 
 1. **Model 负责模糊推理，Harness 负责确定性边界**。凡是能写成类型校验、单测断言、路径越狱检查、额度策略钩子或状态机约束的规则，永远用确定性代码强制执行，绝不靠在 Prompt 里写十遍“请务必遵守”来祈祷。
 2. **把上下文当成稀缺且易腐的内存来经营**。固定静态前缀保住 KV Cache 经济性，用渐进披露与有界截断挡住上下文腐化，把长程事实与审计历史外移到文件系统与持久事件库。
@@ -267,7 +267,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 [21] Arize Phoenix — *Open-Source AI Observability & Evaluation*. https://github.com/Arize-ai/phoenix — 支撑基于 OpenTelemetry 的 Agent 追踪回放与评测分析平台选型。
 
-[22] Jing Yu Koh et al. (2024-01-24). *VisualWebArena: Evaluating Multimodal Agents on Realistic Visual Web Tasks*. https://arxiv.org/abs/2401.13649 — 实证大量真实 Web 任务依赖视觉信息，纯文本/DOM 代理存在系统性盲区，支撑本章 14.1 节混合多模态感知论证。
+[22] Jing Yu Koh et al. (2024-01-24). *VisualWebArena: Evaluating Multimodal Agents on Realistic Visual Web Tasks*. https://arxiv.org/abs/2401.13649 — 实证大量真实 Web 任务依赖视觉信息，纯文本/DOM 代理存在系统性盲区，支撑本章 15.1 节混合多模态感知论证。
 
 [23] Yadong Lu et al. / Microsoft (2024-08-01). *OmniParser for Pure Vision Based GUI Agent*. https://arxiv.org/abs/2408.00203 — 提出将 UI 截图解析为结构化可交互区域与语义表示的方法（开源实现：https://github.com/microsoft/OmniParser ），支撑结构化视觉 Grounding 路径。
 

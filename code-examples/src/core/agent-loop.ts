@@ -14,6 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { truncateToolOutput, validateToolArgs } from "../tools/registry.js";
 import { EventBus } from "./events.js";
 import type { HarnessHooks } from "./hooks.js";
+import type { SteeringQueue } from "./steering-queue.js";
 import type {
   AgentRunResult,
   Message,
@@ -39,6 +40,8 @@ export interface AgentLoopConfig {
   readonly workspaceRoot?: string;
   readonly hooks?: HarnessHooks;
   readonly eventBus?: EventBus;
+  /** Optional mid-run steering & follow-up dual queue (Ch02 §2.6). */
+  readonly steeringQueue?: SteeringQueue;
   readonly signal?: AbortSignal;
 }
 
@@ -101,6 +104,7 @@ export async function runAgentLoop(
   let lastSignature = "";
   let repeatCount = 0;
   let steps = 0;
+  let stopHookActive = false;
 
   const safeEmit = async (event: Parameters<EventBus["emit"]>[0]): Promise<void> => {
     await bus.emit(event);
@@ -208,7 +212,31 @@ export async function runAgentLoop(
         toolCallCount: toolCalls.length,
       });
 
-      // Terminal non-tool outcomes: distinguish normal stop from truncation/error
+      // Truncated tool-call safety guard (Ch02): when `finishReason === "length"`,
+      // streamed tool-call JSON may have been salvaged into a syntactically valid
+      // but semantically incomplete payload. Reject the entire batch with paired
+      // error tool results—NEVER execute side effects from a truncated response.
+      if (response.finishReason === "length" && toolCalls.length > 0) {
+        stopHookActive = false;
+        for (const call of toolCalls) {
+          messages.push({
+            role: "tool",
+            toolCallId: call.id,
+            toolName: call.name,
+            content: `[TRUNCATED_TOOL_CALL] Tool call "${call.name}" was NOT executed because model output hit maxTokens (finishReason=length) and arguments may be incomplete. Re-issue with complete arguments.`,
+            isError: true,
+            provenance: "tool_output",
+          });
+        }
+        const pendingSteers = config.steeringQueue?.drainSteering() ?? [];
+        if (pendingSteers.length > 0) {
+          messages.push(...pendingSteers);
+        }
+        continue;
+      }
+
+      // Terminal non-tool outcomes: distinguish normal stop from truncation/error,
+      // and check steering -> onTurnEnd (Stop Hook) -> followUp before exiting.
       if (toolCalls.length === 0) {
         if (response.finishReason === "length") {
           return finish(
@@ -224,8 +252,45 @@ export async function runAgentLoop(
             `Model terminated abnormally (finishReason=${response.finishReason})`
           );
         }
+
+        // 1. Mid-run steering arrived while the assistant was responding -> continue immediately.
+        const steeringMsgs = config.steeringQueue?.drainSteering() ?? [];
+        if (steeringMsgs.length > 0) {
+          stopHookActive = false;
+          messages.push(...steeringMsgs);
+          continue;
+        }
+
+        // 2. Stop Hook (`onTurnEnd`) may request a self-verification continuation turn.
+        if (config.hooks?.onTurnEnd) {
+          const decision = await config.hooks.onTurnEnd({
+            sessionId,
+            step,
+            assistantMessage: response.message,
+            messages,
+            stopHookActive,
+          });
+          if (decision.action === "continue") {
+            stopHookActive = true;
+            if (decision.injectMessage) {
+              messages.push(decision.injectMessage);
+            }
+            continue;
+          }
+        }
+        stopHookActive = false;
+
+        // 3. Follow-up queue runs ONLY after the agent would otherwise finish cleanly.
+        const followUpMsgs = config.steeringQueue?.drainFollowUp() ?? [];
+        if (followUpMsgs.length > 0) {
+          messages.push(...followUpMsgs);
+          continue;
+        }
+
         return finish("completed", response.message.content);
       }
+
+      stopHookActive = false;
 
       // Doom-loop guard: identical consecutive tool calls indicate a stuck model
       const sig = signatureOf(toolCalls);
@@ -301,8 +366,22 @@ export async function runAgentLoop(
       }
 
       // Phase B: Execute pre-authorized tool calls sequentially, checking cancellation & live taint between each
-      for (const item of prepared) {
+      for (let i = 0; i < prepared.length; i++) {
+        const item = prepared[i]!;
         if (config.signal?.aborted) {
+          // Synthesize paired error results for all remaining unexecuted tool calls
+          // so no `assistant(toolCalls)` entry is ever left with orphaned tool_use IDs.
+          for (let j = i; j < prepared.length; j++) {
+            const skipped = prepared[j]!;
+            messages.push({
+              role: "tool",
+              toolCallId: skipped.call.id,
+              toolName: skipped.call.name,
+              content: "[ABORTED] Operation aborted before tool execution.",
+              isError: true,
+              provenance: "tool_output",
+            });
+          }
           return finish("aborted", "", "Run aborted during tool execution batch");
         }
 
@@ -422,6 +501,17 @@ export async function runAgentLoop(
           });
         } catch (err) {
           if (config.signal?.aborted) {
+            for (let j = i; j < prepared.length; j++) {
+              const skipped = prepared[j]!;
+              messages.push({
+                role: "tool",
+                toolCallId: skipped.call.id,
+                toolName: skipped.call.name,
+                content: "[ABORTED] Tool execution aborted by caller signal.",
+                isError: true,
+                provenance: "tool_output",
+              });
+            }
             return finish("aborted", "", "Tool execution aborted by caller signal");
           }
           result = {
@@ -463,6 +553,13 @@ export async function runAgentLoop(
           offloadedPath: result.offloadedPath,
           provenance: result.provenance ?? "tool_output",
         });
+      }
+
+      // Safe steering injection point: AFTER the complete tool batch has paired
+      // every tool_call with its tool_result, before starting the next model turn.
+      const midRunSteers = config.steeringQueue?.drainSteering() ?? [];
+      if (midRunSteers.length > 0) {
+        messages.push(...midRunSteers);
       }
     }
 

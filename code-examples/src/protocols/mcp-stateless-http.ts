@@ -1,5 +1,5 @@
 /**
- * Stateless Streamable HTTP MCP Dispatcher (aligned with MCP Specification 2026-07-28, Ch12).
+ * Stateless Streamable HTTP MCP Dispatcher (aligned with MCP Specification 2026-07-28, Ch13).
  *
  * Demonstrates the core architectural shifts of MCP 2026-07-28:
  * - Zero sticky sessions (no `Mcp-Session-Id` or stateful initialize handshake required)

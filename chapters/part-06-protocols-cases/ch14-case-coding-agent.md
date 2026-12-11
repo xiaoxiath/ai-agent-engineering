@@ -1,4 +1,4 @@
-# 第 13 章 生产案例一：Coding Agent 与自主软件工程
+# 第 14 章 生产案例一：Coding Agent 与自主软件工程
 
 凌晨两点，线上结算服务的折扣函数爆出一个离谱故障：给商品打八折，账单却反手涨了 20%。如果把这段代码直接贴进普通聊天窗口，大语言模型大概率会自信满满地吐出一段“看上去挺对”的补丁，甚至顺手编造一个仓库里根本不存在的辅助函数；可把同一个模型放进能跑单测、能看报错、能按行读源码、能打精准补丁的编码 Harness 里，它就能靠报错堆栈定位正负号写反、改完复测并交出可核验的绿灯。
 
@@ -6,7 +6,7 @@
 
 ---
 
-## 13.1 为什么 Coding Agent 是 Harness Engineering 的终极教科书
+## 14.1 为什么 Coding Agent 是 Harness Engineering 的终极教科书
 
 在开放式问答或创意写作里，模型写得对不对往往没有客观裁判；但在代码仓库里，哪怕改错一个字符，解析器、类型系统或测试断言就会在几百毫秒内甩出一份精确到行号的报错堆栈。OpenAI 在 *Harness engineering: leveraging Codex in an agent-first world*（2026）中明确指出，当研发模式转向 Agent-First 后，软件工程师的核心杠杆不再是亲自手写每一行实现，而是替 Agent 构建清晰的环境约束、仓库可读文档与自动化验证回路 [1]。
 
@@ -17,7 +17,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 把前馈约束（Guides）、Harness 控制面与预算钩子、ACI 窄工具与受限沙箱、并行 Worktree 隔离、循环外独立终态验证以及底层 `EventBus` 观测账本拼合在一起，就构成了生产级 Coding Agent 的端到端装配蓝图：
 
-![图 13-1：生产级 Coding Agent 端到端装配架构](../../assets/diagrams/ch13-coding-agent-architecture.svg)
+![图 14-1：生产级 Coding Agent 端到端装配架构](../../assets/diagrams/ch14-coding-agent-architecture.svg)
 
 这个闭环之所以有效，离不开 SWE-bench [6] 与 SWE-agent [7] 奠定的另一项核心洞见——**Agent-Computer Interface（ACI）**。SWE-agent（Yang et al., 2024）证明，给人类工程师设计的复杂 IDE 快捷键和无限滚屏终端，并不适合大语言模型；专门面向模型收敛的窄工具接口、带行号的局部视野以及可读的错误反馈，能把端到端仓库修复能力推上全新台阶 [7]。
 
@@ -26,17 +26,17 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ---
 
-## 13.2 单会话 Harness 解剖：为什么极简核心工具集反而更强
+## 14.2 单会话 Harness 解剖：为什么极简核心工具集反而更强
 
 很多团队搭建第一个 Coding Agent 时，容易陷入“功能越多越聪明”的误区：一股脑接入几十个细粒度工具——`find_class`、`rename_symbol`、`run_jest`、`run_vitest`、`git_blame`、`read_package_json`……结果上线后发现模型频繁选错工具，上下文被庞大的工具 Schema 塞满，缓存命中率惨不忍睹。
 
 生产级 Coding Agent 往往反其道而行之，把高频能力收敛在**四个极简正交原语**上：按行读文件（`read_file`）、精准局部编辑（`edit_file`）、有界文本检索（`grep_files`），以及受限沙箱命令执行（`run_tests` 或受控 Shell）。结合 Anthropic *Writing effective tools for AI agents*（2025）[8] 与上下文工程实践，这种克制背后有三条硬逻辑：
 
 1. **压缩决策熵与抑制上下文退化**：Chroma Research（2025）对 18 个主流前沿模型的 *Context Rot* 实证表明，即便远未触及标称上下文窗口上限，输入变长也会导致模型检索与推理准确率非均匀退化 [9]。精简无重叠的工具集合既减少前置 Schema 占用的注意力，又避免模型在功能相似的工具间犹豫不决 [8]。
-2. **死守 KV Cache 前缀稳定**：按照 Anthropic 官方 Prompt Caching 计费规则，缓存命中读取仅为基准输入价的 `0.1×`（节省 90% 输入费用），5 分钟 TTL 写入为 `1.25×`，1 小时 TTL 写入为 `2×` [10]；OpenAI 官方文档同样强调静态前缀置顶是命中自动前缀缓存、降低首 Token 延迟的前提 [11]。Manus（2025）在长程任务中进一步总结，工具定义必须在会话全周期保持顺序稳定且只追加历史消息，严禁动态增删工具或往系统提示词里插入变动时间戳，否则整段前缀缓存瞬间击穿 [12]。
+2. **死守 KV Cache 前缀稳定**：按照 Anthropic 官方 Prompt Caching 计费规则，缓存命中读取仅为基准输入价的 `0.1×`（节省 90% 输入费用），5 分钟 TTL 写入为 `1.25×`，1 小时 TTL 写入为 `2×` [10]；OpenAI 官方文档同样强调静态前缀置顶是命中自动前缀缓存、降低首 Token 延迟的前提 [11]。Manus（2025）在长程任务中进一步总结，工具定义必须在会话全周期保持顺序稳定且只追加历史消息，严禁改写已缓存的系统提示词、插入变动时间戳或删改既有工具定义前缀，否则整段前缀缓存瞬间击穿 [12]（若确需按交互模式阶段性调整可用工具，应通过如第 4 章所述的尾部增量声明或 `preToolUse` 钩子门禁来控制，而非直接重写前缀）。
 3. **用工具边界兜住大仓库爆炸**：代码仓库动辄几十万行，如果不做硬截断与路径隔离，一次失控的 `cat` 或全库搜索就会把单轮输出拉爆上下文，甚至越界读到宿主机密钥。
 
-对照图 13-1 中的「ACI 工具与受限沙箱」列，配套实现 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts)（第 4 章已剖析其完整实现）用极简的三个工作区原语就把 ACI 原则落成了具体防线：先由 `resolveSafeWorkspacePath` 联立词法归一化、`fs.realpath` 与 `lstat` 悬空符号链接检查把读写严锁在工作区根目录内；再由 `edit_file` 拒绝空 `oldText`、强制唯一精确匹配并在失配时返回 `[EDIT_FAILED]` 自愈提示，配合 `read_file` 与 `grep_files` 构成标准的工作区 ACI：
+对照图 14-1 中的「ACI 工具与受限沙箱」列，配套实现 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts)（第 4 章已剖析其完整实现）用极简的三个工作区原语就把 ACI 原则落成了具体防线：先由 `resolveSafeWorkspacePath` 联立词法归一化、`fs.realpath` 与 `lstat` 悬空符号链接检查把读写严锁在工作区根目录内；再由 `edit_file` 拒绝空 `oldText`、强制唯一精确匹配并在失配时返回 `[EDIT_FAILED]` 自愈提示，配合 `read_file` 与 `grep_files` 构成标准的工作区 ACI：
 
 | 常见反模式 | [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 的 ACI 工程实践 | 解决的生产痛点 |
 | :--- | :--- | :--- |
@@ -58,7 +58,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ---
 
-## 13.3 端到端实战拆解：`coding-agent-demo.ts` 全链路装配
+## 14.3 端到端实战拆解：`coding-agent-demo.ts` 全链路装配
 
 理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的真实案例：[coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)。该演示使用确定性的 `ScriptedModelProvider` 模拟 4 轮模型决策，但驱动的是**真实的临时工作区磁盘读写、真实的 `LocalRestrictedSandbox` 测试进程与循环外独立终态验证**。仓库里预置了三份文件：
 
@@ -66,7 +66,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 2. `math.mjs`：包含真实 Bug 的源码——`return price + (price * pct) / 100;`（减号写成了加号）
 3. `math.test.mjs`：确定性反馈传感器——断言 `discountPrice(100, 20) === 80`，通过后输出 `ALL_TESTS_PASSED`
 
-对照图 13-1 的分层装配清单，各模块职责清晰解耦、全套可运行实现均收口在 `code-examples/` 中：
+对照图 14-1 的分层装配清单，各模块职责清晰解耦、全套可运行实现均收口在 `code-examples/` 中：
 
 | 装配层 | 核心组件与源码链接 | 在本案中的确定性职责 |
 | :--- | :--- | :--- |
@@ -129,9 +129,9 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
     };
 ```
 
-完整 4 步修 Bug 闭环轨迹、9 个 OTel Span 生成顺序与循环外宿主机双重复验流程见图 13-2：
+完整 4 步修 Bug 闭环轨迹、9 个 OTel Span 生成顺序与循环外宿主机双重复验流程见图 14-2：
 
-![图 13-2：Coding Agent 四步修 Bug 闭环轨迹与独立终态验收](../../assets/diagrams/ch13-coding-agent-loop-trace.svg)
+![图 14-2：Coding Agent 四步修 Bug 闭环轨迹与独立终态验收](../../assets/diagrams/ch14-coding-agent-loop-trace.svg)
 
 在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本驱动确定性 `ScriptedModelProvider` 与真实的本地文件读写、子进程测试及循环外复验，得到如下实测输出：
 
@@ -166,7 +166,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ---
 
-## 13.4 向上升维到 Control Plane：从单人 CLI 到多任务并发与云端后台 Agent
+## 14.4 向上升维到 Control Plane：从单人 CLI 到多任务并发与云端后台 Agent
 
 单会话 CLI 跑通后，研发团队很快会提出两个更现实的诉求：第一，怎么让同一个 Coding Agent 同时接入团队里五花八门的 IDE 编辑器，而不是逼所有人都去背终端命令？第二，当有五个 Bug 或重构任务同时排进来时，怎么在后台并行跑完并安全提交 PR？
 
@@ -189,11 +189,11 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 在客户端侧，过去每家 Coding Agent 都要为 VS Code、JetBrains、Neovim、Zed 各自维护一套私有扩展，维护成本极高。由 Zed 与 JetBrains 联合推进的 **Agent Client Protocol（ACP）**给出了标准化解法 [17]：本地基于 stdio 行分隔 JSON-RPC 2.0，通过 `session/new`、`session/prompt`、权限代理以及 ACP Registry，把代码编辑器（Client）与编码 Agent 进程（Agent Process）彻底解耦 [17]。研发团队只需把自己的企业级 Coding Harness 封装成标准 ACP Agent，就能在所有兼容 IDE 中提供一致的 Diff 预览、审批弹窗与终端流式输出。
 
-### 拼图三：云端弹性沙箱与异步 PR 门禁
+### 拼图三：云端弹性沙箱、跨端移交与异步 PR 门禁
 
-当任务升级为“监控 Issue / 线上告警 → 后台自动拉分支修复 → 提交 PR 等待人类审阅”的异步流水线，本地机器不再够用。生产级 Control Plane 会把每个后台任务调度到独立云端沙箱中运行：例如基于 Firecracker MicroVM [14] 实现快速冷启动并支持保留内存态暂停/恢复的 **E2B** [18]，或默认基于快速 OCI/Linux 容器、并按需提供硬件虚拟化 VM 沙箱隔离的弹性开发工作区基础设施 **Daytona** [19]。
+当任务升级为“监控 Issue / Slack 报错 → 云端后台自动拉分支修复 → 提交 PR 等待人类审阅”，或“本机改到一半把现场一键移交云端继续跑测试”时，本地机器不再够用。生产级 Control Plane 会把每个后台任务调度到独立云端沙箱中运行：例如基于 Firecracker MicroVM [14] 实现快速冷启动并支持保留内存态暂停/恢复的 **E2B** [18]，或默认基于快速 OCI/Linux 容器、并按需提供硬件虚拟化 VM 沙箱隔离的弹性开发工作区基础设施 **Daytona** [19]；在多租户集群侧，则需结合第 12 章 §12.3 拆解的**三层预热快照 + 同质 Warm Pool（零凭证注入 + 出口代理）+ 回合末检查点（Turn-End Checkpoint）+ 持久交互终端（PTY）+ Local ↔ Cloud 双向移交**链路，确保即便浏览器断线或执行机被 Spot 抢占，新节点也能沿检查点拉回工作区并保持只产出一条 PR。
 
-把同步交互与异步后台整合进图 13-1 所示的研发 Control Plane 底座后，两条运行轨道共享同一套路由、预算、权限与 OTel 追踪控制面，并汇入统一的确定性验证门禁与人工 Review 流程：
+把同步交互与异步后台整合进图 14-1 所示的研发 Control Plane 底座后，两条运行轨道共享同一套路由、预算、权限与 OTel 追踪控制面，并汇入统一的确定性验证门禁与人工 Review 流程：
 
 | 研发轨道 | 入口协议与触发源 | 工作区与执行隔离 | 确定性验证与交付门禁 |
 | :--- | :--- | :--- | :--- |
@@ -214,7 +214,29 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ---
 
-## 13.5 现实瓶颈与生产防坑指南
+## 14.5 交互与引导模式四轴架构：Plan Mode、Ask-User、权限梯度与隐式纠偏
+
+前面的 14.1–14.4 节解决了「Agent 怎么读、改、测代码」，但一线研发每天在 Claude Code、Codex、Pi、OpenCode 和 T3 Code 里真实体验到的分水岭，往往不在模型智商，而在**人机协同与引导模式（Guidance Modes）**：当 Agent 跑歪了能不能半途轻推一把？大重构前能不能先只读出方案再动手？需求有歧义时它是瞎猜还是停下来问清楚？
+
+如果把这些能力揉成一团 Prompt 开关，系统会迅速变成脆弱的巨石；2026 年主流 Coding Agent 的工业演进，实质上把交互引导拆成了**四条彼此正交的控制轴**（结合公开源码、协议规范与工程抽象）：
+
+![图 14-3：Coding Agent 四轴正交交互与引导模式矩阵](../../assets/diagrams/ch14-interaction-mode-matrix.svg)
+
+| 控制轴 | 解决什么人机问题 | 代表工程机制 | 不可破的协议与安全不变量 |
+| :--- | :--- | :--- | :--- |
+| **轴 1：运行中引导与续接**（第 2 / 8 章） | Agent 正在跑长循环时，用户追加约束或改变方向 | 双队列 `SteeringQueue`（`steer` 工具批边界抢占 vs `followUp` 回合尾队列）与 `interrupt` 硬中止 | **严禁在工具批次中途插话破坏 `tool_call ↔ tool_result` 配对**；多 Provider 经 `CommandPolicyCapability` 协商降级 |
+| **轴 2：规划模式（Plan Mode）** | 动辄改十个文件的复杂任务，先调研对齐方案再落笔 | 保持完整工具 Schema 不变（保住 KV Cache），由 `preToolUse` Hook + 沙箱只读门禁拦住写操作；审定后通过 **`ExitPlanMode` 确定性控制流**切回执行态 | **只靠 Prompt 说“请勿改文件”不可信**；必须由 Hook 与只读边界硬兜底，且绝不因进出 Plan Mode 而改写前置工具定义击穿缓存 |
+| **轴 3：显式提问与表单追问（Ask-User）** | 需求存在多义性或关键选型未决，防模型拍脑袋 | 宿主内置 `AskUserQuestion` 工具，或通过 **MCP `elicitation`**（第 13 章，Form / URL 双模式）暂停挂起等待用户输入 | **必须与高危审批（`ApprovalGrant`）严格分离**：Ask-User 收集的是业务偏好/参数，不具备密码学绑定的不可逆副作用放行效力 |
+| **轴 4：运行权限梯度与隐式纠偏** | 不同场景（只读排障 vs 日常写码 vs 沙箱全自动）需要不同自治授权，且需防“敷衍收工” | 权限梯度（`approval-required` < `auto-accept-edits` < `auto` < `full-access`）+ **Stop Hook（`onTurnEnd`，第 2 章）** + 尾部上下文提示注入 | 切入高自治档位必须以**隔离沙箱**为硬前提；`onTurnEnd` 必须配 `stopHookActive` / 重试上限防死循环 |
+
+其中两处最容易被照猫画虎写错的实现细节，值得专门挑明：
+
+1. **Plan Mode 的「协议合法交权（Intentional Deny）」**：在开源编码 Agent 实践（如 Claude Agent SDK / T3 Code 的规划流程）中，模型写完方案调用 `ExitPlanMode` 工具时，控制面并不一定立刻放行后续写工具——相反，`canUseTool` / `preToolUse` Hook 可以**故意拒绝（deny）**此次调用并把控制权交还给用户审批界面，同时把规划文本完整写入配对的 `tool_result` 中。这样做一举两得：既完全符合上游 API 严格的 `tool_use → tool_result` 配对契约，又无需改动前缀里的工具列表，保住了 90% 的 Prompt Cache 命中率；而 OpenAI Codex 则提供了显式的协议级 `collaborationMode` 在控制面原生切换规划与执行语义 [26]。
+2. **上下文尾部隐式提示（`<system-reminder>`）与 Stop Hook 的边界**：在部分闭源 CLI 的网络抓包与社区观察中，常见通过把 `<system-reminder>` 块追加在最新 `user` / `tool_result` 消息尾部来动态提醒当前模式、文件变更或工作目录状态（**注意：此类标签格式属于社区可观察实践，而非模型厂商的公开稳定 API 契约**）。把它放在消息尾部而非修改 `System Prompt`，正是为了避免击穿 KV Cache；但要牢记一条铁律——**一切文本提醒都只是软指引（Guide），绝不能替代 `preToolUse`、路径白名单与沙箱只读挂载这些硬防线（Sensor / Gate）**。真正要求“单测没过不准收工”的终态门禁，应当落到第 2 章实现的确定性 **`onTurnEnd` Stop Hook** 中。
+
+---
+
+## 14.6 现实瓶颈与生产防坑指南
 
 在把 Coding Agent 推向全员研发日常之前，团队必须直面四类在真实仓库里反复踩过的硬坑。
 
@@ -315,7 +337,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 [23] Rich Sutton (2019-03-13). *The Bitter Lesson*. http://www.incompleteideas.net/IncIdeas/BitterLesson.html — 启示 Coding Agent Harness 保持薄而可演化，避免过度硬编码脆弱的模型特定启发式。
 
-[24] SWE-agent Team. *mini-swe-agent*. https://github.com/SWE-agent/mini-swe-agent — 极简 Bash-only 编码 Agent 基准脚手架，作为本章 13.5 节剖析 RL 训练分布与异步高自治容器执行的典型对照。
+[24] SWE-agent Team. *mini-swe-agent*. https://github.com/SWE-agent/mini-swe-agent — 极简 Bash-only 编码 Agent 基准脚手架，作为本章 14.6 节剖析 RL 训练分布与异步高自治容器执行的典型对照。
 
 [25] Zezi Zeng et al. (XJTU, ZJU, Fudan, Microsoft; 2026-12-09, v2). *Freehand: The Bitter Lesson Comes to Agent Harnesses*. https://arxiv.org/abs/2612.02442 — 在 11 个前沿模型×基准设置中实证极简 Harness 相对第一方重脚手架平均提升 5.1 个百分点、平均降本 45%（v1 报告 49%），并明确指出在低档位模型上第一方重 Harness 反而重新胜出的失效边界（开源仓库：https://github.com/microsoft/FreeHand ）。
 

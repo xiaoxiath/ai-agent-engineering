@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" role="img" aria-label="Coding Agent 引导模式四轴正交架构：实时纠偏、Plan 门禁、反问与权限梯度">
+<defs>
+  <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.06" /></filter>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#475569" /></marker>
+  <marker id="arr-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#4F46E5" /></marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#2563EB" /></marker>
+  <marker id="arr-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#059669" /></marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#B45309" /></marker>
+  <marker id="arr-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#BE123C" /></marker>
+  <marker id="arr-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.8 5 L 1 8.5 z" fill="#6D28D9" /></marker>
+</defs>
+<rect x="1" y="1" width="1118" height="618" rx="16" fill="#FAFBFD" stroke="#94A3B8" stroke-width="1.5" />
+<path d="M 16 1 H 1104 A 15 15 0 0 1 1119 16 V 7 H 1 V 16 A 15 15 0 0 1 16 1 Z" fill="#0EA5E9" opacity="0.92" />
+<rect x="32" y="22" width="174" height="24" rx="12" fill="#E0F2FE" stroke="#0284C7" stroke-width="1" />
+<text x="119" y="38" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#0369A1">图 14-3 · 引导模式四轴架构</text>
+<text x="220" y="40" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18.5" font-weight="700" fill="#0F172A">Coding Agent 引导模式四轴正交架构：实时纠偏、Plan 门禁、反问与权限梯度</text>
+<text x="32" y="65" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" fill="#475569">四条轴线彼此正交可组合（如 Plan Mode + full-access + 运行中 Steer）；所有模式硬约束落地在 Harness 与沙箱，而非口头 Prompt</text>
+<line x1="28" y1="78" x2="1092" y2="78" stroke="#CBD5E1" stroke-width="1" />
+<rect x="32" y="98" width="516" height="212" rx="10" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="33" y="104" width="4" height="200" rx="2" fill="#4F46E5" />
+<text x="48" y="121" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E1B4B">轴 1 · 运行中指令投递（何时插话）</text>
+<rect x="454" y="106" width="84" height="19" rx="9.5" fill="#FFFFFF" stroke="#6366F1" stroke-width="0.9" />
+<text x="496" y="119" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#3730A3">Timing Axis</text>
+<text x="48" y="142" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• Pi 双队列：整批工具结束后注入 Steering；自然收尾才取 Follow-Up</text>
+<text x="48" y="160" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• Codex App Server：turn/steer 携 expectedTurnId 做 CAS 乐观锁</text>
+<text x="48" y="178" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• Claude（经 T3）：先记 pendingSteers 再 offer，凭回显暂缓终态</text>
+<text x="48" y="196" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• OpenCode：v1 admission generation / v2 稳定 inbox ID + delivery=steer</text>
+<text x="48" y="214" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• T3 策略路由：优先 active_steering（不杀 Subagent）→ 排队 →</text>
+<text x="48" y="232" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">  最后才 interrupt_restart（新建 attemptOrdinal+1 保留审计）</text>
+<text x="48" y="250" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#312E81">• 铁律：/compact 压缩期间严禁插队；中断返回 ≠ 旧 turn 结束</text>
+<rect x="572" y="98" width="516" height="212" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="573" y="104" width="4" height="200" rx="2" fill="#2563EB" />
+<text x="588" y="121" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">轴 2 · 规划与模式切换（Plan Mode ≠ System Prompt）</text>
+<rect x="982" y="106" width="96" height="19" rx="9.5" fill="#FFFFFF" stroke="#3B82F6" stroke-width="0.9" />
+<text x="1030" y="119" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#1D4ED8">Constraint Axis</text>
+<text x="588" y="142" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• 保 KV Cache 关键：保留工具 schema 不删减，在权限回调 + 沙箱拦截写操作</text>
+<text x="588" y="160" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">  （或如 Pi declareToolChanges 尾部声明增量，不改写已缓存前缀）</text>
+<text x="588" y="178" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• Codex：每次 turn/start 显式传 collaborationMode=plan/default + effort</text>
+<text x="588" y="196" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• Claude（经 T3）：permissionMode=plan；回调中故意 deny ExitPlanMode，</text>
+<text x="588" y="214" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">  提取 proposed_plan 工件并令模型停下等人类确认——用拒调用实现确定交权</text>
+<text x="588" y="232" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">• 批准计划后进入执行态：显式切回 default 并重新走写权限鉴权</text>
+<rect x="32" y="330" width="516" height="190" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="33" y="336" width="4" height="178" rx="2" fill="#059669" />
+<text x="48" y="353" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">轴 3 · 结构化反问与人机对齐（谁问谁）</text>
+<rect x="446" y="338" width="92" height="19" rx="9.5" fill="#FFFFFF" stroke="#059669" stroke-width="0.9" />
+<text x="492" y="351" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#065F46">Direction Axis</text>
+<text x="48" y="374" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 三家同源机制：Claude AskUserQuestion · Codex requestUserInput</text>
+<text x="48" y="392" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">  · 协议标准化 MCP elicitation（见第 13 章）</text>
+<text x="48" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 为什么比自由对话稳：结构化选项可校验、支持移动端/远程点选、</text>
+<text x="48" y="428" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">  循环确定挂起防自说自话、答案以 tool_result 尾部回填不破前缀</text>
+<text x="48" y="446" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 与审批签字的区别：审批签的是具体调用哈希（ApprovalGrant），</text>
+<text x="48" y="464" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">  反问获取的是信息；两者同走 runtime request 通道，均支持持久化与撤回</text>
+<rect x="572" y="330" width="516" height="190" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" filter="url(#card-shadow)" />
+<rect x="573" y="336" width="4" height="178" rx="2" fill="#B45309" />
+<text x="588" y="353" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#78350F">轴 4 · 权限梯度与隐式纠偏（Harness 后台护航）</text>
+<rect x="976" y="338" width="102" height="19" rx="9.5" fill="#FFFFFF" stroke="#D97706" stroke-width="0.9" />
+<text x="1027" y="351" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#92400E">Governance Axis</text>
+<text x="588" y="374" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 权限梯度：approval-required &lt; auto-accept-edits &lt; auto（含模型审</text>
+<text x="588" y="392" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  批员）&lt; full-access（仍有危险 rm 兜底与组织 maxRuntimeMode 降级）</text>
+<text x="588" y="410" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• 尾部状态注入：不改 system prompt，在尾部附加模式/计划提醒</text>
+<text x="588" y="428" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  （如可观测的 &lt;system-reminder&gt; 实践）或 PostToolUse 测试诊断</text>
+<text x="588" y="446" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">• Stop Hook（onTurnEnd）：阻止过早停机、驱动自测校验闭环，</text>
+<text x="588" y="464" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#78350F">  靠 stop_hook_active 标志防止无限自检循环</text>
+<rect x="32" y="542" width="1056" height="54" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.3" />
+<text x="560" y="566" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">多 Provider 控制面铁律：先做能力协商（CommandPolicyCapability），再开放 UI 入口</text>
+<text x="560" y="586" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#475569">并非所有运行时都支持 active_steering / interrupt_restart / native_fork / rollback_snapshot；不支持时显式降级或返回可读拒绝，而非静默失效</text>
+</svg>

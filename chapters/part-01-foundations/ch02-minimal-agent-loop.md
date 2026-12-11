@@ -39,18 +39,18 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 2. 主循环骨架、全链路协同取消与生命周期兜底
 
-整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L140–L690`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 `L118–L128` 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。进入 `for (let step = 1; step <= maxSteps; step++)`（`L149–L193`）后，每步按「取消检查 → `step_started` → `beforeModelCall` → `provider.generate` → 响应后取消检查」推进，并守住三条肌肉记忆：
+整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L140–L704`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 `L118–L128` 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。进入 `for (let step = 1; step <= maxSteps; step++)`（`L149–L193`）后，每步按「取消检查 → `step_started` → `beforeModelCall` → `provider.generate` → 响应后取消检查」推进，并守住三条肌肉记忆：
 
 - **显式上界 `for (let step = 1; step <= maxSteps; step++)`**：永远不要写裸 `while (true)`。代码中默认 `maxSteps = 12` 属于**工程经验**基线——简单客服查询可以收紧到 5–8 步，复杂多文件编码任务可放宽至 30–50 步，但无论如何必须存在硬天花板。
-- **跨所有异步边界检查并透传 `AbortSignal`（并杜绝孤儿工具调用）**：取消信号不仅在每轮入口（`L150`）、模型调用异常捕获分支内（`L184`，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（`L191`）被检查，还在 Phase A 预鉴权前后（`L391`、`L401`）、Phase B 每次工具执行与复检前后（`L450`、`L478`、`L566`）、工具执行异常捕获分支内（`L580`）以及批次与外层 `catch`（`L628`、`L653`）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（`L181`、`L576`）。尤为关键的是，只要在多调用批次任意异步挂起点（包括 `model_responded` / `preToolUse` / `execute` / `postToolUse`）触发 `AbortSignal`，循环都会为所有尚未配对的工具调用统一补齐 `[ABORTED]` 错误 `tool` 消息（`L347–L359`、`L656–L681`），避免留下悬空的 `tool_call_id` 导致下次续聊报 `400`。
+- **跨所有异步边界检查并透传 `AbortSignal`（并杜绝孤儿工具调用）**：取消信号不仅在每轮入口（`L150`）、模型调用异常捕获分支内（`L184`，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（`L191`）被检查，还在模型响应事件后（`L215`）、Phase A 预鉴权前后（`L405`、`L415`）、Phase B 每次工具执行与复检前后（`L464`、`L492`、`L580`）、工具执行异常捕获分支内（`L594`）以及批次与外层 `catch`（`L642`、`L667`）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（`L181`、`L590`）。尤为关键的是，只要在多调用批次任意异步挂起点（包括 `model_responded` / `preToolUse` / `execute` / `postToolUse`）触发 `AbortSignal`，循环都会为所有尚未配对的工具调用统一补齐 `[ABORTED]` 错误 `tool` 消息（`L216–L225`、`L361–L373`、`L670–L695`），避免留下悬空的 `tool_call_id` 导致下次续聊报 `400`。
 - **`beforeModelCall` 区分自定义中止原因（`L162–L170`）**：预算检查、合规风控与上下文压缩无需侵入循环正文。`BeforeModelCallResult` 允许 Hook 在返回 `abortReason` 时显式声明 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认 `"hook_aborted"`），避免把非预算类的业务/策略中止全都错误归咎为预算耗尽；若返回压缩后的 `messages`，主循环直接替换当前历史副本继续推理。
 
 ### 3. 截断工具调用防线、精准终态判定与 Doom-Loop 哈希守卫
 
-收到模型响应并累加 `totalUsage`、将助手消息追加进 `messages`（`L195–L213`）后，循环必须先守住一道**极其隐蔽的生产安全暗礁**：如果模型在流式输出工具参数时触发 `maxTokens` 截断（`finishReason === "length"`），底层流式 JSON 兜底解析器可能把半截参数“补全”成一个恰好能通过 JSON 与 Schema 校验、但文件内容只写了一半的危险调用！因此，在进入任何工具执行前，[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L215–L241`）先对截断批次整批拒执行（与开源内核 `pi` 的 `failToolCallsFromTruncatedMessage` 保持一致），再在无工具调用出口做精准终态分流：
+收到模型响应并累加 `totalUsage`、将助手消息追加进 `messages`（`L195–L213`）后，循环必须先守住一道**极其隐蔽的生产安全暗礁**：如果模型在流式输出工具参数时触发 `maxTokens` 截断（`finishReason === "length"`），底层流式 JSON 兜底解析器可能把半截参数“补全”成一个恰好能通过 JSON 与 Schema 校验、但文件内容只写了一半的危险调用！因此，在进入任何工具执行前，[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L229–L255`）先对截断批次整批拒执行（与开源内核 `pi` 的 `failToolCallsFromTruncatedMessage` 保持一致），再在无工具调用出口做精准终态分流：
 
 ```ts
-// code-examples/src/core/agent-loop.ts (L215-L241)
+// code-examples/src/core/agent-loop.ts (L229-L255)
       // Truncated tool-call safety guard (Ch02): when `finishReason === "length"`,
       // streamed tool-call JSON may have been salvaged into a syntactically valid
       // but semantically incomplete payload. Reject the entire batch with paired
@@ -80,9 +80,9 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
       }
 ```
 
-当 `toolCalls.length === 0`（`L245–L338`）时，同样绝不能闭着眼睛一律返回 `completed`——如果触及 `maxTokens` 上限被硬截断（`finishReason === "length"`），返回专属终态 **`"truncated"`**；如果触发内容安全拦截或上游异常（`finishReason === "content_filter"` 或 `"error"`），返回 **`"error"`**；只有正常收口且经过 §2.5 的运行中引导队列与 `onTurnEnd` 检查后，才返回 `"completed"`，彻底告别解析脆弱的 `"FINAL ANSWER:"` 魔术字符串。
+当 `toolCalls.length === 0`（`L259–L352`）时，同样绝不能闭着眼睛一律返回 `completed`——如果触及 `maxTokens` 上限被硬截断（`finishReason === "length"`），返回专属终态 **`"truncated"`**；如果触发内容安全拦截或上游异常（`finishReason === "content_filter"` 或 `"error"`），返回 **`"error"`**；只有正常收口且经过 §2.5 的运行中引导队列与 `onTurnEnd` 检查后，才返回 `"completed"`，彻底告别解析脆弱的 `"FINAL ANSWER:"` 魔术字符串。
 
-如果模型继续发起工具调用，就必须经过 **Doom-Loop（死循环）守卫**（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L48–L70`、`L362–L376`）。现实里模型经常卡在同一个报错上，连续三轮用完全相同的参数调用同一个工具期望出现不同结果。由于 JSON 对象在语义上无序（第 1 轮 `{"path":"a.ts","line":10}` 与第 2 轮 `{"line":10,"path":"a.ts"}` 直接序列化会得到不同字符串），`signatureOf` 先调用 `sortKeys` 以确定性的 `compareCodePoint` 对嵌套参数键递归码点排序，再计算 SHA-256 的 16 位十六进制指纹；一旦相同签名连续命中 `maxRepeated`（默认 3 次，属**工程经验**值），主循环立刻以 `"doom_loop"` 熔断。
+如果模型继续发起工具调用，就必须经过 **Doom-Loop（死循环）守卫**（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L48–L70`、`L376–L390`）。现实里模型经常卡在同一个报错上，连续三轮用完全相同的参数调用同一个工具期望出现不同结果。由于 JSON 对象在语义上无序（第 1 轮 `{"path":"a.ts","line":10}` 与第 2 轮 `{"line":10,"path":"a.ts"}` 直接序列化会得到不同字符串），`signatureOf` 先调用 `sortKeys` 以确定性的 `compareCodePoint` 对嵌套参数键递归码点排序，再计算 SHA-256 的 16 位十六进制指纹；一旦相同签名连续命中 `maxRepeated`（默认 3 次，属**工程经验**值），主循环立刻以 `"doom_loop"` 熔断。
 
 **Doom-Loop 哈希守卫的失效边界**：精准签名检测几乎零开销，但它只能抓住「连续完全相同」的卡死。如果模型陷入**周期振荡**（第 1 轮查 `page=1`、第 2 轮查 `page=2`、第 3 轮又查 `page=1`），或者每次在参数里微调一个无关空格，相邻两轮签名就不相等。因此哈希守卫只是第一道快速保险丝，生产环境必须把它与 `maxSteps` 上限、Token 预算钩子（第 11 章）以及更宽窗口的历史重复检测组合使用。
 
@@ -93,10 +93,10 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 1. **零部分副作用**：如果按「鉴权一个、执行一个」的朴素写法逐个处理，第一个 `write_file` 已经改写磁盘，紧接着第二个 `send_email` 触发人工审批（`ask_human`）导致循环中断，整批操作只执行了一半，既难回滚又难重放。
 2. **批内实时污点拦截**：如果只在整批执行前检查一次策略、执行期间不再复检，那么在 Phase A 预检 `[read_crm, http_post]` 时，`read_crm` 尚未运行，`messages` 里还没有私密数据读取痕迹，`http_post` 就会绕过策略检查；等 Phase B 依次执行完 `read_crm` 并紧接着跑 `http_post` 时，同一轮助手消息内就已经发生了典型的「致命三要素（Lethal Trifecta）」数据外泄！
 
-为此，[hooks.ts](../../code-examples/src/core/hooks.ts) 中 `preToolUse` 的上下文参数引入可选字段 `phase?: "precheck" | "execute"`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 把批次处理拆成**两阶段协同鉴权**（完整实现见 `L378–L520`）：
+为此，[hooks.ts](../../code-examples/src/core/hooks.ts) 中 `preToolUse` 的上下文参数引入可选字段 `phase?: "precheck" | "execute"`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 把批次处理拆成**两阶段协同鉴权**（完整实现见 `L392–L534`）：
 
-- **Phase A · 整批预鉴权（`L378–L446`）**：多调用批次（`isMultiCallBatch = toolCalls.length > 1`）先在产生任何外部副作用前，以 `phase: "precheck"` 依次评估批内全部调用（单调用批次直接以 `phase: "execute"` 评估一次）。只要**任意一个调用**返回 `ask_human`，立刻发射 `tool_call_blocked`（`requiresApproval: true`）并以 `interrupted_for_approval` 退出，确保该批次在外部世界留下**零部分副作用**；返回 `deny` 的调用先记入 `prepared` 留待 Phase B 回填错误；返回 `allow` 且带 `modifiedArgs` 的调用生成新参数快照。由于多调用预检显式标记为 `"precheck"`，第 9 章策略引擎不会在此阶段核销一次性审批凭证（`ApprovalGrant`），避免批次后半段因其他调用拦截而白白浪费已审批的凭证。
-- **Phase B · 实时复检与原子核销（`L448–L520`）**：确认整批无挂起后，逐项处理 `prepared`。对多调用批次中的每一项可执行调用，循环在真正执行前都会对着**实时更新后的 `messages`** 重跑 `preToolUse(..., phase: "execute")`，既能当场识破前序工具新引入的批内污点（如 `[read_crm, http_post]` 构成的批内 Lethal Trifecta），也能在这一刻原子核销一次性 `ApprovalGrant`。
+- **Phase A · 整批预鉴权（`L392–L460`）**：多调用批次（`isMultiCallBatch = toolCalls.length > 1`）先在产生任何外部副作用前，以 `phase: "precheck"` 依次评估批内全部调用（单调用批次直接以 `phase: "execute"` 评估一次）。只要**任意一个调用**返回 `ask_human`，立刻发射 `tool_call_blocked`（`requiresApproval: true`）并以 `interrupted_for_approval` 退出，确保该批次在外部世界留下**零部分副作用**；返回 `deny` 的调用先记入 `prepared` 留待 Phase B 回填错误；返回 `allow` 且带 `modifiedArgs` 的调用生成新参数快照。由于多调用预检显式标记为 `"precheck"`，第 9 章策略引擎不会在此阶段核销一次性审批凭证（`ApprovalGrant`），避免批次后半段因其他调用拦截而白白浪费已审批的凭证。
+- **Phase B · 实时复检与原子核销（`L462–L534`）**：确认整批无挂起后，逐项处理 `prepared`。对多调用批次中的每一项可执行调用，循环在真正执行前都会对着**实时更新后的 `messages`** 重跑 `preToolUse(..., phase: "execute")`，既能当场识破前序工具新引入的批内污点（如 `[read_crm, http_post]` 构成的批内 Lethal Trifecta），也能在这一刻原子核销一次性 `ApprovalGrant`。
 
 需要特别注意一条面向真实模型 API 的恢复协议约束：由于 `L200` 已经把包含完整 `toolCalls` 数组的助手消息写入了 `messages`，后续对接 OpenAI / Anthropic 等真实接口恢复会话时，Control Plane（第 8 章）必须把审批通过后执行的结果（或拒绝原因）与该助手消息里的每一个 `toolCalls` ID 一一配对补齐 `role: "tool"` 消息，绝不能留出悬空未闭合的 `tool_call_id`。
 
@@ -249,7 +249,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | **Claude Agent SDK** [10] | 封装 Claude Code 同源执行 Harness（极简循环 + MCP 工具生态） | 原生提供 `PreToolUse` / `PostToolUse` 等生命周期 Hook | 快速复用成熟编码与工具执行 Harness，Hook 扩展心智极轻 | 深度绑定 Claude 生态与默认执行范式，高度定制底层调度时受限 |
 | **OpenAI Agents SDK** [11] | 轻量级 Agent、显式 `Handoff` 移交与内置循环 | 独立输入/输出 `Guardrails` 护栏（支持并行前置校验） [12]；支持工具审批中断与序列化 `RunState` 恢复 [13] | 多角色轻路由、清晰护栏与审批暂停/恢复、上手门槛极低 | SDK 内置的是单会话审批态的暂停与序列化恢复，跨机长时持久工作流调度与复杂有向图编排仍需外接工作流引擎 |
 | **LangGraph** [14] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
-| **自建薄 Harness**（本书 `runAgentLoop`） | ~690 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` / `onTurnEnd` 组合管道 | 需要 100% 掌控前缀缓存、运行中引导、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–13 章覆盖） |
+| **自建薄 Harness**（本书 `runAgentLoop`） | ~700 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` / `onTurnEnd` 组合管道 | 需要 100% 掌控前缀缓存、运行中引导、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–13 章覆盖） |
 
 > **一线手记（Keith）：底层工具像乐高一样中立，上层按模型强弱分层供给**
 >
@@ -265,13 +265,13 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 真实交互式 Agent 很少“发完一句就撒手不管”——用户在看到 Agent 正在翻代码、跑测试时，经常想立刻插一句“先别动数据库，把输出改成 JSON”（**实时纠偏 / Steering**），或者顺手把下一步待办排进队里“修完之后顺便补个总结”（**排队追问 / Follow-Up**）。如果粗暴地直接把用户新消息塞进正在执行的 `messages`，大概率会撞上一条经典的 `400` 协议错误：把一条 `user` 消息插在了 `assistant(toolCalls)` 与其配对的 `tool` 结果之间，直接破坏了工具配对不变量！
 
-参考开源内核 `earendil-works/pi@cb45898` 的双队列双循环设计，本书在 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts)（`L20–L72` `SteeringQueue`，拒绝注入孤立的 `tool`/`assistant` 角色消息）与 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L265–L336`、`L637–L646`）中立住了运行中引导的最小内核契约（图 2-3）：
+参考开源内核 `earendil-works/pi@cb45898` 的双队列双循环设计，本书在 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts)（`L20–L72` `SteeringQueue`，拒绝注入孤立的 `tool`/`assistant` 角色消息）与 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L279–L350`、`L651–L660`）中立住了运行中引导的最小内核契约（图 2-3）：
 
 ![图 2-3：运行中双队列引导（Steering / Follow-Up）、onTurnEnd 与截断防线](../../assets/diagrams/ch02-steering-dual-queue.svg)
 
 1. **`steering` vs `followUp` 的本质边界**：两者都支持 `"one-at-a-time"`（默认，每条插话单独换一次模型回应）与 `"all"`（合并交付）两种出队模式。核心区别在**注入时机与是否打断收尾**：
-   - **`steering`（插队纠偏）**：在**整批工具调用全部执行完毕并配齐所有 `tool` 结果之后**（`agent-loop.ts` `L637–L646`）立刻注入——注意，与早期传闻不同，`pi@cb45898` 和本书实现都会等**当前工具批次完整闭合**后再注入 `steering`，绝不在批中硬切，也不允许破坏 `assistant(toolCalls) → tool_result` 的 1:1 配对；此外若在助手纯文本回复期间或异步 `onTurnEnd` 等待期间收到 `steering`（`L265–L305`），循环不会自然结束，而是立刻接续下一轮响应纠偏。
-   - **`followUp`（排队追问）**：只在助手准备自然收尾、且 `steering` 与 `onTurnEnd` 全部放行且剩余步数预算允许继续推理时（`L330–L335`）才取出续跑，绝不干扰正在推进的当前思路，也不会在最后一步（`step >= maxSteps`）或已取消状态下白白消费并丢弃排队任务。
+   - **`steering`（插队纠偏）**：在**整批工具调用全部执行完毕并配齐所有 `tool` 结果之后**（`agent-loop.ts` `L651–L660`）立刻注入——注意，与早期传闻不同，`pi@cb45898` 和本书实现都会等**当前工具批次完整闭合**后再注入 `steering`，绝不在批中硬切，也不允许破坏 `assistant(toolCalls) → tool_result` 的 1:1 配对；此外若在助手纯文本回复期间或异步 `onTurnEnd` 等待期间收到 `steering`（`L279–L319`），循环不会自然结束，而是立刻接续下一轮响应纠偏。
+   - **`followUp`（排队追问）**：只在助手准备自然收尾、且 `steering` 与 `onTurnEnd` 全部放行且剩余步数预算允许继续推理时（`L344–L349`）才取出续跑，绝不干扰正在推进的当前思路，也不会在最后一步（`step >= maxSteps`）或已取消状态下白白消费并丢弃排队任务。
 2. **Stop Hook 自校验循环（`onTurnEnd` + `stopHookActive`）**：借鉴 Claude Code `Stop` Hook 与 `pi` `finishTurn` 决策钩子，当助手试图以无工具调用结束时，控制面可在 `onTurnEnd` 中核验“单测真的跑过了吗？关键文件改全了吗？”，不达标则返回 `{ action: "continue", injectMessage }` 要求续跑一轮自检；内核同时透传并在续跑期间**跨工具调用持续保持**布尔标志 `stopHookActive`（仅在新用户纠偏或 `onTurnEnd` 放行时重置），防止模型每次自检都调工具从而绕过防重入上限陷入死循环。
 3. **从单循环向上延展到多 Provider 控制面与 Plan Mode**：本节解决的是**单会话内核层的消息注入时机**；当外层控制面同时调度 Codex、Claude Code、Pi 与 OpenCode 等异构运行时，如何区分 `active_steering` 与 `interrupt_restart`、如何在 `/compact` 压缩期间禁插队以及如何做 Plan Mode / Ask-User / 权限梯度四轴协同，将在[第 8 章](../part-03-orchestration-runtime/ch08-control-plane-and-durability.md)与[第 14 章](../part-06-protocols-cases/ch14-case-coding-agent.md)完整展开。
 

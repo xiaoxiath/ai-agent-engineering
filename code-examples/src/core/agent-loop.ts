@@ -212,6 +212,20 @@ export async function runAgentLoop(
         toolCallCount: toolCalls.length,
       });
 
+      if (config.signal?.aborted) {
+        for (const call of toolCalls) {
+          messages.push({
+            role: "tool",
+            toolCallId: call.id,
+            toolName: call.name,
+            content: "[ABORTED] Operation aborted after model response.",
+            isError: true,
+            provenance: "tool_output",
+          });
+        }
+        return finish("aborted", response.message.content, "Run aborted after model response");
+      }
+
       // Truncated tool-call safety guard (Ch02): when `finishReason === "length"`,
       // streamed tool-call JSON may have been salvaged into a syntactically valid
       // but semantically incomplete payload. Reject the entire batch with paired

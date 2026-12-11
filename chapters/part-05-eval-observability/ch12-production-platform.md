@@ -82,10 +82,10 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L258 `StickyAffinityRouter` 与 L745–L821 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L266 `StickyAffinityRouter` 与 L746–L825 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
 
 ```ts
-// code-examples/src/gateway/model-gateway.ts (L786–L821)
+// code-examples/src/gateway/model-gateway.ts (L790–L825)
       const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
         const obs = observeSseBlock(rawBlock, usageState);
         if (obs.isErrorEvent) {

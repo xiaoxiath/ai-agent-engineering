@@ -735,6 +735,7 @@ export class NativeModelGateway {
       }
 
       let committed = false;
+      let repinned = false;
       let streamErrorCode: string | undefined;
       const preCommitBuffer: string[] = [];
       let preCommitBytes = 0;
@@ -743,10 +744,11 @@ export class NativeModelGateway {
       const decoder = new TextDecoder("utf-8");
 
       const commitHeaders = async (allowRepin = true): Promise<void> => {
-        if (committed || clientClosed) return;
-        committed = true;
-        // Re-pin sticky slot only once replacement deployment actually commits healthy output.
-        if (attempt > 0 && allowRepin) {
+        if (clientClosed) return;
+        // Re-pin sticky slot once replacement deployment produces semantic output—even if
+        // headers were already flushed early due to >64 KiB pre-commit comments/pings.
+        if (attempt > 0 && allowRepin && !repinned) {
+          repinned = true;
           this.router.repin({
             affinityKey,
             protocolFamily: "anthropic",
@@ -754,6 +756,8 @@ export class NativeModelGateway {
             deploymentId: deployment.id,
           });
         }
+        if (committed) return;
+        committed = true;
         res.writeHead(200, {
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache, no-transform",

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import test from "node:test";
 import { runAgentLoop } from "../src/core/agent-loop.js";
+import { EventBus } from "../src/core/events.js";
 import { composeHooks } from "../src/core/hooks.js";
 import { ScriptedModelProvider } from "../src/core/mock-provider.js";
 import { classifyModelError, SteeringQueue } from "../src/core/steering-queue.js";
@@ -672,6 +673,40 @@ test("Ch02: SteeringQueue guards roles, preserves stopHookActive across tool tur
     abortRes.messages.filter((m) => m.role === "tool").map((m) => m.toolCallId),
     ["tc-p1", "tc-p2"]
   );
+
+  // 4. Abort inside `model_responded` listener on a doom-loop turn MUST return `aborted` with paired tool results
+  const doomAc = new AbortController();
+  const doomBus = new EventBus();
+  doomBus.subscribe((ev) => {
+    if (ev.type === "model_responded" && ev.step === 2) {
+      doomAc.abort();
+    }
+  });
+  const doomRes = await runAgentLoop([{ role: "user", content: "loop" }], {
+    model: "test-model",
+    systemPrompt: "sys",
+    provider: new ScriptedModelProvider([
+      {
+        message: { role: "assistant", content: "", toolCalls: [{ id: "d-1", name: "guarded", arguments: {} }] },
+        finishReason: "tool_calls",
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+      {
+        message: { role: "assistant", content: "", toolCalls: [{ id: "d-2", name: "guarded", arguments: {} }] },
+        finishReason: "tool_calls",
+        usage: { inputTokens: 20, outputTokens: 5 },
+      },
+    ]),
+    tools: [guardedTool],
+    maxRepeatedToolCalls: 2,
+    eventBus: doomBus,
+    signal: doomAc.signal,
+  });
+  assert.equal(doomRes.stopReason, "aborted");
+  assert.deepEqual(
+    doomRes.messages.filter((m) => m.role === "tool").map((m) => m.toolCallId),
+    ["d-1", "d-2"]
+  );
 });
 
 test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version/key headers, handles CR/premature EOF, and terminates on maxFailovers=0", async () => {
@@ -718,9 +753,14 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
   });
 
   let backupHits = 0;
+  let backupPreCommitComments = false;
   const backup = await startFakeUpstream((_b, _h, res) => {
     backupHits++;
     res.writeHead(200, { "content-type": "text/event-stream" });
+    if (backupPreCommitComments) {
+      // Send >64 KiB of comments to force early header flush BEFORE first semantic delta
+      res.write(`: ${"c".repeat(70 * 1024)}\n\n`);
+    }
     res.write("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n");
     res.write("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"backup-ok\"}}\n\n");
     res.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\n");
@@ -841,6 +881,31 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
     assert.equal(eofRec.usageSource, "estimated_truncated");
     assert.equal(eofRec.cacheWrite1hTokens, 100, "Repeated total must preserve known 1h cache write tier");
     assert.equal(eofRec.cacheWrite5mTokens, 0);
+
+    // 6. Backup sends >64 KiB comments before semantic delta -> still re-pins session onto backup!
+    mode = "503";
+    backupPreCommitComments = true;
+    router.repin({ affinityKey: "s-repin-big", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
+    const rBig1 = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-repin-big", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.equal(rBig1.status, 200);
+    assert.equal(rBig1.headers.get("x-gateway-deployment"), "bak");
+    assert.match(await rBig1.text(), /backup-ok/);
+    // Subsequent turn MUST go directly to `bak` without hitting `pri` again
+    backupPreCommitComments = false;
+    const prevHits = backupHits;
+    const rBig2 = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-repin-big", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.equal(rBig2.headers.get("x-gateway-deployment"), "bak");
+    await rBig2.text();
+    assert.equal(backupHits, prevHits + 1);
+    assert.equal(gw.getLedger().at(-1)!.deploymentId, "bak");
   } finally {
     await gw.close();
     await gwZeroRetry.close();

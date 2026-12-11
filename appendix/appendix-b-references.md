@@ -74,7 +74,7 @@
 61. **Google AI for Developers.** *Gemini API — Thought Signatures.* https://ai.google.dev/gemini-api/docs/thought-signatures （第 12 章）
 62. **OpenAI.** *Migrate to the Responses API — OpenAI API Docs.* https://developers.openai.com/api/docs/guides/migrate-to-responses （第 12 章）
 63. **OpenAI.** *Chat Completions Streaming Events (`include_usage`) — OpenAI API Reference.* https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events （第 12 章）
-64. **OpenAI.** *Codex Cloud Environments.* https://learn.chatgpt.com/docs/environments/cloud-environment （第 12 章）
+64. **OpenAI.** *Codex Cloud Environments.* https://learn.chatgpt.com/docs/environments/cloud-environments （第 12 章）
 65. **LiteLLM Docs.** *Routing & Native Anthropic Passthrough.* https://docs.litellm.ai/docs/routing （第 12 章）
 66. **Maxim AI.** *Prompt Caching & Session Affinity in Bifrost.* https://www.getmaxim.ai/articles/prompt-caching-session-affinity/ （第 12 章）
 67. **Portkey Docs.** *AI Gateway Load Balancing & Sticky Routing.* https://portkey.ai/docs/product/ai-gateway/load-balancing （第 12 章）

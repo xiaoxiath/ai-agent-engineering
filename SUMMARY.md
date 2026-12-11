@@ -1,6 +1,6 @@
 # 目录
 
-> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 协议与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、已通过 34 项自动化测试的 TypeScript 参考实现、零 Mock 动手练习以及经核验的一手出处。
+> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 协议与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、已通过 36 项自动化测试的 TypeScript 参考实现、零 Mock 动手练习以及经核验的一手出处。
 
 - [序言：最好的工程决策，往往是趁早发现这行代码根本不用写](PREFACE.md)
 
@@ -31,7 +31,7 @@
 - [第 11 章：可观测性、运维与 Agent 经济学](chapters/part-05-eval-observability/ch11-observability-and-economics.md)
 - [第 12 章：生产基础设施平台 —— 模型网关、Agent 上云与发布治理](chapters/part-05-eval-observability/ch12-production-platform.md)
 
-## 第 6 部分：开放协议栈与生产架构案例
+## 第 6 部分：开放协议栈与实战案例
 
 - [第 13 章：2026 Agent 开放协议栈（MCP / A2A / ACP / AG-UI / A2UI）](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md)
 - [第 14 章：生产案例一 —— Coding Agent 与自主软件工程](chapters/part-06-protocols-cases/ch14-case-coding-agent.md)

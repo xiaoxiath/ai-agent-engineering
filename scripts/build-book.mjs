@@ -3,7 +3,7 @@
  * Zero-dependency publication HTML + vector PDF builder for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Outputs:
- *   - dist/ai-agent-engineering-v2.html  (standalone single-file offline HTML with 36 inline vector SVGs)
+ *   - dist/ai-agent-engineering-v2.html  (standalone single-file offline HTML with 42 inline vector SVGs)
  *   - dist/ai-agent-engineering-v2.pdf   (vector PDF via local Chrome/Chromium headless)
  *
  * Usage:
@@ -30,12 +30,12 @@ const BOOK_MANIFEST = [
   { kind: "chapter", part: "第三部分：多智能体编排与持久运行控制面", file: "chapters/part-03-orchestration-runtime/ch07-multi-agent-and-worktrees.md" },
   { kind: "chapter", part: "第三部分：多智能体编排与持久运行控制面", file: "chapters/part-03-orchestration-runtime/ch08-control-plane-and-durability.md" },
   { kind: "chapter", part: "第四部分：安全边界与治理", file: "chapters/part-04-security-trust/ch09-security-and-least-agency.md" },
-  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md" },
-  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch11-observability-and-economics.md" },
-  { kind: "chapter", part: "第五部分：评测体系、经济学与生产基础设施平台", file: "chapters/part-05-eval-observability/ch12-production-platform.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch13-open-protocol-stack.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch14-case-coding-agent.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与端到端实战案例", file: "chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md" },
+  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md" },
+  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch11-observability-and-economics.md" },
+  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch12-production-platform.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch13-open-protocol-stack.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch14-case-coding-agent.md" },
+  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-a-reference-harness.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-b-references.md" },
   { kind: "appendix", part: "附录", file: "appendix/appendix-c-production-checklist.md" },
@@ -198,7 +198,7 @@ let svgCounter = 0;
 
 /**
  * Inlines a local SVG file and namespaces every `id="..."` / `url(#...)` / `href="#..."`
- * so all 36 SVGs coexist cleanly in one single HTML document with zero marker/gradient collisions.
+ * so all 42 SVGs coexist cleanly in one single HTML document with zero marker/gradient collisions.
  */
 function inlineSvgDiagram(mdAbsPath, relHref, altText) {
   const svgAbs = path.resolve(path.dirname(mdAbsPath), relHref);
@@ -948,7 +948,7 @@ function buildHtmlDocument() {
     <div class="cover-mid">
       <ul class="cover-highlights">
         <li><strong>6 大部分 · 15 章 · 4 篇附录</strong>Model + Harness + Control Plane 全栈工程与生产基础设施平台</li>
-        <li><strong>11,900+ 行零依赖参考代码</strong>36 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
+        <li><strong>12,000+ 行零依赖参考代码</strong>36 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
         <li><strong>42 张定制矢量架构图</strong>WCAG AA+ 高对比度可读性校验</li>
         <li><strong>131 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
       </ul>

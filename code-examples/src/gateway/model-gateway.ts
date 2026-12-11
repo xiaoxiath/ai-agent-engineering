@@ -44,21 +44,54 @@ const RETRYABLE_STREAM_ERRORS = new Set([
 
 /**
  * Finds the first WHATWG-compliant SSE blank-line separator (`\r\n\r\n`, `\n\n`, `\r\r`,
- * or mixed line-ending pairs). When `isEof` is false and a match ends with a trailing `\r`
- * at the very end of the buffer, defers splitting so a split `\r\n` across chunks is preserved.
+ * or mixed line-ending pairs) WITHOUT regex backtracking so a single `\r\n` is always
+ * treated atomically as ONE line ending. When `isEof` is false and a trailing `\r` sits
+ * at the very end of the buffer, defers splitting so a cross-chunk `\r\n` is preserved.
  */
 function findSseSeparator(
   text: string,
   isEof = false
 ): { readonly index: number; readonly length: number } | null {
-  const re = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/g;
-  const match = re.exec(text);
-  if (!match) return null;
-  const end = match.index + match[0].length;
-  if (!isEof && end === text.length && match[0].endsWith("\r")) {
-    return null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== "\r" && ch !== "\n") continue;
+
+    let len1: number;
+    if (ch === "\r") {
+      if (i + 1 === text.length) {
+        if (!isEof) return null;
+        len1 = 1;
+      } else if (text[i + 1] === "\n") {
+        len1 = 2;
+      } else {
+        len1 = 1;
+      }
+    } else {
+      len1 = 1;
+    }
+
+    const next = i + len1;
+    if (next >= text.length) break;
+
+    const ch2 = text[next];
+    if (ch2 === "\r") {
+      if (next + 1 === text.length) {
+        if (!isEof) return null;
+        return { index: i, length: len1 + 1 };
+      }
+      if (text[next + 1] === "\n") {
+        return { index: i, length: len1 + 2 };
+      }
+      return { index: i, length: len1 + 1 };
+    }
+    if (ch2 === "\n") {
+      return { index: i, length: len1 + 1 };
+    }
+
+    // Advance past a CRLF line ending so `\n` is not re-inspected as a separate newline.
+    i = next - 1;
   }
-  return { index: match.index, length: match[0].length };
+  return null;
 }
 
 function parseHopByHopHeaders(connectionHeader: string | string[] | undefined): Set<string> {
@@ -288,8 +321,12 @@ function applyCumulativeUsage(usage: Record<string, unknown>, state: ParsedUsage
       );
     }
   } else if (hasTotalWrite) {
-    state.cacheWrite5mTokens = Math.max(0, usage.cache_creation_input_tokens as number);
-    state.cacheWrite1hTokens = 0;
+    const totalWrite = Math.max(0, usage.cache_creation_input_tokens as number);
+    // Preserve already-known 5m/1h tier split when cumulative delta only repeats the same total.
+    if (state.cacheWrite5mTokens + state.cacheWrite1hTokens !== totalWrite) {
+      state.cacheWrite5mTokens = totalWrite;
+      state.cacheWrite1hTokens = 0;
+    }
   }
 
   if (typeof usage.output_tokens === "number" && Number.isFinite(usage.output_tokens)) {
@@ -480,9 +517,9 @@ export class NativeModelGateway {
     const excluded = new Set<string>();
     let clientClosed = false;
     let activeUpstreamAbort: AbortController | undefined;
-    let lastRetryableStatus = 503;
-    let lastRetryableError = "upstream_failover_exhausted";
-    let lastRetryAfter: string | undefined;
+    let lastAttemptFailure:
+      | { readonly status: number; readonly errorCode: string; readonly retryAfter?: string }
+      | undefined;
 
     res.on("close", () => {
       if (!res.writableEnded) {
@@ -506,18 +543,30 @@ export class NativeModelGateway {
       if (!deployment) {
         if (!res.headersSent) {
           const headers: Record<string, string> = { "content-type": "application/json" };
-          if (lastRetryAfter) headers["retry-after"] = lastRetryAfter;
-          res.writeHead(503, headers);
-          res.end(
-            JSON.stringify({
-              error: {
-                type: "no_eligible_deployment",
-                message: requireZdr
-                  ? "No healthy ZDR-compliant upstream deployment available (refused to cross compliance boundary)"
-                  : "No healthy upstream deployment available",
-              },
-            })
-          );
+          if (attempt > 0 && lastAttemptFailure) {
+            if (lastAttemptFailure.retryAfter) headers["retry-after"] = lastAttemptFailure.retryAfter;
+            res.writeHead(lastAttemptFailure.status, headers);
+            res.end(
+              JSON.stringify({
+                error: {
+                  type: lastAttemptFailure.errorCode,
+                  message: `All eligible upstream deployments failed (last status ${lastAttemptFailure.status})`,
+                },
+              })
+            );
+          } else {
+            res.writeHead(503, headers);
+            res.end(
+              JSON.stringify({
+                error: {
+                  type: "no_eligible_deployment",
+                  message: requireZdr
+                    ? "No healthy ZDR-compliant upstream deployment available (refused to cross compliance boundary)"
+                    : "No healthy upstream deployment available",
+                },
+              })
+            );
+          }
         }
         return;
       }
@@ -570,8 +619,8 @@ export class NativeModelGateway {
         });
       } catch (err) {
         excluded.add(deployment.id);
-        lastRetryableStatus = 502;
-        lastRetryableError = err instanceof Error ? err.message : "network_error";
+        const errCode = err instanceof Error ? err.message : "network_error";
+        lastAttemptFailure = { status: 502, errorCode: errCode };
         this.recordAttempt({
           attemptId,
           requestId,
@@ -586,7 +635,7 @@ export class NativeModelGateway {
           cacheWrite1hTokens: 0,
           outputTokens: 0,
           clientAborted: clientClosed,
-          errorCode: lastRetryableError,
+          errorCode: errCode,
         });
         continue; // PRE_COMMIT network failure -> safe to failover
       }
@@ -629,9 +678,9 @@ export class NativeModelGateway {
 
       // PRE_COMMIT retryable status (503 / 529): safe to failover before committing headers.
       if (upstreamRes.status === 503 || upstreamRes.status === 529) {
-        lastRetryAfter = upstreamRes.headers.get("retry-after") ?? lastRetryAfter;
-        lastRetryableStatus = upstreamRes.status;
-        lastRetryableError = `http_${upstreamRes.status}`;
+        const retryAfter = upstreamRes.headers.get("retry-after") ?? undefined;
+        const errCode = `http_${upstreamRes.status}`;
+        lastAttemptFailure = { status: upstreamRes.status, errorCode: errCode, retryAfter };
         await upstreamRes.body?.cancel().catch(() => {});
         excluded.add(deployment.id);
         this.recordAttempt({
@@ -648,7 +697,7 @@ export class NativeModelGateway {
           cacheWrite1hTokens: 0,
           outputTokens: 0,
           clientAborted: clientClosed,
-          errorCode: lastRetryableError,
+          errorCode: errCode,
         });
         continue;
       }
@@ -720,9 +769,10 @@ export class NativeModelGateway {
       };
 
       const keepaliveTimer = setInterval(() => {
-        // Respect downstream backpressure: never pile keepalives when socket has queued bytes.
+        // Respect downstream backpressure AND never inject keepalives mid-frame during oversized passthrough.
         if (
           committed &&
+          !oversizedPassthrough &&
           !clientClosed &&
           !res.writableEnded &&
           !res.writableNeedDrain &&
@@ -765,7 +815,7 @@ export class NativeModelGateway {
           preCommitBuffer.push(wireBlock);
           preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
           if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
-            await commitHeaders();
+            await commitHeaders(false);
           }
         }
       };
@@ -798,7 +848,7 @@ export class NativeModelGateway {
           // Enforce 64 KiB cap even on a single unterminated SSE frame to bound memory.
           const pendingBytes = Buffer.byteLength(pendingText, "utf8");
           if (!committed && preCommitBytes + pendingBytes > MAX_PRE_COMMIT_BYTES) {
-            await commitHeaders();
+            await commitHeaders(false);
           }
           if (committed && pendingBytes > MAX_PRE_COMMIT_BYTES) {
             // Keep trailing 3 chars in case a multi-byte CRLF separator spans chunks.
@@ -828,35 +878,40 @@ export class NativeModelGateway {
           await processBlock(rawBlock, wireBlock);
         }
 
-        // Detect premature upstream EOF (message_start seen without message_stop).
-        const prematureEof = usageState.sawMessageStart && !usageState.sawMessageStop && !streamErrorCode;
+        // Detect premature upstream EOF (missing message_stop or unfinished partial frame).
+        const hasDanglingFrame = oversizedPassthrough || pendingText.trim().length > 0;
+        const prematureEof =
+          hasDanglingFrame ||
+          (usageState.sawMessageStart && !usageState.sawMessageStop && !streamErrorCode);
         if (prematureEof && !committed && !clientClosed) {
           throw Object.assign(new Error("premature_eof_before_message_stop"), {
             preCommitRetryable: true,
           });
         }
 
-        // Flush any clean stream that ended without semantic deltas (e.g. empty message).
+        // Flush any clean stream that ended without semantic deltas (do NOT re-pin without semantic output).
         if (!committed && !clientClosed) {
-          await commitHeaders();
-        }
-        if (pendingText.length > 0 && committed && !clientClosed && !res.writableEnded) {
-          await writeWithBackpressure(res, pendingText);
+          await commitHeaders(false);
         }
         if (prematureEof) {
           streamErrorCode = "premature_eof_before_message_stop";
           if (!clientClosed && !res.writableEnded) {
+            // If partial bytes of an oversized frame were already streamed, close that frame boundary
+            // cleanly with `\n\n` before emitting a standalone `event: error` frame.
+            const prefixBreak = oversizedPassthrough ? "\n\n" : "";
             await writeWithBackpressure(
               res,
-              `event: error\ndata: ${JSON.stringify({
+              `${prefixBreak}event: error\ndata: ${JSON.stringify({
                 type: "error",
                 error: {
                   type: "stream_truncated",
-                  message: "Upstream closed SSE stream before message_stop",
+                  message: "Upstream closed SSE stream before completing frame/message_stop",
                 },
               })}\n\n`
             );
           }
+        } else if (pendingText.length > 0 && committed && !clientClosed && !res.writableEnded) {
+          await writeWithBackpressure(res, pendingText);
         }
         if (!clientClosed && !res.writableEnded) {
           res.end();
@@ -906,16 +961,16 @@ export class NativeModelGateway {
         });
 
         if (isPreCommitRetryable) {
-          lastRetryableStatus = 503;
-          lastRetryableError = streamErrorCode ?? errMsg;
+          lastAttemptFailure = { status: 503, errorCode: streamErrorCode ?? errMsg };
           excluded.add(deployment.id);
           continue;
         }
 
-        // COMMITTED abnormal EOF or error: emit structured SSE error frame and close cleanly.
+        // COMMITTED abnormal EOF or error: emit structured SSE error frame on a clean boundary.
         if (committed && !clientClosed && !res.writableEnded) {
+          const prefixBreak = oversizedPassthrough ? "\n\n" : "";
           res.write(
-            `event: error\ndata: ${JSON.stringify({
+            `${prefixBreak}event: error\ndata: ${JSON.stringify({
               type: "error",
               error: { type: "stream_truncated", message: errMsg },
             })}\n\n`
@@ -934,13 +989,17 @@ export class NativeModelGateway {
     // All failover attempts exhausted without committing a response: terminate downstream cleanly!
     if (!clientClosed && !res.writableEnded) {
       if (!res.headersSent) {
+        const failure = lastAttemptFailure ?? {
+          status: 503,
+          errorCode: "upstream_failover_exhausted",
+        };
         const headers: Record<string, string> = { "content-type": "application/json" };
-        if (lastRetryAfter) headers["retry-after"] = lastRetryAfter;
-        res.writeHead(lastRetryableStatus, headers);
+        if (failure.retryAfter) headers["retry-after"] = failure.retryAfter;
+        res.writeHead(failure.status, headers);
         res.end(
           JSON.stringify({
             error: {
-              type: lastRetryableError,
+              type: failure.errorCode,
               message: `Upstream failover budget exhausted after ${this.maxFailovers + 1} attempt(s)`,
             },
           })

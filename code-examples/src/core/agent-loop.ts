@@ -227,6 +227,9 @@ export async function runAgentLoop(
             provenance: "tool_output",
           });
         }
+        if (config.signal?.aborted) {
+          return finish("aborted", response.message.content, "Run aborted after truncated tool batch");
+        }
         if (step < maxSteps) {
           const pendingSteers = config.steeringQueue?.drainSteering() ?? [];
           if (pendingSteers.length > 0) {
@@ -255,6 +258,10 @@ export async function runAgentLoop(
           );
         }
 
+        if (config.signal?.aborted) {
+          return finish("aborted", response.message.content, "Run aborted before exit checks");
+        }
+
         // 1. Mid-run steering arrived while the assistant was responding -> continue immediately
         //    (never drain on the final step where no subsequent model call can run).
         if ((config.steeringQueue?.peek().steering.length ?? 0) > 0) {
@@ -281,6 +288,9 @@ export async function runAgentLoop(
             messages,
             stopHookActive,
           });
+          if (config.signal?.aborted) {
+            return finish("aborted", response.message.content, "Run aborted during onTurnEnd hook");
+          }
           // Re-check steering that arrived while async `onTurnEnd` was awaiting!
           if ((config.steeringQueue?.peek().steering.length ?? 0) > 0) {
             if (step >= maxSteps) {
@@ -311,6 +321,10 @@ export async function runAgentLoop(
           }
         }
         stopHookActive = false;
+
+        if (config.signal?.aborted) {
+          return finish("aborted", response.message.content, "Run aborted before draining follow-up");
+        }
 
         // 3. Follow-up queue runs ONLY after the agent would otherwise finish cleanly,
         //    and ONLY if step budget remains (leaving follow-ups intact for a next run otherwise).
@@ -401,6 +415,10 @@ export async function runAgentLoop(
                 reason: decision.reason,
                 requiresApproval: true,
               });
+              if (config.signal?.aborted) {
+                pairAllRemainingAsAborted("[ABORTED] Operation aborted during approval block.");
+                return finish("aborted", "", "Run aborted during approval block");
+              }
               return finish("interrupted_for_approval", "", decision.reason);
             }
 
@@ -470,6 +488,10 @@ export async function runAgentLoop(
                 reason: liveDecision.reason,
                 requiresApproval: true,
               });
+              if (config.signal?.aborted) {
+                pairAllRemainingAsAborted("[ABORTED] Operation aborted during approval block.");
+                return finish("aborted", "", "Run aborted during approval block");
+              }
               return finish("interrupted_for_approval", "", liveDecision.reason);
             }
             if (liveDecision.action === "deny") {
@@ -612,6 +634,9 @@ export async function runAgentLoop(
 
       // Safe steering injection point: AFTER the complete tool batch has paired
       // every tool_call with its tool_result, before starting the next model turn.
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted after completing tool batch");
+      }
       if (step < maxSteps) {
         const midRunSteers = config.steeringQueue?.drainSteering() ?? [];
         if (midRunSteers.length > 0) {
@@ -624,6 +649,39 @@ export async function runAgentLoop(
     return finish("max_steps", "", `Reached maxSteps (${maxSteps}) without completion`);
   } catch (err) {
     if (config.signal?.aborted) {
+      // Ensure NO assistant(toolCalls) message is ever left with unpaired tool_use IDs
+      // even if an observer (e.g. `model_responded`) threw after aborting.
+      let lastAssistantIdx = -1;
+      for (let idx = messages.length - 1; idx >= 0; idx--) {
+        if (messages[idx]!.role === "assistant") {
+          lastAssistantIdx = idx;
+          break;
+        }
+        if (messages[idx]!.role !== "tool") break;
+      }
+      if (lastAssistantIdx >= 0) {
+        const assistantMsg = messages[lastAssistantIdx]!;
+        const calls = assistantMsg.toolCalls ?? [];
+        if (calls.length > 0) {
+          const existingToolIds = new Set<string>();
+          for (let idx = lastAssistantIdx + 1; idx < messages.length; idx++) {
+            const m = messages[idx]!;
+            if (m.role === "tool" && m.toolCallId) existingToolIds.add(m.toolCallId);
+          }
+          for (const call of calls) {
+            if (!existingToolIds.has(call.id)) {
+              messages.push({
+                role: "tool",
+                toolCallId: call.id,
+                toolName: call.name,
+                content: "[ABORTED] Operation aborted before tool batch completed.",
+                isError: true,
+                provenance: "tool_output",
+              });
+            }
+          }
+        }
+      }
       return finish("aborted", "", "Run aborted by caller signal");
     }
     const msg = err instanceof Error ? err.message : String(err);

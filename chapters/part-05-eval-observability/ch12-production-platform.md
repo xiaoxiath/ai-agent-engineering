@@ -4,7 +4,7 @@
 
 从第 1 章到第 11 章，我们把单会话 Harness、上下文与工具、沙箱隔离、事件溯源控制面、安全边界、评测与经济学逐块拼齐了。但真要把 Agent 从“个人电脑上的命令行工具”推成“团队天天用、账单扛得住、升级不翻车”的生产基础设施，还会撞上“Harness 之外、业务之下”的三块硬骨头：**模型网关（中转代理）**、**Agent 上云调度**与**Harness 版本化发布治理**。
 
-本章遵循一条务实原则：**先算中小团队的实账，再按规模分阶演进**。大多数团队并不需要第一天就上 Kubernetes 多活集群或分布式账本——用最薄的正确设计把 60%–80% 的冤枉钱先省下来，等真实并发与合规压力长出来，再平滑升级到下一档。
+本章遵循一条务实原则：**先算中小团队的实账，再按规模分阶演进**。大多数团队并不需要第一天就上 Kubernetes 多活集群或分布式账本——先用最薄的正确设计把最容易白花掉的成本大头省下来（工程经验），等真实并发与合规压力长出来，再平滑升级到下一档。
 
 ---
 
@@ -22,11 +22,11 @@
 
 ### 中小团队真正最狠的四个省钱杠杆（先算实账，再谈高可用）
 
-对于 3–50 人的中小团队和创业公司，省钱、少折腾、防死循环刷爆信用卡，往往比“千级并发多活”重要得多。把账算到**每成功完成一个任务的有效总成本（Cost per Successful Task）**上，真正能立砍 60%–80% 账单的只有四个杠杆（工程经验）：
+对于 3–50 人的中小团队和创业公司，省钱、少折腾、防死循环刷爆信用卡，往往比“千级并发多活”重要得多。把账算到**每成功完成一个任务的有效总成本（Cost per Successful Task）**上，在缓存长期失守的团队里，真正能省下大头的只有四个杠杆（工程经验）：
 
 1. **守住 Prompt Cache（零副作用省大头）**：别用轮询把多轮会话打散到不同上游账号，别在系统提示里塞动态时间戳，也别在单条多轮会话中途反复横跳切换模型。套用第 3 章的 20 轮算例，仅守住缓存粘滞就能把输入费用压低近 **6.8 倍**，且不损失任何模型智力。
 2. **按“任务边界”而非“轮次中途”做模型分层**：主循环与疑难根因排查用旗舰模型；只读代码检索 Subagent、日志摘要、单测补全、夜间批量回归评测在**任务或子会话边界**切到高性价比快模型，异步离线批量任务走厂商 **Batch API（通常直降 50%）**。
-3. **用轻量单机网关管住多 Key、套餐与预算上限**：中小团队不必一上来就搭 Redis + 集群网关——一台几十元每月的云主机跑单机 Go 网关（如开源的 **`yetone/magpie`** [1] 或单实例 **`New API`** [2]），把官方企业 API Key、正规 Coding Plan 与便宜模型池化管理，配齐成员虚拟 Key 月度硬限额与 Failover，半天即可上线。
+3. **用轻量单机网关管住多 Key、授权端点与预算上限**：中小团队不必一上来就搭 Redis + 集群网关——一台几十元每月的云主机跑单机 Go 网关（如开源的 **`yetone/magpie`** [1] 或单实例 **`New API`** [2]），把官方企业 API Key、正规团队/企业计划与云厂商授权端点池化管理，配齐成员虚拟 Key 月度硬限额与同协议族 Failover，半天即可上线（注意：个人消费级订阅仅限本人设备自用，不应共享给多人团队）。
 4. **云端沙箱“回合末即关机”，消灭空闲 VM 账单**：初期不必追求毫秒级复杂热池，只要把依赖预装进基础镜像，并在每轮交权等人类回复前自动落盘检查点、立刻释放虚拟机，就能把云端空转成本压到趋近于零。
 
 下表给出贯穿本章的**三档团队规模演进参考**（工程经验），读者可按自己当前的真实规模对号入座，切忌超前堆叠复杂度：
@@ -51,7 +51,7 @@
 
 | 被丢弃或改写的协议字段 | 强转 Chat Completions 后的真实后果 | 事故分档 |
 |---|---|---|
-| Anthropic `thinking` / `redacted_thinking` 块与 `signature` [3] | 工具循环续接时签名校验失败或块序被破直接报 `400`；整段漏传虽被接受但丢失前置推理链 | **硬故障 / 静默降智** |
+| Anthropic `thinking` / `redacted_thinking` 块与 `signature` [3] | 续接中的工具循环里，最后一条 assistant 消息缺少 `thinking` 块，或签名/块顺序被改动，都会直接报 `400`；更早的历史轮次整段漏传虽被接受，但会丢失前置推理链 | **硬故障 / 静默降智** |
 | Gemini `thoughtSignature`（含带签名的空文本 Part）[4] | 缺失字段直接返回 `400 missing a thought_signature`，合并 Part 或重排调用即破坏续接 | **硬故障** |
 | OpenAI Responses `reasoning.encrypted_content` 与 `previous_response_id` [5] | 无状态（`store=false` / ZDR）多轮推理链断裂；加密内容绑定具体 Project/Azure 实例，跨实例轮询解密失败 | **硬故障 / 断链** |
 | Anthropic `cache_control` 断点、1h TTL 与 `anthropic-beta` 请求头 [6][7] | 网关按白名单丢弃头或剥离断点，命中率归零、长上下文或新特性无报错静默失效 | **静默涨价 / 特性丢失** |
@@ -63,7 +63,7 @@
 
 ### 2. 缓存亲和与推理亲和路由：为什么轮询等于主动加价
 
-主流云厂商的 Prompt Cache 严格绑定“账号/组织 + 区域 + 后端机器槽位” [6][9]。当 N 路轮询把同一条 20 轮 Agent 会话随机打到 N 个上游部署上时，每轮命中上次缓存的概率跌至约 `1/N`，且每个部署都要各自付一次 `1.25×` 缓存写入费。套用第 3 章的 20 轮模型算例，粘滞路由仅消耗 **75,500** 计费单位，而每轮击穿并重写会飙升至 **512,500** 单位（**相差 6.8 倍**）。更关键的一条反直觉红利：Anthropic 的每分钟输入 Token 限流（ITPM）**不计缓存命中的输入 Token** [10]——做好缓存亲和不仅省钱，还等于**免费扩大了上游限流配额**。
+主流云厂商的 Prompt Cache 严格绑定账号/组织（及部署区域），OpenAI 还会按前缀哈希路由到具体后端机器槽位 [6][9]。当 N 路轮询把同一条 20 轮 Agent 会话随机打到 N 个上游部署上时，每轮命中上次缓存的概率跌至约 `1/N`，且每个部署都要各自付一次 `1.25×` 缓存写入费。套用第 3 章的 20 轮模型算例，粘滞路由仅消耗 **75,500** 计费单位，而每轮击穿并重写会飙升至 **512,500** 单位（**相差 6.8 倍**）。更关键的一条反直觉红利：Anthropic 的每分钟输入 Token 限流（ITPM）**不计缓存命中的输入 Token** [10]——做好缓存亲和不仅省钱，还等于**免费扩大了上游限流配额**。
 
 工程落地要点如下：
 - **三级亲和键优先级**：优先取显式会话标识（如 `x-session-id`、`x-claude-code-session-id`、`prompt_cache_key` [9]），其次取稳定前缀指纹 `sha256(system + tools + 首条 user)`，最后退回租户 ID。
@@ -73,7 +73,7 @@
 
 ### 3. 长推理 SSE 代理的「提交点（Commit Point）」状态机
 
-开启深度思考（Extended Thinking / Reasoning）后，模型可能在吐出第一个正文 Token 前静默推理 30–120 秒。AWS ALB 与 Nginx 的默认读超时均为 60 秒，Cloudflare 代理读超时为 **125 秒** [11]（注意纠正网上流传的 100 秒旧值）。流式代理必须同时守住保活、提交边界、背压与取消止损四件事（如图 12-2 所示）：
+开启深度思考（Extended Thinking / Reasoning）后，模型可能在吐出第一个正文 Token 前静默推理 30–120 秒。AWS ALB 默认空闲超时（idle timeout）与 Nginx `proxy_read_timeout` 均为 60 秒，Cloudflare 代理读超时为 **125 秒** [11]（注意纠正网上流传的 100 秒旧值）。流式代理必须同时守住保活、提交边界、背压与取消止损四件事（如图 12-2 所示）：
 
 ![图 12-2：长推理 SSE 代理的提交点状态机与断流止损](../../assets/diagrams/ch12-sse-commit-point-state-machine.svg)
 
@@ -82,10 +82,10 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L139–L225 `StickyAffinityRouter` 与 L696–L771 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L258 `StickyAffinityRouter` 与 L745–L821 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
 
 ```ts
-// code-examples/src/gateway/model-gateway.ts (L736–L771)
+// code-examples/src/gateway/model-gateway.ts (L786–L821)
       const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
         const obs = observeSseBlock(rawBlock, usageState);
         if (obs.isErrorEvent) {
@@ -118,7 +118,7 @@
           preCommitBuffer.push(wireBlock);
           preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
           if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
-            await commitHeaders();
+            await commitHeaders(false);
           }
         }
       };
@@ -144,7 +144,7 @@
 | 档位 | 代表开源 / 托管方案 | 适用场景与核心优势 | 必须看清的工程与合规边界 |
 |---|---|---|---|
 | **1 档：单厂商直连** | 官方 SDK 自带重试 | 1–5 人小队、单一主力供应商 | 零额外跳数与协议损耗，没必要提前造网关 |
-| **2 档：单机轻量代理（中小团队主力）** | **`yetone/magpie`** [1]（Go，MIT，支持本机守护与 `ghcr.io/yetone/magpie` 无头 Docker + `gateway-key` 虚拟 Key 限额）、单实例 **`New API`** [2]（Go） | 个人开发者与 10–50 人内部研发团队：一台小机池化多把官方 Key 与正规 Coding Plan，具备无损接管多 Coding Agent 配置、**Pace 按刷新周期优先消费额度**、Sticky Session、出网前本地隐私脱敏与成员月限额 | ① **凭证合规与软件能力要分开看**：挂官方企业 API Key / 云授权端点用于研发与轻量生产完全可行；但**把个人消费级 OAuth 订阅池化给多租户商业业务违反厂商 ToS 且无 ZDR/SLA**；② `magpie` 属单节点本地文件态架构，无外置 Redis 跨副本共享 Pin 与分布式令牌桶；③ 其提供的 **Intent 意图路由**适合单轮问答，在多轮 Coding 会话中途反复切模型会打碎缓存与推理态，慎用 |
+| **2 档：单机轻量代理（中小团队主力）** | **`yetone/magpie`** [1]（Go，MIT，支持本机守护与 `ghcr.io/yetone/magpie` 无头 Docker + `gateway-key` 虚拟 Key 限额）、单实例 **`New API`** [2]（Go） | 个人开发者与 10–50 人内部研发团队：一台小机池化多把官方 Key 与授权端点，具备无损接管多 Coding Agent 配置、**Pace 按刷新周期优先消费额度**、Sticky Session、出网前本地隐私脱敏与成员月限额 | ① **凭证合规与软件能力要分开看**：团队共用**只能接官方 API Key、企业/团队计划或云厂商授权端点**；个人消费级订阅只限本人设备自用，放到云主机共享给团队成员或多租户商业业务同样违反消费级 ToS 且无 ZDR/SLA；② **部署时按协议族同族路由**（如 Claude Code 只走 `/v1/messages` 上游），避免触发 `magpie` 默认的跨协议双向转换违背上文原生透传铁律；③ `magpie` 属单节点本地文件态架构，无外置 Redis 跨副本共享 Pin 与分布式令牌桶；④ 其提供的 **Intent 意图路由**适合单轮问答，在多轮 Coding 会话中途反复切模型会打碎缓存与推理态，慎用 |
 | **3 档：高可用集群网关** | **LiteLLM** [8]（Python）、**Bifrost** [15]（Go）、**New API**（集群模式）、**Portkey** [16]（TS）、**Agent Router**（原 Envoy AI Gateway，AAIF）[17]、**agentgateway**（Rust，AAIF）[18] | 对外多租户高并发生产：外置 Redis 共享亲和与限流、多副本无状态扩缩、财务级幂等账本与 OTel 追踪 | 按真实多轮 Agent 流量做同机压测，逐项校验原生透传保真度（例如核对亲和 TTL 是否对齐 1h 缓存、非标准头是否透传） |
 | **4 档：云边托管网关** | **Cloudflare AI Gateway** [19]、**OpenRouter** [20]、**Amazon Bedrock Gateway**（2026-12 受限预览）[21] | 零运维快速接入、边缘聚合与多厂商统一采购 | 核查第三方数据链路与 ZDR 严格度（如 OpenRouter 需在账号层设为 ZDR-only [20]），并留意部分动态路由仅支持 Chat Completions 导致原生 Messages 报错 [19] |
 
@@ -185,7 +185,7 @@
 检视 2026 年主流托管沙箱文档，三家头部平台都在重复同一句大实话：
 - AWS Bedrock AgentCore Runtime：每会话独占 MicroVM，默认空闲 **15 分钟**停止、`maxLifetime` 最长 **8 小时且不可重置**，续调同 `sessionId` 可能落在全新计算节点 [29]；
 - Cloudflare Sandbox SDK：默认空闲 **10 分钟**自动休眠，休眠后容器先前状态丢失 [30]；
-- Modal / E2B 暂停快照亦有显式保留期与降级约束 [22]。
+- Modal / E2B 暂停快照亦有显式保留期与降级约束 [22][23]。
 
 结论非常明确：**云平台的休眠约等于销毁，持久化永远是应用自己的责任。** 由此推导出上云最核心的一条运行不变量——**回合末检查点（Turn-End Checkpoint）**：每当 Agent 结束当前回合、交权等人类回复或挂起等审批时，控制面立刻把工作区未提交改动打成隐藏 Git ref / 增量快照并刷盘检查点，**随后直接允许空闲计时器销毁虚拟机**——彻底消灭“等人类吃顿午饭，VM 空烧 2 小时”的云端空转账单！
 
@@ -292,7 +292,7 @@
 
 [26] Modal Blog. *How Ramp Built a Full-Context Background Coding Agent on Modal*. https://modal.com/blog/how-ramp-built-a-full-context-background-coding-agent-on-modal — 支撑本章关于基于基础镜像 diff 快照实现数秒级启动云端编码沙箱的补充佐证。
 
-[27] OpenAI. *Codex Cloud Environments*. https://learn.chatgpt.com/docs/environments/cloud-environment — 支撑本章关于云端容器状态缓存、维护脚本与依赖失效键设计的实践参考。
+[27] OpenAI. *Codex Cloud Environments*. https://learn.chatgpt.com/docs/environments/cloud-environments — 支撑本章关于云端容器状态缓存、Install script / Start skill 与依赖失效键设计的实践参考。
 
 [28] Kubernetes SIG Apps. *Agent Sandbox (`kubernetes-sigs/agent-sandbox`)*. https://github.com/kubernetes-sigs/agent-sandbox — 支撑本章关于 `SandboxTemplate`、`SandboxWarmPool`、`SandboxClaim` 以及注入租户 `env` 回退冷启动的 K8s 原生调度机制。
 

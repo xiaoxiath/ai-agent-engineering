@@ -132,10 +132,10 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 
 ### 代码剖析：口径归一化与预算熔断 Hook
 
-完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（L81–L180，含 `record()` 的 5m/1h 分档缓存倍率计费、`attach()` 共享总线过滤与 `summary()` 命中率汇总）。这里精选全文件最容易踩坑的两个核心片段——先看解决供应商用量口径差异、防御 `NaN`/部分分档漏算并拆分 5m / 1h 写入档位的 `normalizeAnthropicUsage`：
+完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（L80–L181，含 `record()` 的 5m/1h 分档缓存倍率计费、`attach()` 共享总线过滤与 `summary()` 命中率汇总）。这里精选全文件最容易踩坑的两个核心片段——先看解决供应商用量口径差异、防御 `NaN`/部分分档漏算并拆分 5m / 1h 写入档位的 `normalizeAnthropicUsage`：
 
 ```ts
-// 源码路径：code-examples/src/observability/cost-tracker.ts (L41–L79)
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L45–L78)
 /** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
 export function normalizeAnthropicUsage(raw: {
   readonly input_tokens: number;
@@ -150,14 +150,9 @@ export function normalizeAnthropicUsage(raw: {
   const baseInput = finiteNonNeg(raw.input_tokens);
   const outputTokens = finiteNonNeg(raw.output_tokens);
   const cacheRead = finiteNonNeg(raw.cache_read_input_tokens);
-  const has5m = raw.cache_creation?.ephemeral_5m_input_tokens !== undefined;
-  const has1h = raw.cache_creation?.ephemeral_1h_input_tokens !== undefined;
-  let write5m = has5m ? finiteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens) : undefined;
-  let write1h = has1h ? finiteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens) : undefined;
-  const declaredTotal =
-    raw.cache_creation_input_tokens !== undefined
-      ? finiteNonNeg(raw.cache_creation_input_tokens)
-      : undefined;
+  let write5m = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens);
+  let write1h = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens);
+  const declaredTotal = optionalFiniteNonNeg(raw.cache_creation_input_tokens);
   if (declaredTotal !== undefined) {
     if (write5m !== undefined && write1h === undefined) {
       write1h = Math.max(0, declaredTotal - write5m);
@@ -180,7 +175,7 @@ export function normalizeAnthropicUsage(raw: {
 再看挂载到主循环 `beforeModelCall` 阶段、实现零侵入止损的预算熔断 Hook `asBudgetGuardHook`：
 
 ```ts
-// 源码路径：code-examples/src/observability/cost-tracker.ts (L150–L167)
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L151–L168)
   /**
    * Post-turn budget guard hook: stops the loop before issuing a NEW turn once cumulative
    * settled spend reaches `maxBudgetUsd`. (To cap single-turn worst-case spend pre-flight,
@@ -202,9 +197,9 @@ export function normalizeAnthropicUsage(raw: {
 ```
 
 看看这套设计怎样严丝合缝地咬合进主循环，以及上线时必须清楚的边界（完整实现见 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)）：
-1. **`TokenUsage.inputTokens` 归一化契约与 5m / 1h 分档写入（L41–L79、L97–L139）**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `totalInput - readTokens - totalWriteTokens` 还原未命中输入量，并分别按 `cacheWriteMultiplier`（5m，`1.25×`）与 `cacheWrite1hMultiplier`（1h，`2.0×`）独立计价（同时对 `NaN`/部分分档字段做防漏算兜底）。**Anthropic 原生响应里的 `usage.input_tokens` 不包含缓存读写**——必须先经 `normalizeAnthropicUsage()` 汇总归一化；若同一会话跨任务边界启用多模型分层路由，生产账本还应下沉至模型网关层按每次 `attempt_id` 与实际响应模型查分模型定价表（详见第 12 章 §12.2）。
-2. **回合后预算熔断 vs 呼叫前预留（L150–L167）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd`，立即返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
-3. **共享总线的多会话隔离（L84、L91、L144）**：构造函数提供可选参数 `sessionFilter`，当多条并发或嵌套会话共享同一条 `EventBus` 时，按 `sessionId` 过滤可防止不同任务的成本账本互相串账。
+1. **`TokenUsage.inputTokens` 归一化契约与 5m / 1h 分档写入（L45–L78、L96–L140）**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `totalInput - readTokens - totalWriteTokens` 还原未命中输入量，并分别按 `cacheWriteMultiplier`（5m，`1.25×`）与 `cacheWrite1hMultiplier`（1h，`2.0×`）独立计价（同时对 `NaN`/部分分档字段做防漏算兜底）。**Anthropic 原生响应里的 `usage.input_tokens` 不包含缓存读写**——必须先经 `normalizeAnthropicUsage()` 汇总归一化；若同一会话跨任务边界启用多模型分层路由，生产账本还应下沉至模型网关层按每次 `attempt_id` 与实际响应模型查分模型定价表（详见第 12 章 §12.2）。
+2. **回合后预算熔断 vs 呼叫前预留（L151–L168）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd`，立即返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
+3. **共享总线的多会话隔离（L83、L90、L145）**：构造函数提供可选参数 `sessionFilter`，当多条并发或嵌套会话共享同一条 `EventBus` 时，按 `sessionId` 过滤可防止不同任务的成本账本互相串账。
 4. **与安全策略自由组合**：借助 [hooks.ts](../../code-examples/src/core/hooks.ts)（L77–L127）里的 `composeHooks()`，你可以把预算熔断 Hook、上下文压缩 Hook、第 9 章的安全策略 Hook 与 `onTurnEnd` 自检钩子串成一条管线，互不干扰。
 
 > **失效边界：成本优化最容易踩的三个反效果**
@@ -257,7 +252,7 @@ export function normalizeAnthropicUsage(raw: {
 ## 动手练习
 
 1. **实测 OTel GenAI 语义对齐与多会话并发隔离**：进入 `code-examples/` 运行 `npm test`，细读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）。接着基于 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 编写一条并发用例：在共享 `EventBus` 上交错发射根会话（`isRoot: true`）与嵌套子会话（`isRoot: false`）的事件，验证两者 `traceId` 与 `inflightTools` 互不串扰、子会话不写入 `gen_ai.agent.invocation.root`、`captureContent: false` 时 `agent.output.preview` 与工具参数严格为 `undefined`，且当会话以 `doom_loop` 结束时根 Span 自动标红为 `status: "error"`。
-2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距，并验证 5m（`1.25×`）与 1h（`2.0×`）写入档位拆算（参考 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)）；最后动手把 `asBudgetGuardHook()`（L155–L167）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
+2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距，并验证 5m（`1.25×`）与 1h（`2.0×`）写入档位拆算（参考 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)）；最后动手把 `asBudgetGuardHook()`（L156–L168）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
 3. **补齐首轮/续轮拆分与单一渠道 429 排障切片**：消费 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 产出的 `GenAiSpan[]` 与 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的单轮费用记录，写一段统计脚本把 `agent.step === 1`（首轮）与 `agent.step > 1`（续轮）切开，分别输出费用、缓存命中率与耗时的 **P75 / P80 / P95**；再人为往其中一个模拟外部渠道注入 15% 的 `429` 限流慢重试样本，观察全局均值如何掩盖真相，以及按渠道 + 分位切片后如何秒级定位根因。
 
 ---

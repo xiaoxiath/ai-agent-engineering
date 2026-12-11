@@ -275,7 +275,7 @@ test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accu
   // (1000*1 + 10000*0.1 + 2000*1.25 + 4000*2.0)/1e6 * $3 + 500/1e6 * $15 = 12500/1e6*3 + 0.0075 = 0.0375 + 0.0075 = 0.045
   assert.equal(Number(cost.toFixed(6)), 0.045);
 
-  // Partial cache split + NaN guard: remaining write tokens must not fall back to uncached input
+  // Partial cache split + NaN guard: NaN tier must be treated as missing (not 0), filling remainder from total
   const partialTracker = new SessionCostTracker({ inputUsd: 3, outputUsd: 15 }, 10);
   const partial = partialTracker.record({
     inputTokens: 10_000,
@@ -286,6 +286,18 @@ test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accu
   // uncached=4000 (1x), 5m=2000 (1.25x), remaining 1h=4000 (2.0x) => 14500/1e6 * 3 = 0.0435
   assert.equal(Number(partial.toFixed(6)), 0.0435);
   assert.equal(Number.isFinite(partialTracker.summary().totalCostUsd), true);
+
+  const nanTierUsage = normalizeAnthropicUsage({
+    input_tokens: 1_000,
+    output_tokens: 0,
+    cache_creation_input_tokens: 100,
+    cache_creation: { ephemeral_5m_input_tokens: Number.NaN, ephemeral_1h_input_tokens: 30 },
+  });
+  assert.equal(nanTierUsage.cacheWrite5mTokens, 70);
+  assert.equal(nanTierUsage.cacheWrite1hTokens, 30);
+  const nanTierTracker = new SessionCostTracker({ inputUsd: 1_000_000, outputUsd: 0 }, 10_000);
+  // uncached=1000*1 + 5m=70*1.25(87.5) + 1h=30*2.0(60) = 1147.5
+  assert.equal(nanTierTracker.record(nanTierUsage), 1147.5);
 });
 
 test("Ch13: AgUiReplayBuffer replays frame-exact Last-Event-ID cursors across multi-frame events", () => {
@@ -686,8 +698,8 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (mode === "cr_overload") {
-      // Standalone CR SSE separator per WHATWG spec
-      res.write("event: error\rdata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\r\r");
+      // Multi-line CRLF SSE event (single \r\n MUST NOT be mistaken for blank line!)
+      res.write("event: error\r\ndata: {\"type\":\"error\",\r\ndata: \"error\":{\"type\":\"overloaded_error\"}}\r\n\r\n");
       res.end();
       return;
     }
@@ -696,10 +708,12 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
       res.end();
       return;
     }
-    // Premature EOF: sends message_start + delta + message_delta, omits message_stop!
-    res.write("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n");
+    // Premature EOF: sends message_start + delta + message_delta + half-JSON fragment, omits message_stop!
+    res.write("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_creation\":{\"ephemeral_1h_input_tokens\":100}}}}\n\n");
     res.write("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n");
-    res.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":4}}\n\n");
+    // Repeats total cache_creation_input_tokens: 100 without tier breakdown -> MUST preserve 1h=100, 5m=0!
+    res.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"cache_creation_input_tokens\":100,\"output_tokens\":4}}\n\n");
+    res.write("event: content_block_delta\ndata: {\"half\":");
     res.end();
   });
 
@@ -812,7 +826,7 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
     assert.match(await rInv.text(), /invalid_request_error/);
     assert.equal(backupHits, 1, "Non-retryable stream error MUST NOT trigger failover");
 
-    // 5. Premature EOF (missing message_stop) emits stream_truncated error frame & flags estimated_truncated
+    // 5. Premature EOF with half-JSON trailing fragment emits standalone `stream_truncated` frame
     mode = "premature_eof";
     router.repin({ affinityKey: "s-eof", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
     const rEof = await fetch(`${url}/v1/messages`, {
@@ -820,8 +834,13 @@ test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version
       headers: { "x-session-id": "s-eof", "x-require-zdr": "true" },
       body: "{}",
     });
-    assert.match(await rEof.text(), /stream_truncated/);
-    assert.equal(gw.getLedger().at(-1)!.usageSource, "estimated_truncated");
+    const eofText = await rEof.text();
+    const eofBlocks = eofText.trim().split(/\n\n+/);
+    assert.match(eofBlocks.at(-1)!, /^event: error\ndata: .*"stream_truncated"/);
+    const eofRec = gw.getLedger().at(-1)!;
+    assert.equal(eofRec.usageSource, "estimated_truncated");
+    assert.equal(eofRec.cacheWrite1hTokens, 100, "Repeated total must preserve known 1h cache write tier");
+    assert.equal(eofRec.cacheWrite5mTokens, 0);
   } finally {
     await gw.close();
     await gwZeroRetry.close();

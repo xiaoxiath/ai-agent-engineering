@@ -38,6 +38,10 @@ function finiteNonNeg(n: number | undefined): number {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function optionalFiniteNonNeg(n: number | undefined): number | undefined {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
 /** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
 export function normalizeAnthropicUsage(raw: {
   readonly input_tokens: number;
@@ -52,14 +56,9 @@ export function normalizeAnthropicUsage(raw: {
   const baseInput = finiteNonNeg(raw.input_tokens);
   const outputTokens = finiteNonNeg(raw.output_tokens);
   const cacheRead = finiteNonNeg(raw.cache_read_input_tokens);
-  const has5m = raw.cache_creation?.ephemeral_5m_input_tokens !== undefined;
-  const has1h = raw.cache_creation?.ephemeral_1h_input_tokens !== undefined;
-  let write5m = has5m ? finiteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens) : undefined;
-  let write1h = has1h ? finiteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens) : undefined;
-  const declaredTotal =
-    raw.cache_creation_input_tokens !== undefined
-      ? finiteNonNeg(raw.cache_creation_input_tokens)
-      : undefined;
+  let write5m = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens);
+  let write1h = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens);
+  const declaredTotal = optionalFiniteNonNeg(raw.cache_creation_input_tokens);
   if (declaredTotal !== undefined) {
     if (write5m !== undefined && write1h === undefined) {
       write1h = Math.max(0, declaredTotal - write5m);
@@ -100,16 +99,18 @@ export class SessionCostTracker {
     const readTokens = finiteNonNeg(usage.cacheReadTokens);
     const declaredWrite = finiteNonNeg(usage.cacheWriteTokens);
 
+    const opt5m = optionalFiniteNonNeg(usage.cacheWrite5mTokens);
+    const opt1h = optionalFiniteNonNeg(usage.cacheWrite1hTokens);
     let write5mTokens: number;
     let write1hTokens: number;
-    if (usage.cacheWrite5mTokens !== undefined && usage.cacheWrite1hTokens !== undefined) {
-      write5mTokens = finiteNonNeg(usage.cacheWrite5mTokens);
-      write1hTokens = finiteNonNeg(usage.cacheWrite1hTokens);
-    } else if (usage.cacheWrite5mTokens !== undefined) {
-      write5mTokens = finiteNonNeg(usage.cacheWrite5mTokens);
+    if (opt5m !== undefined && opt1h !== undefined) {
+      write5mTokens = opt5m;
+      write1hTokens = opt1h;
+    } else if (opt5m !== undefined) {
+      write5mTokens = opt5m;
       write1hTokens = Math.max(0, declaredWrite - write5mTokens);
-    } else if (usage.cacheWrite1hTokens !== undefined) {
-      write1hTokens = finiteNonNeg(usage.cacheWrite1hTokens);
+    } else if (opt1h !== undefined) {
+      write1hTokens = opt1h;
       write5mTokens = Math.max(0, declaredWrite - write1hTokens);
     } else {
       write5mTokens = declaredWrite;

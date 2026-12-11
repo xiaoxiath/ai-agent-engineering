@@ -6,7 +6,7 @@
  * 1. Every verbatim TypeScript excerpt (`// ... (Lxx–Lyy)`) matches its source file byte-for-byte.
  * 2. Every relative Markdown link and image link resolves to an existing file on disk.
  * 3. Every inline prose line-range reference (`[file.ts](...) Lxx–Lyy`) stays within file bounds.
- * 4. All 36 bespoke SVG diagrams exist, are non-empty, and pass structural XML sanity checks.
+ * 4. All 42 bespoke SVG diagrams exist, are non-empty, and pass structural XML sanity checks.
  * 5. Every chapter end-of-chapter reference URL is mirrored 1:1 in Appendix B.
  */
 

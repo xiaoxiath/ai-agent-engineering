@@ -231,7 +231,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 其中两处最容易被照猫画虎写错的实现细节，值得专门挑明：
 
-1. **Plan Mode 的「协议合法交权（Intentional Deny）」**：在开源编码 Agent 实践（如 Claude Agent SDK / T3 Code 的规划流程）中，模型写完方案调用 `ExitPlanMode` 工具时，控制面并不一定立刻放行后续写工具——相反，`canUseTool` / `preToolUse` Hook 可以**故意拒绝（deny）**此次调用并把控制权交还给用户审批界面，同时把规划文本完整写入配对的 `tool_result` 中。这样做一举两得：既完全符合上游 API 严格的 `tool_use → tool_result` 配对契约，又无需改动前缀里的工具列表，保住了 90% 的 Prompt Cache 命中率；而 OpenAI Codex 则提供了显式的协议级 `collaborationMode` 在控制面原生切换规划与执行语义 [26]。
+1. **Plan Mode 的「协议合法交权（Intentional Deny）」**：在开源编码 Agent 实践（如 Claude Agent SDK / T3 Code 的规划流程）中，模型写完方案调用 `ExitPlanMode` 工具时，控制面并不一定立刻放行后续写工具——相反，`canUseTool` / `preToolUse` Hook 可以**故意拒绝（deny）**此次调用并把控制权交还给用户审批界面，同时把规划文本完整写入配对的 `tool_result` 中。这样做一举两得：既完全符合上游 API 严格的 `tool_use → tool_result` 配对契约，又无需改动前缀里的工具列表，保住已缓存的前缀；而 OpenAI Codex 则提供了显式的协议级 `collaborationMode` 在控制面原生切换规划与执行语义 [26]。
 2. **上下文尾部隐式提示（`<system-reminder>`）与 Stop Hook 的边界**：在部分闭源 CLI 的网络抓包与社区观察中，常见通过把 `<system-reminder>` 块追加在最新 `user` / `tool_result` 消息尾部来动态提醒当前模式、文件变更或工作目录状态（**注意：此类标签格式属于社区可观察实践，而非模型厂商的公开稳定 API 契约**）。把它放在消息尾部而非修改 `System Prompt`，正是为了避免击穿 KV Cache；但要牢记一条铁律——**一切文本提醒都只是软指引（Guide），绝不能替代 `preToolUse`、路径白名单与沙箱只读挂载这些硬防线（Sensor / Gate）**。真正要求“单测没过不准收工”的终态门禁，应当落到第 2 章实现的确定性 **`onTurnEnd` Stop Hook** 中。
 
 ---

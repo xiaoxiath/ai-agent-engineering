@@ -33,7 +33,7 @@ jobs:
         working-directory: code-examples
         run: npm run typecheck
 
-      - name: Run full unit & integration test suite (27 tests)
+      - name: Run full unit & integration test suite (36 tests)
         working-directory: code-examples
         run: npm test
 

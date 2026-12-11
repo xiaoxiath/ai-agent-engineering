@@ -254,6 +254,9 @@ export class AgUiReplayBuffer {
   private readonly maxFrames: number;
 
   constructor(maxFrames = 512) {
+    if (!Number.isInteger(maxFrames) || maxFrames <= 0) {
+      throw new RangeError(`AgUiReplayBuffer maxFrames must be a positive integer (got ${maxFrames})`);
+    }
     this.maxFrames = maxFrames;
   }
 

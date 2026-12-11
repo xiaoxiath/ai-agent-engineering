@@ -948,7 +948,7 @@ function buildHtmlDocument() {
     <div class="cover-mid">
       <ul class="cover-highlights">
         <li><strong>6 大部分 · 15 章 · 4 篇附录</strong>Model + Harness + Control Plane 全栈工程与生产基础设施平台</li>
-        <li><strong>11,100+ 行零依赖参考代码</strong>34 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
+        <li><strong>11,900+ 行零依赖参考代码</strong>36 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
         <li><strong>42 张定制矢量架构图</strong>WCAG AA+ 高对比度可读性校验</li>
         <li><strong>131 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
       </ul>

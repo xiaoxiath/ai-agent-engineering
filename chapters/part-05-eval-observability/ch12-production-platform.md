@@ -82,45 +82,46 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L81–L120 `StickyAffinityRouter` 与 L453–L529 `NativeModelGateway` 提交点循环）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L139–L225 `StickyAffinityRouter` 与 L696–L771 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
 
 ```ts
-// code-examples/src/gateway/model-gateway.ts (L495–L529)
-            const rawBlock = pendingText.slice(0, sep.index);
-            const wireBlock = pendingText.slice(0, sep.index + sep.length);
-            pendingText = pendingText.slice(sep.index + sep.length);
-
-            const obs = observeSseBlock(rawBlock, usageState);
-            if (obs.isErrorEvent) {
-              streamErrorCode = obs.errorCode ?? "upstream_stream_error";
-              if (!committed) {
-                // PRE_COMMIT stream error -> abort this attempt and failover cleanly!
-                await reader.cancel().catch(() => {});
-                throw Object.assign(new Error(streamErrorCode), { preCommitRetryable: true });
-              }
-              // COMMITTED mid-stream error -> forward native error verbatim; NEVER silently retry.
-              if (!clientClosed && !res.writableEnded) {
-                await writeWithBackpressure(res, wireBlock);
-              }
-              continue;
-            }
-
-            if (obs.isSemanticDelta) {
-              await commitHeaders();
-            }
-
-            if (committed) {
-              if (!clientClosed && !res.writableEnded) {
-                await writeWithBackpressure(res, wireBlock);
-              }
-            } else {
-              preCommitBuffer.push(wireBlock);
-              preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
-              if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
-                await commitHeaders();
-              }
-            }
+// code-examples/src/gateway/model-gateway.ts (L736–L771)
+      const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
+        const obs = observeSseBlock(rawBlock, usageState);
+        if (obs.isErrorEvent) {
+          streamErrorCode = obs.errorCode ?? "upstream_stream_error";
+          if (!committed && obs.isRetryableError) {
+            // PRE_COMMIT retryable stream error -> abort this attempt and failover cleanly!
+            await reader.cancel().catch(() => {});
+            throw Object.assign(new Error(streamErrorCode), { preCommitRetryable: true });
           }
+          // Non-retryable PRE_COMMIT error (e.g. invalid_request_error) or COMMITTED mid-stream
+          // error -> commit/forward native error verbatim; NEVER silently failover.
+          if (!committed) {
+            await commitHeaders(false);
+          }
+          if (!clientClosed && !res.writableEnded) {
+            await writeWithBackpressure(res, wireBlock);
+          }
+          return;
+        }
+
+        if (obs.isSemanticDelta) {
+          await commitHeaders();
+        }
+
+        if (committed) {
+          if (!clientClosed && !res.writableEnded) {
+            await writeWithBackpressure(res, wireBlock);
+          }
+        } else {
+          preCommitBuffer.push(wireBlock);
+          preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
+          if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
+            await commitHeaders();
+          }
+        }
+      };
 ```
 
 ### 4. 多上游池化、错误分级与三段式精确账本

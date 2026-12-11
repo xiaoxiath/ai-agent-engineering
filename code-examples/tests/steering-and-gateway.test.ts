@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import test from "node:test";
 import { runAgentLoop } from "../src/core/agent-loop.js";
+import { composeHooks } from "../src/core/hooks.js";
 import { ScriptedModelProvider } from "../src/core/mock-provider.js";
 import { classifyModelError, SteeringQueue } from "../src/core/steering-queue.js";
 import type { ModelRequest, RegisteredTool } from "../src/core/types.js";
@@ -243,6 +244,22 @@ test("Ch02/Ch12: classifyModelError separates context overflow from Bedrock rate
   });
   assert.equal(overflow.category, "context_overflow");
   assert.equal(overflow.triggerCompaction, true);
+
+  const codeQuota = classifyModelError({
+    status: 429,
+    code: "insufficient_quota",
+    message: "Billing limit exceeded",
+  });
+  assert.equal(codeQuota.category, "spend_limit_exhausted");
+  assert.equal(codeQuota.retryable, false);
+
+  const futureDate = new Date(Date.now() + 5000).toUTCString();
+  const dateRetry = classifyModelError({
+    status: 429,
+    message: "Too many requests",
+    retryAfterHeader: futureDate,
+  });
+  assert.ok((dateRetry.retryAfterMs ?? 0) > 1000 && (dateRetry.retryAfterMs ?? 0) <= 6000);
 });
 
 test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accurately", () => {
@@ -257,9 +274,23 @@ test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accu
   const cost = tracker.record(usage);
   // (1000*1 + 10000*0.1 + 2000*1.25 + 4000*2.0)/1e6 * $3 + 500/1e6 * $15 = 12500/1e6*3 + 0.0075 = 0.0375 + 0.0075 = 0.045
   assert.equal(Number(cost.toFixed(6)), 0.045);
+
+  // Partial cache split + NaN guard: remaining write tokens must not fall back to uncached input
+  const partialTracker = new SessionCostTracker({ inputUsd: 3, outputUsd: 15 }, 10);
+  const partial = partialTracker.record({
+    inputTokens: 10_000,
+    outputTokens: Number.NaN,
+    cacheWriteTokens: 6_000,
+    cacheWrite5mTokens: 2_000,
+  });
+  // uncached=4000 (1x), 5m=2000 (1.25x), remaining 1h=4000 (2.0x) => 14500/1e6 * 3 = 0.0435
+  assert.equal(Number(partial.toFixed(6)), 0.0435);
+  assert.equal(Number.isFinite(partialTracker.summary().totalCostUsd), true);
 });
 
 test("Ch13: AgUiReplayBuffer replays frame-exact Last-Event-ID cursors across multi-frame events", () => {
+  assert.throws(() => new AgUiReplayBuffer(Number.NaN), RangeError);
+  assert.throws(() => new AgUiReplayBuffer(0), RangeError);
   const translator = createAgUiTranslator("run-1");
   const buffer = new AgUiReplayBuffer();
   const frames = buffer.push(
@@ -364,9 +395,13 @@ test("Ch12: NativeModelGateway enforces sticky affinity, native signature passth
       return;
     }
 
-    // Two cumulative message_delta frames (15 then 42) -> ledger MUST record 42, NOT 57!
-    writeSse(res, "message_delta", { type: "message_delta", usage: { output_tokens: 15 } });
-    writeSse(res, "message_delta", { type: "message_delta", usage: { output_tokens: 42 } });
+    // Two cumulative message_delta frames (15 then 42, plus updated input_tokens) -> OVERWRITE, never sum!
+    writeSse(res, "message_delta", { type: "message_delta", usage: { input_tokens: 210, output_tokens: 15 } });
+    writeSse(res, "message_delta", {
+      type: "message_delta",
+      usage: { input_tokens: 250, cache_read_input_tokens: 1850, output_tokens: 42 },
+    });
+    writeSse(res, "message_stop", { type: "message_stop" });
     res.end();
   });
 
@@ -382,6 +417,7 @@ test("Ch12: NativeModelGateway enforces sticky affinity, native signature passth
       delta: { type: "text_delta", text: "from-b" },
     });
     writeSse(res, "message_delta", { type: "message_delta", usage: { output_tokens: 9 } });
+    writeSse(res, "message_stop", { type: "message_stop" });
     res.end();
   });
 
@@ -409,7 +445,8 @@ test("Ch12: NativeModelGateway enforces sticky affinity, native signature passth
     assert.equal(lastBetaSeen, "interleaved-thinking-2025-05-14");
     const rec1 = gateway.getLedger().at(-1)!;
     assert.equal(rec1.outputTokens, 42, "Cumulative message_delta MUST overwrite, never sum (42 != 57)");
-    assert.equal(rec1.cacheReadTokens, 1800);
+    assert.equal(rec1.cacheReadTokens, 1850, "Cumulative message_delta MUST overwrite cache_read_input_tokens");
+    assert.equal(rec1.inputTokens, 250 + 1850 + 100, "Cumulative message_delta MUST overwrite input_tokens");
     assert.equal(rec1.usageSource, "upstream");
 
     // Second turn stays sticky on up-a
@@ -490,7 +527,309 @@ test("Ch12: NativeModelGateway enforces sticky affinity, native signature passth
     assert.match(await r7.text(), /compliance boundary/);
   } finally {
     await gateway.close();
+    upstreamA.server.closeAllConnections?.();
+    upstreamB.server.closeAllConnections?.();
     await new Promise<void>((resolve) => upstreamA.server.close(() => resolve()));
     await new Promise<void>((resolve) => upstreamB.server.close(() => resolve()));
+  }
+});
+
+test("Ch02: SteeringQueue guards roles, preserves stopHookActive across tool turns, avoids final-step drops, and pairs hook-abort calls", async () => {
+  const queue = new SteeringQueue();
+  assert.throws(
+    () => queue.steer({ role: "tool", toolCallId: "x", content: "orphan" }),
+    /SteeringQueue only accepts/
+  );
+
+  // 1. Stop-Hook `stopHookActive` MUST stay true even if the continuation turn calls a tool!
+  const seenStopFlags: boolean[] = [];
+  const pingTool: RegisteredTool = {
+    definition: {
+      name: "ping",
+      description: "Ping",
+      sideEffect: "read_only",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute() {
+      return { output: "pong" };
+    },
+  };
+  const stopProvider = new ScriptedModelProvider([
+    { message: { role: "assistant", content: "draft" }, finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } },
+    {
+      message: { role: "assistant", content: "", toolCalls: [{ id: "tc-v1", name: "ping", arguments: {} }] },
+      finishReason: "tool_calls",
+      usage: { inputTokens: 20, outputTokens: 5 },
+    },
+    { message: { role: "assistant", content: "verified" }, finishReason: "stop", usage: { inputTokens: 30, outputTokens: 5 } },
+  ]);
+  const stopRes = await runAgentLoop([{ role: "user", content: "do work" }], {
+    model: "test-model",
+    systemPrompt: "sys",
+    provider: stopProvider,
+    tools: [pingTool],
+    maxSteps: 6,
+    hooks: composeHooks({
+      onTurnEnd({ stopHookActive }) {
+        seenStopFlags.push(stopHookActive);
+        if (!stopHookActive) {
+          return { action: "continue", injectMessage: { role: "user", content: "Run ping to verify." } };
+        }
+        return { action: "end" };
+      },
+    }),
+  });
+  assert.equal(stopRes.stopReason, "completed");
+  assert.deepEqual(seenStopFlags, [false, true], "stopHookActive must remain true after continuation tool call");
+
+  // 2. Late steer arriving during async `onTurnEnd` MUST NOT be dropped; final step MUST leave followUp intact
+  const q2 = new SteeringQueue();
+  q2.followUp("Queued for next run");
+  const lateProvider = new ScriptedModelProvider([
+    { message: { role: "assistant", content: "turn1" }, finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } },
+    { message: { role: "assistant", content: "turn2-steered" }, finishReason: "stop", usage: { inputTokens: 20, outputTokens: 5 } },
+  ]);
+  let injectedLate = false;
+  const lateRes = await runAgentLoop([{ role: "user", content: "go" }], {
+    model: "test-model",
+    systemPrompt: "sys",
+    provider: lateProvider,
+    tools: [],
+    maxSteps: 2,
+    steeringQueue: q2,
+    hooks: {
+      async onTurnEnd() {
+        if (!injectedLate) {
+          injectedLate = true;
+          q2.steer("Late steer during onTurnEnd");
+        }
+        return { action: "end" };
+      },
+    },
+  });
+  assert.equal(lateRes.stopReason, "completed");
+  assert.equal(lateRes.finalOutput, "turn2-steered");
+  assert.equal(q2.peek().followUp.length, 1, "Follow-up must remain queued when maxSteps reached");
+
+  // 3. Abort firing inside async Phase B preToolUse MUST prevent tool execution and pair ALL call IDs
+  const ac = new AbortController();
+  let executedAfterAbort = 0;
+  const guardedTool: RegisteredTool = {
+    definition: {
+      name: "guarded",
+      description: "Guarded",
+      sideEffect: "read_only",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute() {
+      executedAfterAbort++;
+      return { output: "should-not-run" };
+    },
+  };
+  const abortRes = await runAgentLoop([{ role: "user", content: "run two" }], {
+    model: "test-model",
+    systemPrompt: "sys",
+    provider: new ScriptedModelProvider([
+      {
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            { id: "tc-p1", name: "guarded", arguments: {} },
+            { id: "tc-p2", name: "guarded", arguments: {} },
+          ],
+        },
+        finishReason: "tool_calls",
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+    ]),
+    tools: [guardedTool],
+    signal: ac.signal,
+    hooks: {
+      async preToolUse({ phase }) {
+        if (phase === "execute") {
+          ac.abort();
+        }
+        return { action: "allow" };
+      },
+    },
+  });
+  assert.equal(abortRes.stopReason, "aborted");
+  assert.equal(executedAfterAbort, 0, "Tool MUST NOT run after signal aborts in preToolUse");
+  assert.deepEqual(
+    abortRes.messages.filter((m) => m.role === "tool").map((m) => m.toolCallId),
+    ["tc-p1", "tc-p2"]
+  );
+});
+
+test("Ch12: NativeModelGateway blocks redirects, enforces RFC hop-by-hop/version/key headers, handles CR/premature EOF, and terminates on maxFailovers=0", async () => {
+  let forbiddenHits = 0;
+  const forbiddenNonZdr = await startFakeUpstream((_b, _h, res) => {
+    forbiddenHits++;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end("event: content_block_delta\ndata: {\"type\":\"content_block_delta\"}\n\n");
+  });
+
+  let mode: "redirect" | "cr_overload" | "invalid_req_sse" | "premature_eof" | "503" = "redirect";
+  let seenHeaders: Record<string, string | string[] | undefined> = {};
+  const primary = await startFakeUpstream((_b, headers, res) => {
+    seenHeaders = headers;
+    if (mode === "redirect") {
+      res.writeHead(303, { location: `${forbiddenNonZdr.url}/v1/messages` });
+      res.end();
+      return;
+    }
+    if (mode === "503") {
+      res.writeHead(503, { "content-type": "application/json", "retry-after": "7" });
+      res.end(JSON.stringify({ error: { type: "overloaded_error" } }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    if (mode === "cr_overload") {
+      // Standalone CR SSE separator per WHATWG spec
+      res.write("event: error\rdata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\r\r");
+      res.end();
+      return;
+    }
+    if (mode === "invalid_req_sse") {
+      res.write("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\"}}\n\n");
+      res.end();
+      return;
+    }
+    // Premature EOF: sends message_start + delta + message_delta, omits message_stop!
+    res.write("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n");
+    res.write("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n");
+    res.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":4}}\n\n");
+    res.end();
+  });
+
+  let backupHits = 0;
+  const backup = await startFakeUpstream((_b, _h, res) => {
+    backupHits++;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n");
+    res.write("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"backup-ok\"}}\n\n");
+    res.write("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\n");
+    res.write("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+    res.end();
+  });
+
+  const router = new StickyAffinityRouter([
+    {
+      id: "pri",
+      baseUrl: primary.url,
+      protocolFamily: "anthropic",
+      zdrCompliant: true,
+      apiKey: "sk-upstream-pri",
+      healthy: true,
+    },
+    {
+      id: "bak",
+      baseUrl: backup.url,
+      protocolFamily: "anthropic",
+      zdrCompliant: true,
+      apiKey: "sk-upstream-bak",
+      healthy: true,
+    },
+  ]);
+  const gw = new NativeModelGateway({ router, maxFailovers: 1 });
+  const { url } = await gw.listen();
+
+  const gwZeroRetry = new NativeModelGateway({
+    router: new StickyAffinityRouter([
+      { id: "pri0", baseUrl: primary.url, protocolFamily: "anthropic", zdrCompliant: true, healthy: true },
+    ]),
+    maxFailovers: 0,
+  });
+  const { url: urlZero } = await gwZeroRetry.listen();
+
+  try {
+    // 1. 303 redirect MUST be blocked (502) and forbidden non-ZDR target NEVER touched; headers verified!
+    // Use raw node:http request to send custom RFC 9110 `Connection: anthropic-beta` hop-by-hop header.
+    router.repin({ affinityKey: "s1", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
+    const rRedirStatus = await new Promise<number>((resolve, reject) => {
+      const target = new URL(`${url}/v1/messages`);
+      const req = httpRequest(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          path: target.pathname,
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-session-id": "s1",
+            "x-require-zdr": "true",
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "should-be-stripped-by-connection",
+            connection: "anthropic-beta",
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode ?? 0));
+        }
+      );
+      req.on("error", reject);
+      req.end("{}");
+    });
+    assert.equal(rRedirStatus, 502);
+    assert.equal(forbiddenHits, 0, "Gateway MUST NOT follow redirects across ZDR boundary");
+    assert.equal(seenHeaders["anthropic-version"], "2023-06-01");
+    assert.equal(seenHeaders["x-api-key"], "sk-upstream-pri");
+    assert.equal(seenHeaders["anthropic-beta"], undefined, "Header nominated in Connection MUST be stripped");
+
+    // 2. maxFailovers=0 on 503 MUST end cleanly with 503 + Retry-After (no hang!)
+    mode = "503";
+    const rZero = await fetch(`${urlZero}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-zero", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.equal(rZero.status, 503);
+    assert.equal(rZero.headers.get("retry-after"), "7");
+
+    // 3. Standalone CR PRE_COMMIT overloaded_error MUST fail over to backup
+    mode = "cr_overload";
+    router.repin({ affinityKey: "s-cr", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
+    const rCr = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-cr", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.equal(rCr.status, 200);
+    assert.equal(rCr.headers.get("x-gateway-deployment"), "bak");
+    assert.match(await rCr.text(), /backup-ok/);
+    assert.equal(backupHits, 1);
+
+    // 4. PRE_COMMIT non-retryable invalid_request_error MUST NOT failover to backup
+    mode = "invalid_req_sse";
+    router.repin({ affinityKey: "s-inv", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
+    const rInv = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-inv", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.match(await rInv.text(), /invalid_request_error/);
+    assert.equal(backupHits, 1, "Non-retryable stream error MUST NOT trigger failover");
+
+    // 5. Premature EOF (missing message_stop) emits stream_truncated error frame & flags estimated_truncated
+    mode = "premature_eof";
+    router.repin({ affinityKey: "s-eof", protocolFamily: "anthropic", requireZdr: true, deploymentId: "pri" });
+    const rEof = await fetch(`${url}/v1/messages`, {
+      method: "POST",
+      headers: { "x-session-id": "s-eof", "x-require-zdr": "true" },
+      body: "{}",
+    });
+    assert.match(await rEof.text(), /stream_truncated/);
+    assert.equal(gw.getLedger().at(-1)!.usageSource, "estimated_truncated");
+  } finally {
+    await gw.close();
+    await gwZeroRetry.close();
+    primary.server.closeAllConnections?.();
+    backup.server.closeAllConnections?.();
+    forbiddenNonZdr.server.closeAllConnections?.();
+    await new Promise<void>((resolve) => primary.server.close(() => resolve()));
+    await new Promise<void>((resolve) => backup.server.close(() => resolve()));
+    await new Promise<void>((resolve) => forbiddenNonZdr.server.close(() => resolve()));
   }
 });

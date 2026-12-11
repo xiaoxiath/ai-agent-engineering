@@ -1,6 +1,6 @@
 # 配套 TypeScript 参考实现（Agent Harness）
 
-本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 7 个测试文件、共 **34 项自动化测试**（含真实本机 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与粘滞路由、双队列运行中引导、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）、3 个端到端演示、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 7 个测试文件、共 **36 项自动化测试**（含真实本机 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与粘滞路由、双队列运行中引导、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）、3 个端到端演示、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ## 快速开始
 
@@ -8,14 +8,14 @@
 cd code-examples
 npm install
 npm run typecheck       # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
-npm test                # 编译并运行全部 34 项自动化测试
+npm test                # 编译并运行全部 36 项自动化测试
 npm run demo:coding     # 运行第 14 章 Coding Agent 闭环修复与独立复验演示
 npm run demo:enterprise # 运行第 15 章企业级退款 HITL 磁盘重载 + 跨实例幂等演示
 npm run demo:mcp-lab    # 运行零 Mock 本地真实 HTTP MCP 服务端重启 + 安全暂存区审批实验
 npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（默认只读；支持 --workspace / --port）
 ```
 
-### 实测演示输出（Node.js v24.12.0，34/34 测试通过）
+### 实测演示输出（Node.js v24.12.0，36/36 测试通过）
 
 - `npm run demo:coding`：
 
@@ -83,7 +83,7 @@ npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（默�
 
 本目录定位为**零依赖本地教学与参考 Harness**：
 
-- 全部 34 项测试与 3 个 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志、原子检查点、**真实 OS 子进程重启**、**真实 `node:http` 原生透传模型网关**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用。
+- 全部 36 项测试与 3 个 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志、原子检查点、**真实 OS 子进程重启**、**真实 `node:http` 原生透传模型网关**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用。
 - `LocalRestrictedSandbox` 仅为受信任仓库下的本机受限子进程封装，**并非操作系统/多租户安全隔离边界**；`ProgrammaticToolBridge` 为进程内桥接抽象。
 - 面向多租户生产上线时，须沿相同接口替换为：**真实 LLM API**（可从内置 `OpenAICompatibleProvider` 或官方 SDK 起步）、**硬件/用户态内核沙箱**（Firecracker / E2B / gVisor）、**分布式持久执行后端**（PostgreSQL + DBOS / Temporal / Restate），以及**官方 MCP 与 OpenTelemetry SDK**。
 

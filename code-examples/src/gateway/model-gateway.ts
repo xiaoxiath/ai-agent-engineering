@@ -19,13 +19,69 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 const MAX_PRE_COMMIT_BYTES = 64 * 1024;
+const DEFAULT_MAX_PINS = 10_000;
+const DEFAULT_MAX_LEDGER = 10_000;
 
-function findSseSeparator(text: string): { readonly index: number; readonly length: number } | null {
-  const lf = text.indexOf("\n\n");
-  const crlf = text.indexOf("\r\n\r\n");
-  if (lf === -1 && crlf === -1) return null;
-  if (lf !== -1 && (crlf === -1 || lf < crlf)) return { index: lf, length: 2 };
-  return { index: crlf, length: 4 };
+const STANDARD_HOP_BY_HOP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "host",
+  "content-length",
+]);
+
+const RETRYABLE_STREAM_ERRORS = new Set([
+  "overloaded_error",
+  "api_error",
+  "rate_limit_error",
+  "service_unavailable",
+]);
+
+/**
+ * Finds the first WHATWG-compliant SSE blank-line separator (`\r\n\r\n`, `\n\n`, `\r\r`,
+ * or mixed line-ending pairs). When `isEof` is false and a match ends with a trailing `\r`
+ * at the very end of the buffer, defers splitting so a split `\r\n` across chunks is preserved.
+ */
+function findSseSeparator(
+  text: string,
+  isEof = false
+): { readonly index: number; readonly length: number } | null {
+  const re = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/g;
+  const match = re.exec(text);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  if (!isEof && end === text.length && match[0].endsWith("\r")) {
+    return null;
+  }
+  return { index: match.index, length: match[0].length };
+}
+
+function parseHopByHopHeaders(connectionHeader: string | string[] | undefined): Set<string> {
+  const blocked = new Set(STANDARD_HOP_BY_HOP);
+  if (!connectionHeader) return blocked;
+  const raw = Array.isArray(connectionHeader) ? connectionHeader.join(",") : connectionHeader;
+  for (const token of raw.split(",")) {
+    const normalized = token.trim().toLowerCase();
+    if (normalized) blocked.add(normalized);
+  }
+  return blocked;
+}
+
+function readSingleHeader(
+  headers: IncomingMessage["headers"],
+  name: string,
+  hopByHop: ReadonlySet<string>
+): string | undefined {
+  if (hopByHop.has(name.toLowerCase())) return undefined;
+  const val = headers[name.toLowerCase()];
+  if (typeof val === "string" && val.length > 0) return val;
+  if (Array.isArray(val) && val.length > 0) return val.join(", ");
+  return undefined;
 }
 
 async function writeWithBackpressure(res: ServerResponse, chunk: string): Promise<void> {
@@ -50,6 +106,8 @@ export interface UpstreamDeployment {
   readonly baseUrl: string;
   readonly protocolFamily: "anthropic" | "openai_responses" | "gemini";
   readonly zdrCompliant: boolean;
+  readonly apiKey?: string;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
   healthy: boolean;
 }
 
@@ -82,15 +140,29 @@ export class StickyAffinityRouter {
   private readonly deployments: UpstreamDeployment[];
   private readonly pins = new Map<string, PinEntry>();
   private readonly pinTtlMs: number;
+  private readonly maxPins: number;
   private readonly now: () => number;
 
   constructor(
     deployments: readonly UpstreamDeployment[],
-    options: { readonly pinTtlMs?: number; readonly now?: () => number } = {}
+    options: { readonly pinTtlMs?: number; readonly maxPins?: number; readonly now?: () => number } = {}
   ) {
     this.deployments = [...deployments];
     this.pinTtlMs = options.pinTtlMs ?? 5 * 60_000;
+    this.maxPins = options.maxPins ?? DEFAULT_MAX_PINS;
     this.now = options.now ?? (() => Date.now());
+  }
+
+  private prunePins(nowMs: number): void {
+    if (this.pins.size < this.maxPins) return;
+    for (const [key, entry] of this.pins) {
+      if (entry.expiresAt <= nowMs) this.pins.delete(key);
+    }
+    while (this.pins.size >= this.maxPins) {
+      const oldest = this.pins.keys().next().value;
+      if (oldest === undefined) break;
+      this.pins.delete(oldest);
+    }
   }
 
   select(params: {
@@ -98,6 +170,7 @@ export class StickyAffinityRouter {
     readonly protocolFamily: UpstreamDeployment["protocolFamily"];
     readonly requireZdr?: boolean;
     readonly excludeIds?: ReadonlySet<string>;
+    readonly skipPin?: boolean;
   }): UpstreamDeployment | undefined {
     const eligible = this.deployments.filter(
       (d) =>
@@ -118,6 +191,8 @@ export class StickyAffinityRouter {
         existing.expiresAt = nowMs + this.pinTtlMs;
         return pinned;
       }
+    } else if (existing) {
+      this.pins.delete(pinKey);
     }
 
     // Rendezvous (Highest Random Weight) hashing minimizes churn when pool size changes.
@@ -133,46 +208,109 @@ export class StickyAffinityRouter {
       }
     }
 
-    this.pins.set(pinKey, { deploymentId: best.id, expiresAt: nowMs + this.pinTtlMs });
+    if (!params.skipPin) {
+      this.prunePins(nowMs);
+      this.pins.set(pinKey, { deploymentId: best.id, expiresAt: nowMs + this.pinTtlMs });
+    }
     return best;
   }
 
-  /** Re-pins the session onto the replacement deployment after failover (hysteresis). */
+  /** Re-pins the session onto the replacement deployment after failover commits (hysteresis). */
   repin(params: {
     readonly affinityKey: string;
     readonly protocolFamily: UpstreamDeployment["protocolFamily"];
     readonly requireZdr?: boolean;
     readonly deploymentId: string;
   }): void {
+    const nowMs = this.now();
+    this.prunePins(nowMs);
     const pinKey = `${params.protocolFamily}:${params.requireZdr ? "zdr" : "std"}:${params.affinityKey}`;
     this.pins.set(pinKey, {
       deploymentId: params.deploymentId,
-      expiresAt: this.now() + this.pinTtlMs,
+      expiresAt: nowMs + this.pinTtlMs,
     });
   }
 }
 
 interface ParsedUsageState {
+  baseInputTokens: number;
   inputTokens: number;
   cacheReadTokens: number;
   cacheWrite5mTokens: number;
   cacheWrite1hTokens: number;
   outputTokens: number;
+  sawMessageStart: boolean;
   sawFinalDelta: boolean;
+  sawMessageStop: boolean;
+}
+
+function recomputeTotalInput(state: ParsedUsageState): void {
+  state.inputTokens =
+    state.baseInputTokens +
+    state.cacheReadTokens +
+    state.cacheWrite5mTokens +
+    state.cacheWrite1hTokens;
+}
+
+function applyCumulativeUsage(usage: Record<string, unknown>, state: ParsedUsageState): void {
+  if (typeof usage.input_tokens === "number" && Number.isFinite(usage.input_tokens)) {
+    state.baseInputTokens = Math.max(0, usage.input_tokens);
+  }
+  if (
+    typeof usage.cache_read_input_tokens === "number" &&
+    Number.isFinite(usage.cache_read_input_tokens)
+  ) {
+    state.cacheReadTokens = Math.max(0, usage.cache_read_input_tokens);
+  }
+  const creation = usage.cache_creation as Record<string, unknown> | undefined;
+  const has5m =
+    typeof creation?.ephemeral_5m_input_tokens === "number" &&
+    Number.isFinite(creation.ephemeral_5m_input_tokens);
+  const has1h =
+    typeof creation?.ephemeral_1h_input_tokens === "number" &&
+    Number.isFinite(creation.ephemeral_1h_input_tokens);
+  const hasTotalWrite =
+    typeof usage.cache_creation_input_tokens === "number" &&
+    Number.isFinite(usage.cache_creation_input_tokens);
+
+  if (has5m || has1h) {
+    if (has5m) state.cacheWrite5mTokens = Math.max(0, creation!.ephemeral_5m_input_tokens as number);
+    if (has1h) state.cacheWrite1hTokens = Math.max(0, creation!.ephemeral_1h_input_tokens as number);
+    if (hasTotalWrite && !has5m && has1h) {
+      state.cacheWrite5mTokens = Math.max(
+        0,
+        (usage.cache_creation_input_tokens as number) - state.cacheWrite1hTokens
+      );
+    } else if (hasTotalWrite && has5m && !has1h) {
+      state.cacheWrite1hTokens = Math.max(
+        0,
+        (usage.cache_creation_input_tokens as number) - state.cacheWrite5mTokens
+      );
+    }
+  } else if (hasTotalWrite) {
+    state.cacheWrite5mTokens = Math.max(0, usage.cache_creation_input_tokens as number);
+    state.cacheWrite1hTokens = 0;
+  }
+
+  if (typeof usage.output_tokens === "number" && Number.isFinite(usage.output_tokens)) {
+    state.outputTokens = Math.max(0, usage.output_tokens);
+  }
+  recomputeTotalInput(state);
 }
 
 /**
  * Side-channel SSE observer: extracts Anthropic-style usage without mutating raw bytes.
- * Crucially OVERWRITES cumulative `message_delta.usage.output_tokens` rather than summing.
+ * Crucially OVERWRITES cumulative `message_delta.usage` fields rather than summing.
  */
 function observeSseBlock(rawBlock: string, state: ParsedUsageState): {
   isSemanticDelta: boolean;
   isErrorEvent: boolean;
+  isRetryableError: boolean;
   errorCode?: string;
 } {
   let eventName = "";
   const dataLines: string[] = [];
-  for (const line of rawBlock.split(/\r?\n/)) {
+  for (const line of rawBlock.split(/\r\n|\r|\n/)) {
     if (line.startsWith("event:")) {
       eventName = line.slice(6).trim();
     } else if (line.startsWith("data:")) {
@@ -180,83 +318,90 @@ function observeSseBlock(rawBlock: string, state: ParsedUsageState): {
     }
   }
   const dataStr = dataLines.join("\n");
-  if (!dataStr || dataStr === "[DONE]") {
-    return { isSemanticDelta: false, isErrorEvent: false };
+  if (!dataStr) {
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
+  }
+  if (dataStr === "[DONE]") {
+    state.sawMessageStop = true;
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
 
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(dataStr) as Record<string, unknown>;
   } catch {
-    return { isSemanticDelta: false, isErrorEvent: false };
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
 
   const type = String(parsed.type ?? eventName);
   if (type === "error") {
     const errObj = parsed.error as Record<string, unknown> | undefined;
+    const errorCode = String(errObj?.type ?? "upstream_stream_error");
     return {
       isSemanticDelta: false,
       isErrorEvent: true,
-      errorCode: String(errObj?.type ?? "upstream_stream_error"),
+      isRetryableError: RETRYABLE_STREAM_ERRORS.has(errorCode),
+      errorCode,
     };
   }
 
   if (type === "message_start") {
+    state.sawMessageStart = true;
     const msg = parsed.message as Record<string, unknown> | undefined;
     const usage = msg?.usage as Record<string, unknown> | undefined;
-    if (usage) {
-      const baseIn = Number(usage.input_tokens ?? 0);
-      const cacheRead = Number(usage.cache_read_input_tokens ?? 0);
-      const creation = usage.cache_creation as Record<string, unknown> | undefined;
-      const write5m = Number(
-        creation?.ephemeral_5m_input_tokens ?? usage.cache_creation_input_tokens ?? 0
-      );
-      const write1h = Number(creation?.ephemeral_1h_input_tokens ?? 0);
-      state.inputTokens = baseIn + cacheRead + write5m + write1h;
-      state.cacheReadTokens = cacheRead;
-      state.cacheWrite5mTokens = write5m;
-      state.cacheWrite1hTokens = write1h;
-      if (typeof usage.output_tokens === "number") {
-        state.outputTokens = usage.output_tokens;
-      }
-    }
-    return { isSemanticDelta: false, isErrorEvent: false };
+    if (usage) applyCumulativeUsage(usage, state);
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
 
   if (type === "message_delta") {
     const usage = parsed.usage as Record<string, unknown> | undefined;
-    if (usage && typeof usage.output_tokens === "number") {
-      // Cumulative count: OVERWRITE previous outputTokens, NEVER add!
-      state.outputTokens = usage.output_tokens;
+    if (usage) {
+      // Cumulative counts: OVERWRITE previous totals, NEVER add!
+      applyCumulativeUsage(usage, state);
       state.sawFinalDelta = true;
     }
-    return { isSemanticDelta: false, isErrorEvent: false };
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
+  }
+
+  if (type === "message_stop") {
+    state.sawMessageStop = true;
+    return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
 
   if (type === "content_block_delta" || type === "content_block_start") {
-    return { isSemanticDelta: true, isErrorEvent: false };
+    return { isSemanticDelta: true, isErrorEvent: false, isRetryableError: false };
   }
 
-  return { isSemanticDelta: false, isErrorEvent: false };
+  return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
 }
 
 export interface ModelGatewayOptions {
   readonly router: StickyAffinityRouter;
   readonly keepaliveIntervalMs?: number;
   readonly maxFailovers?: number;
+  readonly maxLedgerEntries?: number;
 }
 
 export class NativeModelGateway {
   private readonly router: StickyAffinityRouter;
   private readonly keepaliveIntervalMs: number;
   private readonly maxFailovers: number;
+  private readonly maxLedgerEntries: number;
   private readonly ledger: GatewayAttemptRecord[] = [];
   private server?: Server;
 
   constructor(options: ModelGatewayOptions) {
     this.router = options.router;
     this.keepaliveIntervalMs = options.keepaliveIntervalMs ?? 15_000;
-    this.maxFailovers = options.maxFailovers ?? 2;
+    this.maxFailovers = Math.max(0, options.maxFailovers ?? 2);
+    this.maxLedgerEntries = Math.max(1, options.maxLedgerEntries ?? DEFAULT_MAX_LEDGER);
+  }
+
+  private recordAttempt(entry: GatewayAttemptRecord): void {
+    this.ledger.push(entry);
+    if (this.ledger.length > this.maxLedgerEntries) {
+      this.ledger.splice(0, this.ledger.length - this.maxLedgerEntries);
+    }
   }
 
   getLedger(): readonly GatewayAttemptRecord[] {
@@ -266,7 +411,23 @@ export class NativeModelGateway {
   async listen(port = 0, host = "127.0.0.1"): Promise<{ readonly url: string; readonly port: number }> {
     if (this.server) throw new Error("Gateway server already listening");
     this.server = createServer((req, res) => {
-      void this.handleRequest(req, res);
+      void this.handleRequest(req, res).catch((err) => {
+        if (!res.writableEnded && !res.destroyed) {
+          if (!res.headersSent) {
+            res.writeHead(500, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: {
+                  type: "gateway_internal_error",
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              })
+            );
+          } else {
+            res.end();
+          }
+        }
+      });
     });
     await new Promise<void>((resolve, reject) => {
       this.server!.once("error", reject);
@@ -293,20 +454,35 @@ export class NativeModelGateway {
     }
 
     const bodyChunks: Buffer[] = [];
-    for await (const chunk of req) {
-      bodyChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    try {
+      for await (const chunk of req) {
+        bodyChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+    } catch {
+      // Client disconnected mid-upload; exit quietly without crashing server.
+      return;
+    }
+    if (!req.complete) {
+      return;
     }
     const rawBody = Buffer.concat(bodyChunks);
 
     const requestId = randomUUID();
+    const hopByHop = parseHopByHopHeaders(req.headers.connection);
     const affinityKey =
       String(req.headers["x-session-id"] ?? req.headers["x-claude-code-session-id"] ?? "anonymous");
     const requireZdr = String(req.headers["x-require-zdr"] ?? "").toLowerCase() === "true";
-    const passthroughBeta = req.headers["anthropic-beta"];
+    const passthroughBeta = readSingleHeader(req.headers, "anthropic-beta", hopByHop);
+    const passthroughVersion = readSingleHeader(req.headers, "anthropic-version", hopByHop);
+    const passthroughApiKey = readSingleHeader(req.headers, "x-api-key", hopByHop);
+    const passthroughAuth = readSingleHeader(req.headers, "authorization", hopByHop);
 
     const excluded = new Set<string>();
     let clientClosed = false;
     let activeUpstreamAbort: AbortController | undefined;
+    let lastRetryableStatus = 503;
+    let lastRetryableError = "upstream_failover_exhausted";
+    let lastRetryAfter: string | undefined;
 
     res.on("close", () => {
       if (!res.writableEnded) {
@@ -323,11 +499,15 @@ export class NativeModelGateway {
         protocolFamily: "anthropic",
         requireZdr,
         excludeIds: excluded,
+        // Defer pinning replacement deployments until they actually commit healthy output.
+        skipPin: attempt > 0,
       });
 
       if (!deployment) {
         if (!res.headersSent) {
-          res.writeHead(503, { "content-type": "application/json" });
+          const headers: Record<string, string> = { "content-type": "application/json" };
+          if (lastRetryAfter) headers["retry-after"] = lastRetryAfter;
+          res.writeHead(503, headers);
           res.end(
             JSON.stringify({
               error: {
@@ -347,12 +527,15 @@ export class NativeModelGateway {
       activeUpstreamAbort = upstreamAbort;
 
       const usageState: ParsedUsageState = {
+        baseInputTokens: 0,
         inputTokens: 0,
         cacheReadTokens: 0,
         cacheWrite5mTokens: 0,
         cacheWrite1hTokens: 0,
         outputTokens: 0,
+        sawMessageStart: false,
         sawFinalDelta: false,
+        sawMessageStop: false,
       };
 
       const upstreamHeaders: Record<string, string> = {
@@ -360,8 +543,19 @@ export class NativeModelGateway {
         "x-request-id": requestId,
         "x-attempt-id": attemptId,
       };
-      if (typeof passthroughBeta === "string" && passthroughBeta.length > 0) {
-        upstreamHeaders["anthropic-beta"] = passthroughBeta;
+      if (passthroughBeta) upstreamHeaders["anthropic-beta"] = passthroughBeta;
+      if (passthroughVersion) upstreamHeaders["anthropic-version"] = passthroughVersion;
+      if (deployment.apiKey) {
+        upstreamHeaders["x-api-key"] = deployment.apiKey;
+      } else if (passthroughApiKey) {
+        upstreamHeaders["x-api-key"] = passthroughApiKey;
+      } else if (passthroughAuth) {
+        upstreamHeaders["authorization"] = passthroughAuth;
+      }
+      if (deployment.extraHeaders) {
+        for (const [k, v] of Object.entries(deployment.extraHeaders)) {
+          upstreamHeaders[k.toLowerCase()] = v;
+        }
       }
 
       let upstreamRes: Response;
@@ -370,11 +564,15 @@ export class NativeModelGateway {
           method: "POST",
           headers: upstreamHeaders,
           body: rawBody,
+          // NEVER auto-follow redirects: prevents bypassing ZDR/compliance routing filters!
+          redirect: "manual",
           signal: upstreamAbort.signal,
         });
       } catch (err) {
         excluded.add(deployment.id);
-        this.ledger.push({
+        lastRetryableStatus = 502;
+        lastRetryableError = err instanceof Error ? err.message : "network_error";
+        this.recordAttempt({
           attemptId,
           requestId,
           affinityKey,
@@ -388,16 +586,15 @@ export class NativeModelGateway {
           cacheWrite1hTokens: 0,
           outputTokens: 0,
           clientAborted: clientClosed,
-          errorCode: err instanceof Error ? err.message : "network_error",
+          errorCode: lastRetryableError,
         });
         continue; // PRE_COMMIT network failure -> safe to failover
       }
 
-      // PRE_COMMIT retryable status (503 / 529): safe to failover before committing headers.
-      if (upstreamRes.status === 503 || upstreamRes.status === 529) {
+      // Block 3xx redirects explicitly to enforce strict ZDR/compliance routing boundary.
+      if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
         await upstreamRes.body?.cancel().catch(() => {});
-        excluded.add(deployment.id);
-        this.ledger.push({
+        this.recordAttempt({
           attemptId,
           requestId,
           affinityKey,
@@ -411,15 +608,56 @@ export class NativeModelGateway {
           cacheWrite1hTokens: 0,
           outputTokens: 0,
           clientAborted: clientClosed,
-          errorCode: `http_${upstreamRes.status}`,
+          errorCode: "upstream_redirect_blocked",
+        });
+        if (!clientClosed && !res.headersSent) {
+          res.writeHead(502, {
+            "content-type": "application/json",
+            "x-gateway-deployment": deployment.id,
+          });
+          res.end(
+            JSON.stringify({
+              error: {
+                type: "upstream_redirect_blocked",
+                message: `Blocked HTTP ${upstreamRes.status} redirect to preserve routing/ZDR boundary`,
+              },
+            })
+          );
+        }
+        return;
+      }
+
+      // PRE_COMMIT retryable status (503 / 529): safe to failover before committing headers.
+      if (upstreamRes.status === 503 || upstreamRes.status === 529) {
+        lastRetryAfter = upstreamRes.headers.get("retry-after") ?? lastRetryAfter;
+        lastRetryableStatus = upstreamRes.status;
+        lastRetryableError = `http_${upstreamRes.status}`;
+        await upstreamRes.body?.cancel().catch(() => {});
+        excluded.add(deployment.id);
+        this.recordAttempt({
+          attemptId,
+          requestId,
+          affinityKey,
+          deploymentId: deployment.id,
+          committed: false,
+          statusCode: upstreamRes.status,
+          usageSource: "none",
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          outputTokens: 0,
+          clientAborted: clientClosed,
+          errorCode: lastRetryableError,
         });
         continue;
       }
 
-      // Non-retryable upstream HTTP error (e.g. 400 / 401): passthrough verbatim, do NOT failover.
+      // Non-retryable upstream HTTP error (e.g. 400 / 401 / 429): passthrough verbatim + Retry-After.
       if (!upstreamRes.ok || !upstreamRes.body) {
         const errBody = await upstreamRes.text().catch(() => "");
-        this.ledger.push({
+        const retryAfter = upstreamRes.headers.get("retry-after");
+        this.recordAttempt({
           attemptId,
           requestId,
           affinityKey,
@@ -435,11 +673,15 @@ export class NativeModelGateway {
           clientAborted: clientClosed,
           errorCode: `http_${upstreamRes.status}`,
         });
-        res.writeHead(upstreamRes.status, {
-          "content-type": upstreamRes.headers.get("content-type") ?? "application/json",
-          "x-gateway-deployment": deployment.id,
-        });
-        res.end(errBody);
+        if (!clientClosed && !res.headersSent) {
+          const outHeaders: Record<string, string> = {
+            "content-type": upstreamRes.headers.get("content-type") ?? "application/json",
+            "x-gateway-deployment": deployment.id,
+          };
+          if (retryAfter) outHeaders["retry-after"] = retryAfter;
+          res.writeHead(upstreamRes.status, outHeaders);
+          res.end(errBody);
+        }
         return;
       }
 
@@ -448,13 +690,14 @@ export class NativeModelGateway {
       const preCommitBuffer: string[] = [];
       let preCommitBytes = 0;
       let pendingText = "";
+      let oversizedPassthrough = false;
       const decoder = new TextDecoder("utf-8");
 
-      const commitHeaders = async (): Promise<void> => {
+      const commitHeaders = async (allowRepin = true): Promise<void> => {
         if (committed || clientClosed) return;
         committed = true;
         // Re-pin sticky slot only once replacement deployment actually commits healthy output.
-        if (attempt > 0) {
+        if (attempt > 0 && allowRepin) {
           this.router.repin({
             affinityKey,
             protocolFamily: "anthropic",
@@ -477,56 +720,120 @@ export class NativeModelGateway {
       };
 
       const keepaliveTimer = setInterval(() => {
-        if (committed && !clientClosed && !res.writableEnded) {
+        // Respect downstream backpressure: never pile keepalives when socket has queued bytes.
+        if (
+          committed &&
+          !clientClosed &&
+          !res.writableEnded &&
+          !res.writableNeedDrain &&
+          res.writableLength === 0
+        ) {
           res.write(": keepalive\n\n");
         }
       }, this.keepaliveIntervalMs);
       keepaliveTimer.unref();
 
+      const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
+        const obs = observeSseBlock(rawBlock, usageState);
+        if (obs.isErrorEvent) {
+          streamErrorCode = obs.errorCode ?? "upstream_stream_error";
+          if (!committed && obs.isRetryableError) {
+            // PRE_COMMIT retryable stream error -> abort this attempt and failover cleanly!
+            await reader.cancel().catch(() => {});
+            throw Object.assign(new Error(streamErrorCode), { preCommitRetryable: true });
+          }
+          // Non-retryable PRE_COMMIT error (e.g. invalid_request_error) or COMMITTED mid-stream
+          // error -> commit/forward native error verbatim; NEVER silently failover.
+          if (!committed) {
+            await commitHeaders(false);
+          }
+          if (!clientClosed && !res.writableEnded) {
+            await writeWithBackpressure(res, wireBlock);
+          }
+          return;
+        }
+
+        if (obs.isSemanticDelta) {
+          await commitHeaders();
+        }
+
+        if (committed) {
+          if (!clientClosed && !res.writableEnded) {
+            await writeWithBackpressure(res, wireBlock);
+          }
+        } else {
+          preCommitBuffer.push(wireBlock);
+          preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
+          if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
+            await commitHeaders();
+          }
+        }
+      };
+
       const reader = upstreamRes.body.getReader();
       try {
         while (true) {
           const { value, done } = await reader.read();
-          if (done) break;
+          if (done) {
+            pendingText += decoder.decode();
+            break;
+          }
           pendingText += decoder.decode(value, { stream: true });
 
           let sep: { readonly index: number; readonly length: number } | null;
-          while ((sep = findSseSeparator(pendingText)) !== null) {
+          while ((sep = findSseSeparator(pendingText, false)) !== null) {
             const rawBlock = pendingText.slice(0, sep.index);
             const wireBlock = pendingText.slice(0, sep.index + sep.length);
             pendingText = pendingText.slice(sep.index + sep.length);
-
-            const obs = observeSseBlock(rawBlock, usageState);
-            if (obs.isErrorEvent) {
-              streamErrorCode = obs.errorCode ?? "upstream_stream_error";
-              if (!committed) {
-                // PRE_COMMIT stream error -> abort this attempt and failover cleanly!
-                await reader.cancel().catch(() => {});
-                throw Object.assign(new Error(streamErrorCode), { preCommitRetryable: true });
-              }
-              // COMMITTED mid-stream error -> forward native error verbatim; NEVER silently retry.
+            if (oversizedPassthrough) {
+              oversizedPassthrough = false;
               if (!clientClosed && !res.writableEnded) {
                 await writeWithBackpressure(res, wireBlock);
               }
               continue;
             }
+            await processBlock(rawBlock, wireBlock);
+          }
 
-            if (obs.isSemanticDelta) {
-              await commitHeaders();
-            }
-
-            if (committed) {
-              if (!clientClosed && !res.writableEnded) {
-                await writeWithBackpressure(res, wireBlock);
-              }
-            } else {
-              preCommitBuffer.push(wireBlock);
-              preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
-              if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
-                await commitHeaders();
-              }
+          // Enforce 64 KiB cap even on a single unterminated SSE frame to bound memory.
+          const pendingBytes = Buffer.byteLength(pendingText, "utf8");
+          if (!committed && preCommitBytes + pendingBytes > MAX_PRE_COMMIT_BYTES) {
+            await commitHeaders();
+          }
+          if (committed && pendingBytes > MAX_PRE_COMMIT_BYTES) {
+            // Keep trailing 3 chars in case a multi-byte CRLF separator spans chunks.
+            const keepTail = Math.min(3, pendingText.length);
+            const flushPart = pendingText.slice(0, pendingText.length - keepTail);
+            pendingText = pendingText.slice(pendingText.length - keepTail);
+            oversizedPassthrough = true;
+            if (flushPart.length > 0 && !clientClosed && !res.writableEnded) {
+              await writeWithBackpressure(res, flushPart);
             }
           }
+        }
+
+        // Parse any remaining complete separator at EOF (including trailing CR-based separators).
+        let eofSep: { readonly index: number; readonly length: number } | null;
+        while ((eofSep = findSseSeparator(pendingText, true)) !== null) {
+          const rawBlock = pendingText.slice(0, eofSep.index);
+          const wireBlock = pendingText.slice(0, eofSep.index + eofSep.length);
+          pendingText = pendingText.slice(eofSep.index + eofSep.length);
+          if (oversizedPassthrough) {
+            oversizedPassthrough = false;
+            if (!clientClosed && !res.writableEnded) {
+              await writeWithBackpressure(res, wireBlock);
+            }
+            continue;
+          }
+          await processBlock(rawBlock, wireBlock);
+        }
+
+        // Detect premature upstream EOF (message_start seen without message_stop).
+        const prematureEof = usageState.sawMessageStart && !usageState.sawMessageStop && !streamErrorCode;
+        if (prematureEof && !committed && !clientClosed) {
+          throw Object.assign(new Error("premature_eof_before_message_stop"), {
+            preCommitRetryable: true,
+          });
         }
 
         // Flush any clean stream that ended without semantic deltas (e.g. empty message).
@@ -536,12 +843,30 @@ export class NativeModelGateway {
         if (pendingText.length > 0 && committed && !clientClosed && !res.writableEnded) {
           await writeWithBackpressure(res, pendingText);
         }
+        if (prematureEof) {
+          streamErrorCode = "premature_eof_before_message_stop";
+          if (!clientClosed && !res.writableEnded) {
+            await writeWithBackpressure(
+              res,
+              `event: error\ndata: ${JSON.stringify({
+                type: "error",
+                error: {
+                  type: "stream_truncated",
+                  message: "Upstream closed SSE stream before message_stop",
+                },
+              })}\n\n`
+            );
+          }
+        }
         if (!clientClosed && !res.writableEnded) {
           res.end();
         }
 
-        const complete = usageState.sawFinalDelta && !streamErrorCode && !clientClosed;
-        this.ledger.push({
+        const complete =
+          !streamErrorCode &&
+          !clientClosed &&
+          (usageState.sawMessageStop || (!usageState.sawMessageStart && usageState.sawFinalDelta));
+        this.recordAttempt({
           attemptId,
           requestId,
           affinityKey,
@@ -559,15 +884,11 @@ export class NativeModelGateway {
         });
         return;
       } catch (err) {
-        const isPreCommitRetryable =
-          !committed &&
-          !clientClosed &&
-          typeof err === "object" &&
-          err !== null &&
-          "preCommitRetryable" in err;
         const errMsg = err instanceof Error ? err.message : String(err);
+        // Any PRE_COMMIT transport/read failure OR tagged retryable stream error may failover!
+        const isPreCommitRetryable = !committed && !clientClosed;
 
-        this.ledger.push({
+        this.recordAttempt({
           attemptId,
           requestId,
           affinityKey,
@@ -585,6 +906,8 @@ export class NativeModelGateway {
         });
 
         if (isPreCommitRetryable) {
+          lastRetryableStatus = 503;
+          lastRetryableError = streamErrorCode ?? errMsg;
           excluded.add(deployment.id);
           continue;
         }
@@ -605,6 +928,25 @@ export class NativeModelGateway {
         return;
       } finally {
         clearInterval(keepaliveTimer);
+      }
+    }
+
+    // All failover attempts exhausted without committing a response: terminate downstream cleanly!
+    if (!clientClosed && !res.writableEnded) {
+      if (!res.headersSent) {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (lastRetryAfter) headers["retry-after"] = lastRetryAfter;
+        res.writeHead(lastRetryableStatus, headers);
+        res.end(
+          JSON.stringify({
+            error: {
+              type: lastRetryableError,
+              message: `Upstream failover budget exhausted after ${this.maxFailovers + 1} attempt(s)`,
+            },
+          })
+        );
+      } else {
+        res.end();
       }
     }
   }

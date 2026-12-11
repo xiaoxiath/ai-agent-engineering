@@ -54,6 +54,11 @@ export class SteeringQueue {
     if (typeof content === "string") {
       return { role: "user", content, provenance: "trusted_user" };
     }
+    if (content.role !== "user" && content.role !== "system") {
+      throw new Error(
+        `SteeringQueue only accepts "user" or "system" messages (received role="${content.role}"); injecting orphaned tool/assistant turns breaks protocol pairing.`
+      );
+    }
     return content;
   }
 
@@ -100,15 +105,22 @@ export function classifyModelError(input: {
 
   let retryAfterMs: number | undefined;
   if (input.retryAfterHeader) {
-    const secs = Number(input.retryAfterHeader);
-    if (Number.isFinite(secs) && secs >= 0) {
+    const trimmed = input.retryAfterHeader.trim();
+    const secs = Number(trimmed);
+    if (trimmed.length > 0 && Number.isFinite(secs) && secs >= 0) {
       retryAfterMs = Math.round(secs * 1000);
+    } else {
+      const parsedDate = Date.parse(trimmed);
+      if (Number.isFinite(parsedDate)) {
+        retryAfterMs = Math.max(0, parsedDate - Date.now());
+      }
     }
   }
 
   // 1. Spend-limit 429 carries no retry-after and MUST stop retrying immediately.
   if (
     code.includes("enforced_spend_limit") ||
+    code.includes("insufficient_quota") ||
     msg.includes("enforced_spend_limit_reached") ||
     msg.includes("spend limit reached") ||
     msg.includes("insufficient_quota")

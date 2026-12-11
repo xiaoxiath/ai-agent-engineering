@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **34 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与粘滞路由实测、双队列运行中引导、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
+本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **36 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与粘滞路由实测、双队列运行中引导、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -77,7 +77,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 7 个测试文件，共 34 项单元、真实 HTTP 网关/MCP、子进程重启与端到端测试
+└── tests/                          # 7 个测试文件，共 36 项单元、真实 HTTP 网关/MCP、子进程重启与端到端测试
 ```
 
 ---
@@ -91,7 +91,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 34 项自动化测试
+# 2. 编译并执行全部 36 项自动化测试
 npm test
 
 # 3. 单独运行三个端到端演示（含零 Mock 本地真实 HTTP MCP 重启实验）
@@ -103,7 +103,7 @@ npm run demo:mcp-lab
 npm run mcp:server -- --workspace . --port 3877
 ```
 
-在 Node.js `v24.12.0` 下实测 **34/34 项测试全部通过**；三个演示分别输出：
+在 Node.js `v24.12.0` 下实测 **36/36 项测试全部通过**；三个演示分别输出：
 
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`
 - `npm run demo:enterprise`：`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`refundExecutions: 1`、`storedEvents: 17`、`agUiFrames: 17`、`finalCheckpointStatus: "completed"`

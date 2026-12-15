@@ -1,32 +1,39 @@
 /**
- * Cross-Process Advisory File Lock with In-Process FIFO Queue, Heartbeat Lease Renewal,
- * Owner PID Liveness Verification, and Race-Free Dead-Lock Reclamation (Ch08).
+ * Cross-Process Advisory File Lock via POSIX Lamport Bakery Protocol (Ch08).
  *
- * Single-host POSIX filesystem contract:
+ * Single-host POSIX filesystem guarantees (zero `unlink` TOCTOU race):
  * 1. In-process callers targeting the same `lockPath` serialize in deterministic FIFO order
  *    before touching the filesystem.
- * 2. Acquisition writes full JSON owner metadata (`pid`, `host`, `token`) to a unique temp file
- *    and publishes it atomically via `link(tmp, lockPath)` (`EEXIST` on contention), so no
- *    contender can ever observe a zero-byte half-written lock file.
- * 3. While the holder runs, an unref'd heartbeat interval refreshes the lock's `mtime` via
- *    `utimes`. Even if the holder's event loop pauses beyond `staleLockMs`, contenders on the
- *    same host verify `process.kill(pid, 0)` and NEVER steal a lock from a live process.
- * 4. Dead locks (confirmed `ESRCH` on the same host, or expired foreign/corrupt locks) are
- *    reclaimed through a serialized `.reclaim` guard that re-verifies exact lock content
- *    before unlinking, preventing two contenders from unlinking a newly acquired lock.
+ * 2. Every acquisition operates inside a dedicated directory `${lockPath}.d` using unique
+ *    UUID-named files (`choosing.<pid>.<uuid>` and `<seq>.<pid>.<uuid>.ticket`), published
+ *    atomically from a temp file outside the directory via `link(tmp, dest)` so no contender
+ *    can ever observe a zero-byte half-written file.
+ * 3. **Why this eliminates the classic `unlink` TOCTOU race**: no live process EVER creates a
+ *    file reusing another process's UUID filename. Even if Process A pauses arbitrarily long
+ *    right before unlinking a dead process's stale ticket, waking up later can NEVER delete
+ *    any live process's lock file.
+ * 4. **Lamport Bakery mutual exclusion** (with two-pass `readdir` to eliminate directory scan
+ *    non-atomicity):
+ *    - Publish `choosing` -> scan existing tickets and pick `mySeq = maxSeq + 1` -> publish
+ *      `myTicket` -> remove own `choosing`.
+ *    - Wait until two consecutive directory scans observe no live `choosing.*` and no live
+ *      ticket strictly smaller than `(mySeq, myName)`.
+ * 5. **Live-holder safety**: on the same host, liveness is verified with `process.kill(pid, 0)`.
+ *    A live holder is NEVER preempted even if its event loop freezes beyond `staleLockMs`;
+ *    confirmed dead holders (`ESRCH`) are immediately ignored and safely garbage-collected.
  */
 
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 export interface FileLockOptions {
-  /** Age threshold for foreign/corrupt lock expiry and default heartbeat cadence (default: 30_000 ms). */
+  /** Age threshold for foreign-host/corrupt file expiry and default heartbeat cadence (default: 30_000 ms). */
   readonly staleLockMs?: number;
   /** Maximum wait before failing closed with a timeout error (default: 15_000 ms). */
   readonly lockTimeoutMs?: number;
-  /** Heartbeat `utimes` renewal period while holding the lock (default: min(5_000, staleLockMs / 3)). */
+  /** Heartbeat `utimes` renewal period while holding/waiting on the lock (default: min(5_000, staleLockMs / 3)). */
   readonly heartbeatIntervalMs?: number;
 }
 
@@ -35,6 +42,11 @@ interface LockMetadata {
   readonly host: string;
   readonly token: string;
   readonly createdAt: number;
+}
+
+interface ParsedTicketName {
+  readonly seq: number;
+  readonly filename: string;
 }
 
 const DEFAULT_STALE_LOCK_MS = 30_000;
@@ -85,7 +97,7 @@ function parseLockMetadata(raw: string): LockMetadata | null {
       };
     }
   } catch {
-    // Legacy or corrupt lock file.
+    // Corrupt/unparseable lock file.
   }
   return null;
 }
@@ -101,86 +113,58 @@ function isPidAlive(pid: number): boolean {
 }
 
 /**
- * Returns true ONLY when the lock is provably orphaned:
- * - Same host + valid PID: ONLY when `process.kill(pid, 0)` returns `ESRCH` (never while alive!).
- * - Foreign host or corrupt/legacy unparseable lock: ONLY when `age > staleLockMs`.
+ * Checks whether a unique UUID-named lock entry is still owned by a live process.
+ * Returns `false` if the file vanished (`ENOENT`) or its owner is confirmed dead (`ESRCH` on
+ * the same host, or expired beyond `staleLockMs` for foreign/corrupt entries), lazily removing
+ * confirmed dead UUID-named entries with zero risk of colliding with any live filename.
  */
-function isLockProvablyDead(raw: string, mtimeMs: number, staleLockMs: number): boolean {
-  const meta = parseLockMetadata(raw);
-  if (meta && meta.host === HOSTNAME) {
-    return !isPidAlive(meta.pid);
-  }
-  return Date.now() - mtimeMs > staleLockMs;
-}
-
-async function tryAtomicLinkLock(lockPath: string, payload: string): Promise<boolean> {
-  const tmpPath = `${lockPath}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
+async function isEntryAlive(filePath: string, staleLockMs: number): Promise<boolean> {
+  let raw: string;
+  let info: Awaited<ReturnType<typeof stat>>;
   try {
-    await link(tmpPath, lockPath);
-    return true;
+    [raw, info] = await Promise.all([readFile(filePath, "utf8"), stat(filePath)]);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return false;
     }
     throw err;
-  } finally {
-    await unlink(tmpPath).catch(() => undefined);
   }
+
+  const meta = parseLockMetadata(raw);
+  const dead =
+    meta && meta.host === HOSTNAME
+      ? !isPidAlive(meta.pid)
+      : Date.now() - info.mtimeMs > staleLockMs;
+
+  if (dead) {
+    // Safe: filename embeds a unique UUIDv4, so no live contender will ever reuse this path.
+    await unlink(filePath).catch(() => undefined);
+    return false;
+  }
+  return true;
 }
 
-async function tryReclaimDeadLock(
-  lockPath: string,
-  observedRaw: string,
-  staleLockMs: number
-): Promise<boolean> {
-  const reclaimPath = `${lockPath}.reclaim`;
-  const reclaimPayload = JSON.stringify({
-    pid: process.pid,
-    host: HOSTNAME,
-    token: randomUUID(),
-    createdAt: Date.now(),
-  } satisfies LockMetadata);
+function parseTicketName(filename: string): ParsedTicketName | null {
+  if (!filename.endsWith(".ticket")) return null;
+  const dotIdx = filename.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const seq = Number(filename.slice(0, dotIdx));
+  if (!Number.isSafeInteger(seq) || seq <= 0) return null;
+  return { seq, filename };
+}
 
-  let acquiredReclaim = await tryAtomicLinkLock(reclaimPath, reclaimPayload);
-  if (!acquiredReclaim) {
-    // If a prior reclaimer itself died, clean up its dead `.reclaim` guard.
-    try {
-      const [rRaw, rInfo] = await Promise.all([readFile(reclaimPath, "utf8"), stat(reclaimPath)]);
-      if (isLockProvablyDead(rRaw, rInfo.mtimeMs, staleLockMs)) {
-        const latestReclaim = await readFile(reclaimPath, "utf8").catch(() => "");
-        if (latestReclaim === rRaw) {
-          await unlink(reclaimPath).catch(() => undefined);
-        }
-      }
-    } catch {
-      // Reclaim guard already gone.
-    }
-    acquiredReclaim = await tryAtomicLinkLock(reclaimPath, reclaimPayload);
-    if (!acquiredReclaim) {
-      return false;
-    }
-  }
+function compareTickets(a: ParsedTicketName, b: ParsedTicketName): number {
+  if (a.seq !== b.seq) return a.seq - b.seq;
+  return a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0;
+}
 
+async function publishAtomicFile(tmpParentDir: string, destPath: string, payload: string): Promise<void> {
+  const tmpPath = path.join(tmpParentDir, `.locktmp.${process.pid}.${randomUUID()}`);
+  await writeFile(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
   try {
-    const [currentRaw, currentInfo] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
-    if (currentRaw === observedRaw && isLockProvablyDead(currentRaw, currentInfo.mtimeMs, staleLockMs)) {
-      await unlink(lockPath).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== "ENOENT") throw err;
-      });
-      return true;
-    }
-    return false;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return true;
-    }
-    return false;
+    await link(tmpPath, destPath);
   } finally {
-    const cur = await readFile(reclaimPath, "utf8").catch(() => "");
-    if (cur === reclaimPayload) {
-      await unlink(reclaimPath).catch(() => undefined);
-    }
+    await unlink(tmpPath).catch(() => undefined);
   }
 }
 
@@ -196,68 +180,125 @@ export async function withCrossProcessFileLock<T>(
     options.heartbeatIntervalMs ?? Math.max(50, Math.min(5_000, Math.floor(staleLockMs / 3)));
 
   return withLocalFifoLock(lockPath, async () => {
-    await mkdir(path.dirname(lockPath), { recursive: true });
+    const parentDir = path.dirname(lockPath);
+    const lockDir = `${lockPath}.d`;
+    await mkdir(lockDir, { recursive: true });
+
+    const token = randomUUID();
     const payload = JSON.stringify({
       pid: process.pid,
       host: HOSTNAME,
-      token: randomUUID(),
+      token,
       createdAt: Date.now(),
     } satisfies LockMetadata);
 
-    const deadline = Date.now() + lockTimeoutMs;
-    let delayMs = 4;
-
-    while (true) {
-      if (await tryAtomicLinkLock(lockPath, payload)) {
-        break;
-      }
-
-      try {
-        const [raw, info] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
-        if (isLockProvablyDead(raw, info.mtimeMs, staleLockMs)) {
-          const reclaimed = await tryReclaimDeadLock(lockPath, raw, staleLockMs);
-          if (reclaimed) {
-            continue;
-          }
-        }
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-          continue;
-        }
-      }
-
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out acquiring cross-process lock for "${label}"`);
-      }
-      await new Promise((r) => setTimeout(r, delayMs));
-      delayMs = Math.min(delayMs * 2, 40);
-    }
-
-    let heartbeatInFlight = false;
-    const heartbeatTimer = setInterval(() => {
-      if (heartbeatInFlight) return;
-      heartbeatInFlight = true;
-      void (async () => {
-        try {
-          const current = await readFile(lockPath, "utf8").catch(() => "");
-          if (current === payload) {
-            const now = new Date();
-            await utimes(lockPath, now, now).catch(() => undefined);
-          }
-        } finally {
-          heartbeatInFlight = false;
-        }
-      })();
-    }, heartbeatIntervalMs);
-    heartbeatTimer.unref();
+    const choosingName = `choosing.${process.pid}.${token}`;
+    const choosingPath = path.join(lockDir, choosingName);
+    let myTicketName: string | undefined;
+    let myTicketPath: string | undefined;
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 
     try {
+      // Phase 1: Announce choosing before scanning existing sequence numbers.
+      await publishAtomicFile(parentDir, choosingPath, payload);
+
+      // Phase 2: Pick strictly higher ticket sequence number than any currently visible ticket.
+      const initialEntries = await readdir(lockDir);
+      let maxSeq = 0;
+      for (const name of initialEntries) {
+        const parsed = parseTicketName(name);
+        if (parsed && parsed.seq > maxSeq) {
+          maxSeq = parsed.seq;
+        }
+      }
+      const mySeq = maxSeq + 1;
+      myTicketName = `${String(mySeq).padStart(12, "0")}.${process.pid}.${token}.ticket`;
+      myTicketPath = path.join(lockDir, myTicketName);
+      const myTicket: ParsedTicketName = { seq: mySeq, filename: myTicketName };
+
+      // Phase 3: Publish our ticket atomically, then remove our choosing marker.
+      await publishAtomicFile(parentDir, myTicketPath, payload);
+      await unlink(choosingPath).catch(() => undefined);
+
+      // Start heartbeat to keep our ticket's mtime fresh across long waits/critical sections.
+      let heartbeatInFlight = false;
+      const ticketPathForTimer = myTicketPath;
+      heartbeatTimer = setInterval(() => {
+        if (heartbeatInFlight) return;
+        heartbeatInFlight = true;
+        void (async () => {
+          try {
+            const now = new Date();
+            await utimes(ticketPathForTimer, now, now).catch(() => undefined);
+          } finally {
+            heartbeatInFlight = false;
+          }
+        })();
+      }, heartbeatIntervalMs);
+      heartbeatTimer.unref();
+
+      // Phase 4: Wait until two consecutive directory scans observe no live choosing marker
+      // and no live ticket strictly smaller than `myTicket`.
+      const deadline = Date.now() + lockTimeoutMs;
+      let delayMs = 4;
+
+      while (true) {
+        const scan1 = await readdir(lockDir);
+        let blocked = false;
+
+        for (const name of scan1) {
+          if (name.startsWith("choosing.") && name !== choosingName) {
+            if (await isEntryAlive(path.join(lockDir, name), staleLockMs)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+
+        if (!blocked) {
+          const scan2 = await readdir(lockDir);
+          const union = new Set<string>([...scan1, ...scan2]);
+
+          for (const name of union) {
+            if (name === myTicketName || name === choosingName) continue;
+            if (name.startsWith("choosing.")) {
+              if (await isEntryAlive(path.join(lockDir, name), staleLockMs)) {
+                blocked = true;
+                break;
+              }
+              continue;
+            }
+            const parsed = parseTicketName(name);
+            if (parsed && compareTickets(parsed, myTicket) < 0) {
+              if (await isEntryAlive(path.join(lockDir, name), staleLockMs)) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!blocked) {
+          break;
+        }
+
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out acquiring cross-process lock for "${label}"`);
+        }
+        await new Promise((r) => setTimeout(r, delayMs));
+        delayMs = Math.min(delayMs * 2, 40);
+      }
+
+      // Phase 5: Execute critical section under exclusive mutual exclusion.
       return await fn();
     } finally {
-      clearInterval(heartbeatTimer);
-      const current = await readFile(lockPath, "utf8").catch(() => "");
-      if (current === payload) {
-        await unlink(lockPath).catch(() => undefined);
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+      }
+      // Clean up ONLY our own unique UUID-named files.
+      await unlink(choosingPath).catch(() => undefined);
+      if (myTicketPath) {
+        await unlink(myTicketPath).catch(() => undefined);
       }
     }
   });

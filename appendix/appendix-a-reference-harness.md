@@ -49,7 +49,7 @@ code-examples/
 │   │   ├── subagent-runner.ts      # 第 7 章：自动剥离写工具的只读上下文隔离 Subagent
 │   │   └── worktree-coordinator.ts # 第 7/14 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
 │   ├── runtime/
-│   │   ├── file-lock.ts            # 第 8 章：跨进程原子文件锁（心跳续租 + 本机 PID 存活校验 + 防竞态死锁回收 + 进程内 FIFO）
+│   │   ├── file-lock.ts            # 第 8 章：POSIX Lamport Bakery 跨进程锁（唯一 UUID 票据零 unlink 竞态 + PID 存活校验 + 进程内 FIFO）
 │   │   ├── event-store.ts          # 第 8 章：跨进程锁保护追加写 JSONL 事件溯源（严格单调递增序号）
 │   │   └── durable-runner.ts       # 第 8/15 章：hex 命名原子检查点落盘（Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本 + Fail-Closed `reconcile`
 │   ├── security/

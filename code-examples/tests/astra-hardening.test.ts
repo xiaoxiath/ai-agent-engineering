@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import os from "node:os";
@@ -313,15 +314,21 @@ test("P0-2: JsonlEventStore serializes concurrent multi-instance appends with ze
         [1, 2]
       );
 
-      // Dead-PID lock reclamation: simulate a SIGKILL-orphaned lock file from a guaranteed dead PID
+      // Dead-PID lock reclamation in Lamport Bakery directory: simulate dead ticket & dead choosing
       const deadSess = "dead-lock-sess";
-      const deadLockFile = path.join(
+      const deadLockDir = path.join(
         procDir,
-        `v2.${Buffer.from(deadSess, "utf8").toString("hex")}.events.jsonl.lock`
+        `v2.${Buffer.from(deadSess, "utf8").toString("hex")}.events.jsonl.lock.d`
+      );
+      await mkdir(deadLockDir, { recursive: true });
+      await writeFile(
+        path.join(deadLockDir, "000000000001.999999.dead-ticket-uuid.ticket"),
+        JSON.stringify({ pid: 999_999, host: os.hostname(), token: "dead-ticket-uuid", createdAt: Date.now() }),
+        "utf8"
       );
       await writeFile(
-        deadLockFile,
-        JSON.stringify({ pid: 999_999, host: os.hostname(), token: "dead-token", createdAt: Date.now() }),
+        path.join(deadLockDir, "choosing.999998.dead-choosing-uuid"),
+        JSON.stringify({ pid: 999_998, host: os.hostname(), token: "dead-choosing-uuid", createdAt: Date.now() }),
         "utf8"
       );
       const recoveredEnv = await new JsonlEventStore(procDir, lockOpts).append({
@@ -331,6 +338,35 @@ test("P0-2: JsonlEventStore serializes concurrent multi-instance appends with ze
         model: "m",
       });
       assert.equal(recoveredEnv.seq, 1);
+
+      // Two real OS processes contending simultaneously over a dead-ticket directory MUST NEVER overlap
+      const raceLockPath = path.join(procDir, "bakery-race.lock");
+      const raceDir = `${raceLockPath}.d`;
+      await mkdir(raceDir, { recursive: true });
+      await writeFile(
+        path.join(raceDir, "000000000001.999997.dead-race-uuid.ticket"),
+        JSON.stringify({ pid: 999_997, host: os.hostname(), token: "dead-race-uuid", createdAt: Date.now() }),
+        "utf8"
+      );
+      const raceWorker = (id: string) => `
+        import { readFile, writeFile, unlink } from "node:fs/promises";
+        import { withCrossProcessFileLock } from ${JSON.stringify(fileLockMod)};
+        const lockPath = ${JSON.stringify(raceLockPath)};
+        const activeMarker = ${JSON.stringify(path.join(procDir, "active-holder"))};
+        const opts = ${JSON.stringify(lockOpts)};
+        await withCrossProcessFileLock(lockPath, "race-test", async () => {
+          let existing = null;
+          try { existing = await readFile(activeMarker, "utf8"); } catch {}
+          if (existing) throw new Error("OVERLAP_DETECTED with " + existing);
+          await writeFile(activeMarker, ${JSON.stringify(id)}, "utf8");
+          await new Promise((r) => setTimeout(r, 150));
+          await unlink(activeMarker);
+        }, opts);
+        console.log(${JSON.stringify(id)});
+      `;
+      const [w1, w2] = await Promise.all([runChild(raceWorker("W1")), runChild(raceWorker("W2"))]);
+      assert.equal(w1.code, 0, `W1 overlap/error: ${w1.stderr}`);
+      assert.equal(w2.code, 0, `W2 overlap/error: ${w2.stderr}`);
     } finally {
       await rm(procDir, { recursive: true, force: true });
     }
@@ -531,8 +567,82 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     );
     assert.equal(sameSessT1.replayed, false);
     assert.equal(sameSessT1.result.output, "tenant-1-receipt");
+    assert.equal(sameSessT1.checkpoint.completedEffects["shared-order-key"]?.output, "tenant-1-receipt");
     assert.equal(sameSessT2.replayed, false);
     assert.equal(sameSessT2.result.output, "tenant-2-receipt");
+    assert.equal(sameSessT2.checkpoint.completedEffects["shared-order-key"]?.output, "tenant-2-receipt");
+
+    // 6. Legacy `13b03e6` `v2.effect.<sha256(tenantId::key)>.json` "pending" record MUST still
+    //    enforce reconciliation (never silently skip!) AND reject cross-tenant delimiter collisions!
+    const legacyPendingHash = createHash("sha256").update("tenant-acme::refund-req:LEGACY-V2-PEND").digest("hex");
+    await writeFile(
+      path.join(dir, `v2.effect.${legacyPendingHash}.json`),
+      JSON.stringify({
+        tenantId: "tenant-acme",
+        idempotencyKey: "refund-req:LEGACY-V2-PEND",
+        sessionId: "sess-old",
+        status: "pending",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    let legacyV2Runs = 0;
+    await assert.rejects(
+      () =>
+        executeIdempotentEffect(
+          store,
+          cpA,
+          "refund-req:LEGACY-V2-PEND",
+          async () => {
+            legacyV2Runs++;
+            return { output: "SKIPPED_RECONCILE_BUG", isError: false };
+          },
+          { tenantId: "tenant-acme" }
+        ),
+      /unresolved "pending" intent/
+    );
+    assert.equal(legacyV2Runs, 0);
+
+    const migratedLegacy = await executeIdempotentEffect(
+      store,
+      cpB,
+      "refund-req:LEGACY-V2-PEND",
+      async () => {
+        legacyV2Runs++;
+        return { output: "SKIPPED_RECONCILE_BUG", isError: false };
+      },
+      {
+        tenantId: "tenant-acme",
+        reconcile: async () => ({ output: "adopted-from-v2-pending", isError: false }),
+      }
+    );
+    assert.equal(legacyV2Runs, 0);
+    assert.equal(migratedLegacy.reconciled, true);
+    assert.equal(migratedLegacy.result.output, "adopted-from-v2-pending");
+
+    // Delimiter-colliding legacy v2 file belonging to ("foo", "bar::legacy") MUST NOT match ("foo::bar", "legacy")
+    const legacyDelimHash = createHash("sha256").update("foo::bar::legacy").digest("hex");
+    await writeFile(
+      path.join(dir, `v2.effect.${legacyDelimHash}.json`),
+      JSON.stringify({
+        tenantId: "foo",
+        idempotencyKey: "bar::legacy",
+        sessionId: "sess-foo",
+        status: "succeeded",
+        result: { output: "foo-secret-receipt", isError: false },
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    const otherTenantOnLegacyHash = await executeIdempotentEffect(
+      store,
+      cpB,
+      "legacy",
+      async () => ({ output: "foo-bar-fresh", isError: false }),
+      { tenantId: "foo::bar" }
+    );
+    assert.equal(otherTenantOnLegacyHash.replayed, false);
+    assert.equal(otherTenantOnLegacyHash.result.output, "foo-bar-fresh");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

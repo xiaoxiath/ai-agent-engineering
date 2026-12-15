@@ -3,8 +3,11 @@
  *
  * Delivery semantics (precise distributed-systems contract):
  * - Deduplicates across sessions and concurrent instances within an injective `(tenantId, idempotencyKey)`
- *   scope using a cross-process locked directory ledger (`file-lock.ts`: heartbeat lease renewal +
- *   owner PID liveness check + race-free dead-lock reclamation) and atomic temp-file + fsync + rename writes.
+ *   scope using a race-free POSIX Lamport Bakery cross-process lock (`file-lock.ts`) and atomic
+ *   temp-file + fsync + rename writes.
+ * - Canonical `v3.effect.<sha256(JSON.stringify([tenantId, key]))>.json` records stay mathematically
+ *   disjoint across tenants while transparently migrating/reconciling legacy `v2.effect` records
+ *   (strictly verifying `tenantId` and `idempotencyKey` equality before adopting).
  * - Distinguishes `"pending"` (intent written before external call), `"succeeded"` (replayable),
  *   and transient failed attempts (`isError: true` is NOT permanently cached so retries can succeed).
  * - Becomes **effectively-once end-to-end** ONLY when the downstream payment/API service also
@@ -50,6 +53,10 @@ function encodeEffectScopeKey(tenantId: string, idempotencyKey: string): string 
   return JSON.stringify([tenantId, idempotencyKey]);
 }
 
+function encodeLegacyV2ScopeKey(tenantId: string, idempotencyKey: string): string {
+  return `${tenantId}::${idempotencyKey}`;
+}
+
 export class FileCheckpointStore {
   private readonly dir: string;
   private readonly lockOptions: FileLockOptions;
@@ -74,12 +81,19 @@ export class FileCheckpointStore {
     return path.join(this.dir, `${encoded}.checkpoint.json`);
   }
 
-  private effectKeyHash(compositeKey: string): string {
-    return createHash("sha256").update(compositeKey).digest("hex");
+  private hashKey(raw: string): string {
+    return createHash("sha256").update(raw).digest("hex");
   }
 
-  private effectRecordPath(compositeKey: string): string {
-    return path.join(this.dir, `v2.effect.${this.effectKeyHash(compositeKey)}.json`);
+  private effectRecordPath(tenantId: string, idempotencyKey: string): string {
+    return path.join(this.dir, `v3.effect.${this.hashKey(encodeEffectScopeKey(tenantId, idempotencyKey))}.json`);
+  }
+
+  private legacyV2EffectRecordPath(tenantId: string, idempotencyKey: string): string {
+    return path.join(
+      this.dir,
+      `v2.effect.${this.hashKey(encodeLegacyV2ScopeKey(tenantId, idempotencyKey))}.json`
+    );
   }
 
   private async atomicWriteJson(target: string, payload: unknown): Promise<void> {
@@ -124,29 +138,67 @@ export class FileCheckpointStore {
     }
   }
 
-  async loadEffectRecord(compositeKey: string): Promise<IdempotentEffectRecord | null> {
+  async loadEffectRecord(tenantId: string, idempotencyKey: string): Promise<IdempotentEffectRecord | null> {
     try {
-      const raw = await readFile(this.effectRecordPath(compositeKey), "utf8");
-      return JSON.parse(raw) as IdempotentEffectRecord;
+      const raw = await readFile(this.effectRecordPath(tenantId, idempotencyKey), "utf8");
+      const parsed = JSON.parse(raw) as IdempotentEffectRecord;
+      if (parsed.tenantId !== tenantId || parsed.idempotencyKey !== idempotencyKey) {
+        throw new Error(
+          `Idempotent effect ledger hash collision detected for tenant="${tenantId}", key="${idempotencyKey}"`
+        );
+      }
+      return parsed;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+
+    // Verified backward-compatible fallback for legacy `v2.effect.<sha256(tenantId::key)>.json` files:
+    // ONLY adopt if `tenantId` AND `idempotencyKey` match verbatim (prevents delimiter collisions!).
+    try {
+      const legacyRaw = await readFile(this.legacyV2EffectRecordPath(tenantId, idempotencyKey), "utf8");
+      const parsed = JSON.parse(legacyRaw) as IdempotentEffectRecord;
+      return parsed.tenantId === tenantId && parsed.idempotencyKey === idempotencyKey ? parsed : null;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
   }
 
-  async saveEffectRecord(compositeKey: string, record: IdempotentEffectRecord): Promise<void> {
-    await this.atomicWriteJson(this.effectRecordPath(compositeKey), record);
+  private async removeVerifiedLegacyV2Effect(tenantId: string, idempotencyKey: string): Promise<void> {
+    const legacyPath = this.legacyV2EffectRecordPath(tenantId, idempotencyKey);
+    try {
+      const raw = await readFile(legacyPath, "utf8");
+      const parsed = JSON.parse(raw) as IdempotentEffectRecord;
+      if (parsed.tenantId === tenantId && parsed.idempotencyKey === idempotencyKey) {
+        await unlink(legacyPath).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== "ENOENT") throw err;
+        });
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
 
-  async deleteEffectRecord(compositeKey: string): Promise<void> {
-    await unlink(this.effectRecordPath(compositeKey)).catch((err: NodeJS.ErrnoException) => {
+  async saveEffectRecord(
+    tenantId: string,
+    idempotencyKey: string,
+    record: IdempotentEffectRecord
+  ): Promise<void> {
+    await this.atomicWriteJson(this.effectRecordPath(tenantId, idempotencyKey), record);
+    await this.removeVerifiedLegacyV2Effect(tenantId, idempotencyKey);
+  }
+
+  async deleteEffectRecord(tenantId: string, idempotencyKey: string): Promise<void> {
+    await unlink(this.effectRecordPath(tenantId, idempotencyKey)).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== "ENOENT") throw err;
     });
+    await this.removeVerifiedLegacyV2Effect(tenantId, idempotencyKey);
   }
 
-  async withEffectLock<T>(compositeKey: string, fn: () => Promise<T>): Promise<T> {
-    const lockPath = path.join(this.dir, `v2.effect.${this.effectKeyHash(compositeKey)}.lock`);
-    return withCrossProcessFileLock(lockPath, compositeKey, fn, this.lockOptions);
+  async withEffectLock<T>(tenantId: string, idempotencyKey: string, fn: () => Promise<T>): Promise<T> {
+    const scopeKey = encodeEffectScopeKey(tenantId, idempotencyKey);
+    const lockPath = path.join(this.dir, `v3.effect.${this.hashKey(scopeKey)}.lock`);
+    return withCrossProcessFileLock(lockPath, scopeKey, fn, this.lockOptions);
   }
 
   /** Serializes read-modify-write updates to a single session checkpoint file across processes. */
@@ -163,13 +215,16 @@ export class FileCheckpointStore {
       `session:${fallbackCheckpoint.sessionId}`,
       async () => {
         const latest = (await this.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-        const existingOwner = latest.effectTenants?.[idempotencyKey] ?? latest.tenantId ?? "default";
-        const canMirror =
-          latest.completedEffects[idempotencyKey] === undefined || existingOwner === tenantId;
-        if (!canMirror) {
-          // Do not overwrite another tenant's mirrored receipt on a shared session checkpoint;
-          // each tenant's authoritative receipt lives in its own `v2.effect.<hash>.json` file.
-          return latest;
+        const checkpointTenant = latest.tenantId ?? "default";
+        if (checkpointTenant !== tenantId) {
+          // Never write into or leak another tenant's session-local `completedEffects` map;
+          // return a tenant-scoped view backed by this tenant's `v3.effect.<hash>.json` record.
+          return {
+            ...latest,
+            tenantId,
+            completedEffects: { [idempotencyKey]: result },
+            effectTenants: { [idempotencyKey]: tenantId },
+          };
         }
         const updated: SessionCheckpoint = {
           ...latest,
@@ -224,25 +279,16 @@ export async function executeIdempotentEffect(
   readonly checkpoint: SessionCheckpoint;
 }> {
   const tenantId = options.tenantId ?? "default";
-  const compositeKey = encodeEffectScopeKey(tenantId, idempotencyKey);
 
-  return store.withEffectLock(compositeKey, async () => {
-    const existingRecord = await store.loadEffectRecord(compositeKey);
-    if (
-      existingRecord &&
-      (existingRecord.tenantId !== tenantId || existingRecord.idempotencyKey !== idempotencyKey)
-    ) {
-      throw new Error(
-        `Idempotent effect ledger hash collision detected for tenant="${tenantId}", key="${idempotencyKey}"`
-      );
-    }
+  return store.withEffectLock(tenantId, idempotencyKey, async () => {
+    const existingRecord = await store.loadEffectRecord(tenantId, idempotencyKey);
 
     // 1. Check cross-session effect ledger first, then tenant-verified legacy checkpoint fallback.
     if (existingRecord?.status === "succeeded" && existingRecord.result) {
       const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-      const owner = latest.effectTenants?.[idempotencyKey] ?? latest.tenantId ?? "default";
+      const checkpointTenant = latest.tenantId ?? "default";
       const synced =
-        latest.completedEffects[idempotencyKey] !== undefined && owner === tenantId
+        checkpointTenant === tenantId && latest.completedEffects[idempotencyKey] !== undefined
           ? latest
           : await store.recordCompletedEffectOnSession(
               fallbackCheckpoint,
@@ -277,7 +323,7 @@ export async function executeIdempotentEffect(
             `Reconciliation failed for pending idempotent effect "${idempotencyKey}": ${remoteReceipt.output}; keeping "pending" and refusing to re-execute.`
           );
         }
-        await store.saveEffectRecord(compositeKey, {
+        await store.saveEffectRecord(tenantId, idempotencyKey, {
           tenantId,
           idempotencyKey,
           sessionId: initialCp.sessionId,
@@ -299,7 +345,7 @@ export async function executeIdempotentEffect(
     // 3. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
     //    If `effectFn()` throws (e.g., crash or unknown network outcome), `"pending"` stays
     //    on disk so recovery must reconcile before retrying.
-    await store.saveEffectRecord(compositeKey, {
+    await store.saveEffectRecord(tenantId, idempotencyKey, {
       tenantId,
       idempotencyKey,
       sessionId: initialCp.sessionId,
@@ -312,14 +358,14 @@ export async function executeIdempotentEffect(
     // 4. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
     //    do NOT poison `completedEffects` so callers can safely retry!
     if (freshResult.isError) {
-      await store.deleteEffectRecord(compositeKey);
+      await store.deleteEffectRecord(tenantId, idempotencyKey);
       const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
       return { result: freshResult, replayed: false, checkpoint: latest };
     }
 
     // 5. Commit `"succeeded"` receipt to cross-session effect store AND session checkpoint
     //    under a short per-session lock so concurrent keys never clobber each other!
-    await store.saveEffectRecord(compositeKey, {
+    await store.saveEffectRecord(tenantId, idempotencyKey, {
       tenantId,
       idempotencyKey,
       sessionId: initialCp.sessionId,

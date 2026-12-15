@@ -46,7 +46,7 @@ npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch
 
 ## 本书包含什么
 
-- **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及**全新第 14 章《Agent 交互工程》**（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、6 类 Agent 交互方案与并发状态机）。
+- **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及**第 14 章《Agent 交互工程》**（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、6 类 Agent 交互方案与并发状态机）。
 - **45 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
 - **一手出处与可复验代码**：正文 31 段核心接口与契约摘录由 CI 逐字节核对源码与行号；146 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
 - **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **65 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。

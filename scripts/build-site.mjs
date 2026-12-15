@@ -1478,7 +1478,7 @@ ${renderTopbar("./", false)}
     </div>
   </section>
 
-  <section class="home-feature-grid" aria-label="v2.2 工程扩展入口">
+  <section class="home-feature-grid" aria-label="特色阅读与实验入口">
     <a class="home-feature-card" href="./labs/">
       <strong>零后端互动实验室 (/labs/) →</strong>
       <span>在浏览器里直接调参 KV Cache 与模型选型 Cost per Solved Task、验证 ACL 前置过滤与后置过滤差异、单步回放 Agent 执行轨迹。</span>
@@ -1488,7 +1488,7 @@ ${renderTopbar("./", false)}
       <span>面向国际读者的 8 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行、人机交互工程与上线检查清单。</span>
     </a>
     <a class="home-feature-card" href="./ch14/">
-      <strong>第 14 章：Agent 交互工程（v2.2 新增） →</strong>
+      <strong>第 14 章：Agent 交互工程 →</strong>
       <span>在场度 × 后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、6 类形态最佳实践与 <code>demo:interaction</code> 竞态状态机。</span>
     </a>
   </section>

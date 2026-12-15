@@ -157,7 +157,7 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
     title: "Chapter 14: Agent Interaction Engineering — From Chatboxes to Human-Agent Control Loops",
     description: "Presence × Consequence coordinate plane, Reversibility Exchange Law, 5-object IOM, 4 logical channels (incl. Out-of-Band SecretRef), and dual approval/takeover state machines.",
     bodyHtml: `
-      <div class="part-kicker">CHAPTER 14 · INTERACTION ENGINEERING (v2.2)</div>
+      <div class="part-kicker">CHAPTER 14 · INTERACTION ENGINEERING</div>
       <h1>From Chatboxes to Controllable Human-Agent Systems</h1>
       <p>Plain chat boxes fail production agents because blocking requests get buried in scrolling logs, one input box blurs <code>steer</code> / <code>interrupt</code> / <code>revoke_capability</code>, and missing reversibility triggers approval fatigue. Keep the three-layer formula intact and model human-agent interaction through <strong>five first-class Control Plane objects (IOM)</strong>:</p>
       <ol>

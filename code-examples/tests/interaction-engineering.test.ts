@@ -1361,4 +1361,58 @@ test("Regression P0-1/P0-2/P1/P2: Atomic shared execution claim, post-tool_call_
   });
   assert.equal(approvedExecCount, 1);
   assert.equal(approvedExecutedN, 8);
+
+  // Unconditional post-execute schema validation: precheck-only coercion ("7" -> 7) where execute
+  // returns bare { action: "allow" } MUST reject raw invalid "7" in BOTH single-call & multi-call batches!
+  for (const callCount of [1, 2] as const) {
+    let invalidExecuted = 0;
+    let turn = 0;
+    const res = await runAgentLoop([{ role: "user", content: "bad arg" }], {
+      sessionId: `s-precheck-only-${callCount}`,
+      model: "stub",
+      systemPrompt: "sys",
+      provider: {
+        name: "stub",
+        async generate() {
+          turn += 1;
+          if (turn === 1) {
+            return {
+              message: {
+                role: "assistant",
+                content: "",
+                toolCalls: Array.from({ length: callCount }, (_, idx) => ({
+                  id: `c-bad-${callCount}-${idx}`,
+                  name: "inc_op",
+                  arguments: { n: "7" },
+                })),
+              },
+              finishReason: "tool_calls",
+              usage: { inputTokens: 10, outputTokens: 5 },
+            };
+          }
+          return { message: { role: "assistant", content: "stopped" }, finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } };
+        },
+      },
+      tools: [
+        {
+          definition: incDef,
+          async execute() {
+            invalidExecuted += 1;
+            return { output: "should-not-run" };
+          },
+        },
+      ],
+      hooks: {
+        preToolUse({ toolCall, phase }) {
+          if (phase === "precheck") {
+            return { action: "allow", modifiedArgs: { n: Number(toolCall.arguments["n"]) } };
+          }
+          return { action: "allow" };
+        },
+      },
+    });
+    assert.equal(invalidExecuted, 0, `Invalid raw args MUST NOT execute (callCount=${callCount})`);
+    const invalidMsgs = res.messages.filter((m) => m.role === "tool" && m.isError && m.content.includes("[INVALID_ARGUMENTS]"));
+    assert.equal(invalidMsgs.length, callCount);
+  }
 });

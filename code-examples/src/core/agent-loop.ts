@@ -801,19 +801,17 @@ export async function runAgentLoop(
             effectiveCall = execDecision.modifiedArgs
               ? { ...item.rawCall, arguments: execDecision.modifiedArgs }
               : item.rawCall;
-            if (execDecision.modifiedArgs) {
-              const postModValidationError = validateToolArgs(registered.definition, effectiveCall.arguments);
-              if (postModValidationError) {
-                pushToolResult({
-                  role: "tool",
-                  toolCallId: effectiveCall.id,
-                  toolName: effectiveCall.name,
-                  content: `[INVALID_ARGUMENTS] ${postModValidationError}`,
-                  isError: true,
-                  provenance: "tool_output",
-                });
-                continue;
-              }
+            const postExecValidationError = validateToolArgs(registered.definition, effectiveCall.arguments);
+            if (postExecValidationError) {
+              pushToolResult({
+                role: "tool",
+                toolCallId: effectiveCall.id,
+                toolName: effectiveCall.name,
+                content: `[INVALID_ARGUMENTS] ${postExecValidationError}`,
+                isError: true,
+                provenance: "tool_output",
+              });
+              continue;
             }
           }
 

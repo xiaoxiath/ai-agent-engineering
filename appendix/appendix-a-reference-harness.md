@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、64 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
+本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、65 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -91,7 +91,7 @@ code-examples/
 │   │   └── ag-ui-stream.ts         # 第 13 章：AG-UI 1.0 SSE 适配器（STATE_SNAPSHOT 驱逐守卫 + 审批/硬拒绝分离 + (seq,frameIndex) 重放缓冲）
 │   ├── interaction/
 │   │   ├── contracts.ts            # 第 14 章：五大交互对象（IOM）与四条逻辑通道类型契约
-│   │   ├── interaction-controller.ts # 第 14 章：幂等命令队列、原子单胜者审批五段状态机、独立 OutOfBandSecretVault 与隐私状态投影
+│   │   ├── interaction-controller.ts # 第 14 章：幂等命令队列、原子单胜者审批四态生命周期（含 delivery_failed 分支）、执行前 Hook、独立 OutOfBandSecretVault 与隐私状态投影
 │   │   ├── resource-control.ts     # 第 14 章：共享浏览器/桌面共驾租约（epoch + draining 排空 + domRefVersion 失效）
 │   │   ├── ui-intent.ts            # 第 14 章：可移植 UiIntentPort（Headless Fail-Closed 与 JSONL RPC 适配器）
 │   │   └── attention-and-artifact.ts # 第 14 章：渐进披露底线、多会话注意力收件箱、带版本 Canvas 冲突检测与非阻塞展示通道
@@ -110,7 +110,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 12 个测试文件，共 64 项单元、契约、交互竞态、合规、基准与端到端测试
+└── tests/                          # 12 个测试文件，共 65 项单元、契约、交互竞态、合规、基准与端到端测试
 ```
 
 ---
@@ -124,7 +124,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 64 项自动化测试
+# 2. 编译并执行全部 65 项自动化测试
 npm test
 
 # 3. 运行 12 项 Fail-Closed 合规测试套件与 20 题对比评测集
@@ -146,7 +146,7 @@ OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.00
 ```
 
-在 Node.js `v24.12.0` 下实测 **64/64 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
+在 Node.js `v24.12.0` 下实测 **65/65 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（核心函数 44 行直读循环）
 - `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleBrowserClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`

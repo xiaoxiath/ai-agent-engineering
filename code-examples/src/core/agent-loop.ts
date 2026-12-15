@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { truncateToolOutput, validateToolArgs } from "../tools/registry.js";
 import { EventBus } from "./events.js";
-import type { HarnessHooks } from "./hooks.js";
+import type { HarnessHooks, PreToolDecision } from "./hooks.js";
 import type { SteeringQueue } from "./steering-queue.js";
 import type {
   AgentRunResult,
@@ -541,11 +541,11 @@ export async function runAgentLoop(
         repeatCount = 1;
       }
 
-      // Phase A: Pre-authorize all tool calls in this batch BEFORE running any side effects
-      // so `interrupted_for_approval` leaves zero partial side effects within the batch.
-      // For multi-call batches, Phase A runs in `phase: "precheck"` (does not consume single-use
-      // approval grants), and Phase B re-evaluates `phase: "execute"` right before each call
-      // against live updated `messages` so intra-batch taint (e.g. read_crm -> send_email) is caught.
+      // Phase A: Pre-authorize all tool calls in this batch with `phase: "precheck"` BEFORE
+      // running any side effects or emitting `tool_call_started` (never consumes single-use grants).
+      // Phase B then performs the final `phase: "execute"` authorization/claim right after the
+      // last async wait (`tool_call_started`) and immediately before `registered.execute()` so
+      // mid-flight revocation, cancellation, expiry, or concurrent retries cannot slip through.
       const isMultiCallBatch = toolCalls.length > 1;
       const prepared: Array<
         | { readonly kind: "execute"; readonly call: ToolCall }
@@ -564,7 +564,7 @@ export async function runAgentLoop(
               step,
               toolCall: call,
               messages,
-              phase: isMultiCallBatch ? "precheck" : "execute",
+              phase: "precheck",
             });
             if (config.signal?.aborted) {
               pairAllRemainingAsAborted("[ABORTED] Operation aborted during tool pre-authorization.");
@@ -633,55 +633,55 @@ export async function runAgentLoop(
 
           let effectiveCall = item.call;
           if (isMultiCallBatch && config.hooks?.preToolUse) {
-            const liveDecision = await config.hooks.preToolUse({
+            const preDecision = await config.hooks.preToolUse({
               sessionId,
               step,
               toolCall: effectiveCall,
               messages,
-              phase: "execute",
+              phase: "precheck",
             });
             if (config.signal?.aborted) {
               pairAllRemainingAsAborted("[ABORTED] Operation aborted during tool authorization.");
               return finish("aborted", "", "Run aborted during tool authorization");
             }
-            if (liveDecision.action === "ask_human") {
+            if (preDecision.action === "ask_human") {
               await safeEmit({
                 type: "tool_call_blocked",
                 sessionId,
                 step,
                 timestamp: Date.now(),
                 toolCall: effectiveCall,
-                reason: liveDecision.reason,
+                reason: preDecision.reason,
                 requiresApproval: true,
               });
               if (config.signal?.aborted) {
                 pairAllRemainingAsAborted("[ABORTED] Operation aborted during approval block.");
                 return finish("aborted", "", "Run aborted during approval block");
               }
-              return finish("interrupted_for_approval", "", liveDecision.reason);
+              return finish("interrupted_for_approval", "", preDecision.reason);
             }
-            if (liveDecision.action === "deny") {
+            if (preDecision.action === "deny") {
               await safeEmit({
                 type: "tool_call_blocked",
                 sessionId,
                 step,
                 timestamp: Date.now(),
                 toolCall: effectiveCall,
-                reason: liveDecision.reason,
+                reason: preDecision.reason,
                 requiresApproval: false,
               });
               pushToolResult({
                 role: "tool",
                 toolCallId: effectiveCall.id,
                 toolName: effectiveCall.name,
-                content: `[POLICY_DENIED] ${liveDecision.reason}`,
+                content: `[POLICY_DENIED] ${preDecision.reason}`,
                 isError: true,
                 provenance: "tool_output",
               });
               continue;
             }
-            if (liveDecision.modifiedArgs) {
-              effectiveCall = { ...effectiveCall, arguments: liveDecision.modifiedArgs };
+            if (preDecision.modifiedArgs) {
+              effectiveCall = { ...effectiveCall, arguments: preDecision.modifiedArgs };
             }
           }
           if (effectiveCall.rawArgumentsError) {
@@ -734,6 +734,80 @@ export async function runAgentLoop(
           if (config.signal?.aborted) {
             pairAllRemainingAsAborted("[ABORTED] Operation aborted before tool execution.");
             return finish("aborted", "", "Run aborted before tool execution");
+          }
+
+          // Final execution-boundary authorization & single-use grant claim AFTER the last async
+          // wait (`tool_call_started`) and synchronously before `registered.execute()` when hooks are sync.
+          if (config.hooks?.preToolUse) {
+            const maybeDecision = config.hooks.preToolUse({
+              sessionId,
+              step,
+              toolCall: effectiveCall,
+              messages,
+              phase: "execute",
+            });
+            const execDecision: PreToolDecision =
+              maybeDecision !== null &&
+              typeof maybeDecision === "object" &&
+              "then" in maybeDecision &&
+              typeof (maybeDecision as { then?: unknown }).then === "function"
+                ? await maybeDecision
+                : (maybeDecision as PreToolDecision);
+            if (config.signal?.aborted) {
+              pairAllRemainingAsAborted("[ABORTED] Operation aborted during tool authorization.");
+              return finish("aborted", "", "Run aborted during tool authorization");
+            }
+            if (execDecision.action === "ask_human") {
+              await safeEmit({
+                type: "tool_call_blocked",
+                sessionId,
+                step,
+                timestamp: Date.now(),
+                toolCall: effectiveCall,
+                reason: execDecision.reason,
+                requiresApproval: true,
+              });
+              if (config.signal?.aborted) {
+                pairAllRemainingAsAborted("[ABORTED] Operation aborted during approval block.");
+                return finish("aborted", "", "Run aborted during approval block");
+              }
+              return finish("interrupted_for_approval", "", execDecision.reason);
+            }
+            if (execDecision.action === "deny") {
+              await safeEmit({
+                type: "tool_call_blocked",
+                sessionId,
+                step,
+                timestamp: Date.now(),
+                toolCall: effectiveCall,
+                reason: execDecision.reason,
+                requiresApproval: false,
+              });
+              pushToolResult({
+                role: "tool",
+                toolCallId: effectiveCall.id,
+                toolName: effectiveCall.name,
+                content: `[POLICY_DENIED] ${execDecision.reason}`,
+                isError: true,
+                provenance: "tool_output",
+              });
+              continue;
+            }
+            if (execDecision.modifiedArgs) {
+              effectiveCall = { ...effectiveCall, arguments: execDecision.modifiedArgs };
+              const postModValidationError = validateToolArgs(registered.definition, effectiveCall.arguments);
+              if (postModValidationError) {
+                pushToolResult({
+                  role: "tool",
+                  toolCallId: effectiveCall.id,
+                  toolName: effectiveCall.name,
+                  content: `[INVALID_ARGUMENTS] ${postModValidationError}`,
+                  isError: true,
+                  provenance: "tool_output",
+                });
+                continue;
+              }
+            }
           }
 
           const startedAt = Date.now();

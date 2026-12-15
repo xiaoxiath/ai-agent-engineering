@@ -42,9 +42,9 @@ function deepFreeze<T>(value: T): T {
 }
 
 function sanitizeSingleLineSummary(text: string, fallback: string): string {
-  const firstLine = text.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
-  // Strip ASCII C0 control chars & DEL so terminal/notification titles never execute escapes or bells.
-  const cleaned = firstLine.replace(/[\x00-\x1f\x7f]/g, "").trim();
+  const firstLine = text.split(/[\r\n\u0085\u2028\u2029]/, 1)[0] ?? "";
+  // Strip ALL Unicode control characters (ASCII C0, DEL, and C1 such as U+0085/U+009B).
+  const cleaned = firstLine.replace(/\p{Cc}/gu, "").trim();
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
@@ -278,6 +278,8 @@ interface TrackedGrant {
   readonly grant: ApprovalGrant;
   revoked: boolean;
   suspendedForDelivery: boolean;
+  /** Atomic in-flight execution claim so two hooks/loops can NEVER execute one approval twice. */
+  claimedForExecution: boolean;
   consumed: boolean;
 }
 
@@ -303,6 +305,7 @@ export class InteractionRequestStore {
   private readonly trackedGrants = new Map<string, TrackedGrant>();
   private readonly events: InteractionFactEvent[] = [];
   private readonly revokedCapabilities = new Set<string>();
+  private readonly cancelledRuns = new Set<string>();
   private readonly secretVault = new OutOfBandSecretVault();
   private seq = 0;
 
@@ -361,8 +364,9 @@ export class InteractionRequestStore {
   }
 
   /**
-   * Checks whether an approved grant is still valid immediately before tool execution
-   * (enforcing post-approval capability revocation, run cancellation, delivery failure, and expiry).
+   * Checks whether an approved grant is still eligible to START execution
+   * (enforcing post-approval capability revocation, run cancellation, delivery failure,
+   * expiry, and single-winner execution claim).
    */
   canExecuteApprovedGrant(requestId: string, now: number): boolean {
     assertFiniteTimestamp(now, "now");
@@ -370,9 +374,23 @@ export class InteractionRequestStore {
     const tracked = this.trackedGrants.get(requestId);
     if (!req || req.kind !== "approval" || !tracked) return false;
     if (req.status !== "delivered") return false;
-    if (tracked.revoked || tracked.suspendedForDelivery || tracked.consumed) return false;
+    if (this.cancelledRuns.has(req.runId)) return false;
+    if (tracked.revoked || tracked.suspendedForDelivery || tracked.claimedForExecution || tracked.consumed) {
+      return false;
+    }
     if (now > tracked.expiresAt) return false;
     if (this.isCapabilityRevoked(req.sessionId, req.toolName)) return false;
+    return true;
+  }
+
+  /**
+   * Atomically claims an approved grant for execution in the shared control-plane store.
+   * Only ONE caller across all hooks/loops can win; subsequent attempts fail closed immediately.
+   */
+  claimApprovedGrantForExecution(requestId: string, now: number): boolean {
+    if (!this.canExecuteApprovedGrant(requestId, now)) return false;
+    const tracked = this.trackedGrants.get(requestId)!;
+    tracked.claimedForExecution = true;
     return true;
   }
 
@@ -844,7 +862,9 @@ export class InteractionRequestStore {
       const grantStillUsable =
         dup.accepted &&
         tracked !== undefined &&
+        !this.cancelledRuns.has(tracked.runId) &&
         !tracked.revoked &&
+        !tracked.claimedForExecution &&
         !tracked.consumed &&
         params.now <= tracked.expiresAt &&
         !this.isCapabilityRevoked(tracked.sessionId, tracked.toolName);
@@ -923,6 +943,7 @@ export class InteractionRequestStore {
       grant,
       revoked: false,
       suspendedForDelivery: false,
+      claimedForExecution: false,
       consumed: false,
     });
     this.emit("request_answered", req.sessionId, params.now, {
@@ -960,6 +981,9 @@ export class InteractionRequestStore {
       throw new Error(`Secret request ${requestId} was purged after delivery failure and cannot be redelivered`);
     }
     if (delivered) {
+      if (this.cancelledRuns.has(req.runId)) {
+        throw new Error(`Cannot deliver request ${requestId}: run "${req.runId}" was cancelled`);
+      }
       if (now > req.expiresAt) {
         const tracked = this.trackedGrants.get(requestId);
         if (tracked) tracked.revoked = true;
@@ -1007,12 +1031,21 @@ export class InteractionRequestStore {
     if (!req || req.kind !== "approval") {
       throw new Error(`Only approval requests can transition to executed (got ${req?.kind ?? "missing"})`);
     }
-    if (!this.canExecuteApprovedGrant(requestId, now)) {
+    const tracked = this.trackedGrants.get(requestId);
+    if (!tracked || tracked.consumed) {
+      throw new Error(`Approval request ${requestId} has no unconsumed grant`);
+    }
+    if (tracked.claimedForExecution) {
+      // Execution was legitimately claimed before any post-start events; require delivered status only.
+      if (req.status !== "delivered") {
+        throw new Error(`Approval request ${requestId} is not executable (status=${req.status})`);
+      }
+    } else if (!this.canExecuteApprovedGrant(requestId, now)) {
       throw new Error(
         `Approval request ${requestId} is not executable (status=${req.status}, expired=${now > req.expiresAt}, revoked=${this.isCapabilityRevoked(req.sessionId, req.toolName)})`
       );
     }
-    const tracked = this.trackedGrants.get(requestId)!;
+    tracked.claimedForExecution = true;
     tracked.consumed = true;
     const next: ApprovalInteractionRequest = deepFreeze({ ...req, status: "executed" });
     this.requests.set(requestId, next);
@@ -1022,6 +1055,7 @@ export class InteractionRequestStore {
 
   cancelByRun(runId: string, now: number): number {
     assertFiniteTimestamp(now, "now");
+    this.cancelledRuns.add(runId);
     this.secretVault.purgeExpired(now);
     let cancelled = 0;
     for (const [id, req] of this.requests.entries()) {
@@ -1215,17 +1249,21 @@ export function createInteractionExecutionHook(
       const approvalReq = store.findLatestApprovalByCallId(ctx.sessionId, ctx.toolCall.id);
       if (approvalReq) {
         const now = nowFn();
-        if (!store.canExecuteApprovedGrant(approvalReq.id, now)) {
-          return {
-            action: "deny",
-            reason: `Approval request "${approvalReq.id}" is not executable (status=${approvalReq.status})`,
-          };
-        }
         const liveArgsHash = fingerprintToolInvocation(ctx.toolCall.name, ctx.toolCall.arguments);
         if (liveArgsHash !== approvalReq.argsHash) {
           return {
             action: "deny",
             reason: `Tool invocation arguments diverged from approved snapshot for "${approvalReq.id}"`,
+          };
+        }
+        const ok =
+          ctx.phase === "precheck"
+            ? store.canExecuteApprovedGrant(approvalReq.id, now)
+            : store.claimApprovedGrantForExecution(approvalReq.id, now);
+        if (!ok) {
+          return {
+            action: "deny",
+            reason: `Approval request "${approvalReq.id}" is not executable (status=${approvalReq.status})`,
           };
         }
       }

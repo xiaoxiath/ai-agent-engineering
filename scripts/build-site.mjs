@@ -4,7 +4,7 @@
  *
  * Outputs `site-dist/` (guarded by `.aae-site-build` marker and atomic staging swap) with:
  *   - Landing page (`index.html`) with live build-time stats & 3-layer SVG visual
- *   - 21 clean routes (`preface/`, `ch01/`..`ch16/`, `appendix-a/`..`appendix-d/`) + `en/` + `labs/` + `404.html`
+ *   - 22 zh routes (`preface/`, `ch01/`..`ch16/`, `appendix-a/`..`appendix-e/`) + `en/` + `labs/` + `404.html`
  *   - Zero-FOUC Light / Dark mode toggle (head-initialized)
  *   - Responsive mobile topbar + drawer + right sticky scroll-spy outline
  *   - Section-level full-text search (`Cmd/Ctrl + K` or `/`) preserving `_` identifiers,

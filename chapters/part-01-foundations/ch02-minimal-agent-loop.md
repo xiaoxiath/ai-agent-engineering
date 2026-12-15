@@ -54,7 +54,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 拿到模型响应后，主循环先按 5 分钟 / 1 小时缓存写入 TTL 分开记账 `totalUsage`，并把助手消息写入 `messages`（哪怕同时撞上取消，花出去的 Token 也要老实入账）。在真正调用任何工具前，还得绕开两块极其阴险的暗礁：
 
-1. **半截参数被「好心」补全**：模型输出工具参数时撞上 `maxTokens` 截断（`finishReason === "length"`），不少流式 JSON 兜底解析器会自动帮它补个右括号——语法居然合法，Schema 居然能过，但内容只写了一半，拿去写文件或发命令直接出大事。
+1. **半截参数被「好心」补全**：模型输出工具参数时撞上 `maxTokens` 截断（`finishReason === "length"`），不少流式 JSON 兜底解析器可能自动帮它补全闭合括号——语法居然合法，Schema 居然能过，但内容只写了一半，拿去写文件或发命令直接出大事。
 2. **安全截停却夹带半成品工具调用**：模型触发 `finishReason === "content_filter"` 或上游 `"error"` 时，部分兼容网关还是会把缓冲里的半截 `tool_calls` 原样带回来。
 
 因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 里的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`）在落刀前对这两类异常批次一律**零执行拦截**——`length` 回填 `[TRUNCATED_TOOL_CALL]` 让模型重新说完整，`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接熔断报 `"error"`（完整复现见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)）：
@@ -229,30 +229,32 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | `postToolUse` | 工具执行完成后（`toolCall`, `result`, `durationMs`） | 返回变换后的 `ToolResult` | 大输出落盘回填 `offloadedPath`、凭据脱敏、写入 `provenance` 污点标签、自动附加测试诊断 |
 | `onTurnEnd` | 助手给出无工具调用的 `stop` 回复时（含 `stopHookActive` 防环标志） | `TurnEndDecision`：`end` 或 `continue`（可附 `injectMessage`） | Stop Hook 自校验循环（防过早交差）、基于 `stopHookActive` 限制最大自检续跑次数 |
 
-生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制 + 自检 Stop Hook」）。[hooks.ts](../../code-examples/src/core/hooks.ts)（`L77–L126`）中的 `composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义：
+生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制 + 自检 Stop Hook」）。[hooks.ts](../../code-examples/src/core/hooks.ts)（`L81–L155`）中的 `composeHooks` 按注册顺序将它们串联成管道（当所有钩子均为同步实现时保持零异步微任务开销，避免执行边界产生额外竞态窗口），其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义：
 
 ```ts
-// code-examples/src/core/hooks.ts (L79-L95)
-    async preToolUse(ctx) {
-      let currentArgs = ctx.toolCall.arguments;
-      for (const h of hookList) {
+// code-examples/src/core/hooks.ts (L106-L124)
+      for (let i = 0; i < hookList.length; i += 1) {
+        const h = hookList[i]!;
         if (!h.preToolUse) continue;
-        const decision = await h.preToolUse({
+        const result = h.preToolUse({
           ...ctx,
           toolCall: { ...ctx.toolCall, arguments: currentArgs },
         });
-        if (decision.action !== "allow") {
-          return decision;
+        if (isPromiseLike(result)) {
+          return continueAsync(i, result);
         }
-        if (decision.modifiedArgs) {
-          currentArgs = decision.modifiedArgs;
+        if (result.action !== "allow") {
+          return result;
+        }
+        if (result.modifiedArgs) {
+          currentArgs = result.modifiedArgs;
         }
       }
       return { action: "allow", modifiedArgs: currentArgs };
     },
 ```
 
-这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（`L97–L104`）会按注册顺序串联转换 `ToolResult`（用于落盘、脱敏与污点标注），`beforeModelCall`（`L106–L115`）遵循短路原则，而 `onTurnEnd`（`L117–L124`）则只要任一钩子请求 `"continue"` 便阻止过早停机。
+这就是**拒绝优先短路（Fail-Closed Short-Circuit）**：只要链路上任意一个钩子返回 `deny` 或 `ask_human`，组合器立刻中止并返回该拦截裁决，后续钩子没有任何机会将其覆盖为放行。同一文件里紧随其后的 `postToolUse`（`L126–L133`）会按注册顺序串联转换 `ToolResult`（用于落盘、脱敏与污点标注），`beforeModelCall`（`L135–L144`）遵循短路原则，而 `onTurnEnd`（`L146–L153`）则只要任一钩子请求 `"continue"` 便阻止过早停机。
 
 **`composeHooks` 的顺序陷阱与失效边界**：`preToolUse` 允许前一个钩子通过 `modifiedArgs` 改写参数并传给下一个钩子。**工程经验**：务必将**参数规范化/路径解析钩子**注册在**安全策略校验钩子**之前；如果反过来让安全钩子先检查、改写钩子后运行，就会制造出经典的 TOCTOU（检查时与使用时不一致）绕过漏洞——安全策略批准了旧参数，工具最终执行的却是被后续钩子改写过的新参数。
 

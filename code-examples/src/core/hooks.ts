@@ -73,22 +73,51 @@ export interface HarnessHooks {
   }): Promise<TurnEndDecision> | TurnEndDecision;
 }
 
-/** Composes multiple hook implementations in registration order. */
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return value !== null && (typeof value === "object" || typeof value === "function") && "then" in value && typeof (value as { then?: unknown }).then === "function";
+}
+
+/** Composes multiple hook implementations in registration order (stays synchronous when all hooks are sync). */
 export function composeHooks(...hookList: readonly HarnessHooks[]): HarnessHooks {
   return {
-    async preToolUse(ctx) {
+    preToolUse(ctx): Promise<PreToolDecision> | PreToolDecision {
       let currentArgs = ctx.toolCall.arguments;
-      for (const h of hookList) {
+
+      const continueAsync = async (
+        startIndex: number,
+        pendingDecision: Promise<PreToolDecision>
+      ): Promise<PreToolDecision> => {
+        const firstDecision = await pendingDecision;
+        if (firstDecision.action !== "allow") return firstDecision;
+        if (firstDecision.modifiedArgs) currentArgs = firstDecision.modifiedArgs;
+        for (let i = startIndex + 1; i < hookList.length; i += 1) {
+          const h = hookList[i]!;
+          if (!h.preToolUse) continue;
+          const decision = await h.preToolUse({
+            ...ctx,
+            toolCall: { ...ctx.toolCall, arguments: currentArgs },
+          });
+          if (decision.action !== "allow") return decision;
+          if (decision.modifiedArgs) currentArgs = decision.modifiedArgs;
+        }
+        return { action: "allow", modifiedArgs: currentArgs };
+      };
+
+      for (let i = 0; i < hookList.length; i += 1) {
+        const h = hookList[i]!;
         if (!h.preToolUse) continue;
-        const decision = await h.preToolUse({
+        const result = h.preToolUse({
           ...ctx,
           toolCall: { ...ctx.toolCall, arguments: currentArgs },
         });
-        if (decision.action !== "allow") {
-          return decision;
+        if (isPromiseLike(result)) {
+          return continueAsync(i, result);
         }
-        if (decision.modifiedArgs) {
-          currentArgs = decision.modifiedArgs;
+        if (result.action !== "allow") {
+          return result;
+        }
+        if (result.modifiedArgs) {
+          currentArgs = result.modifiedArgs;
         }
       }
       return { action: "allow", modifiedArgs: currentArgs };

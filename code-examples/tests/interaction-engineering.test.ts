@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runAgentLoop } from "../src/core/agent-loop.js";
+import { EventBus } from "../src/core/events.js";
 import { composeHooks } from "../src/core/hooks.js";
 import type { ModelProvider, RegisteredTool } from "../src/core/types.js";
 import { createPolicyHook } from "../src/security/policy-engine.js";
@@ -538,6 +539,16 @@ test("H10-H12: SharedResourceControl blocks BOTH old and new owners during drain
     (err: unknown) => err instanceof StaleControlEpochError
   );
 
+  // Sequential (non-queued) handoff behavior check: commenting out take()'s epoch bump MUST fail here!
+  const seqCtrl = new SharedResourceControl("browser-tab-seq");
+  const seqLease = seqCtrl.captureAgentLease();
+  await seqCtrl.take("human");
+  const seqReleased = await seqCtrl.releaseToAgent();
+  await assert.rejects(
+    () => seqCtrl.runGuarded("agent", seqLease.epoch, async () => "stale seq click", seqReleased.domRefVersion),
+    (err: unknown) => err instanceof StaleControlEpochError
+  );
+
   // H12: Pre-takeover DOM ref OR omitted domRefVersion rejected; unified take("agent") also bumps domRefVersion
   await assert.rejects(
     () => ctrl.runGuarded("agent", afterRelease.epoch, async () => "old ref click", lease1.domRefVersion),
@@ -926,4 +937,301 @@ test("H16-H18: Disclosure levels & pending floor, inbox undo/upsert invariants, 
   assert.equal(demo.headlessConfirmDefault, false);
   assert.equal(demo.snoozedThreadWokeUp, true);
   assert.equal(demo.finalApprovalStatus, "executed");
+});
+
+test("Regression P0-1/P0-2/P1/P2: Atomic shared execution claim, post-tool_call_started revocation/cancel/expiry guard, run cancellation delivery lock, C1 strip & RPC close on throw", async () => {
+  // P0-1: Two independent hook/loop instances using the same approval + duplicate retry MUST execute tool ONCE!
+  const store1 = new InteractionRequestStore();
+  const ap1 = store1.createApproval({
+    id: "ap-atomic-1",
+    sessionId: "s-p01",
+    runId: "r-p01",
+    title: "Atomic refund",
+    callId: "call-p01",
+    toolName: "refund",
+    arguments: { amount: 100 },
+    expectedStateHash: "st-1",
+    irreversible: true,
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 60_000,
+  });
+  const firstApprove = store1.approve({
+    commandId: "cmd-p01",
+    requestId: ap1.id,
+    scope: "once",
+    expectedArgsHash: ap1.argsHash,
+    liveStateHash: "st-1",
+    trustedActorId: "alice",
+    now: 1100,
+  });
+  const retryApprove = store1.approve({
+    commandId: "cmd-p01",
+    requestId: ap1.id,
+    scope: "once",
+    expectedArgsHash: ap1.argsHash,
+    liveStateHash: "st-1",
+    trustedActorId: "alice",
+    now: 1150,
+  });
+  store1.recordDeliveryOutcome(ap1.id, true, 1200);
+
+  let releaseTool!: () => void;
+  let startedExecutions = 0;
+  const refundTool: RegisteredTool = {
+    definition: {
+      name: "refund",
+      description: "Refund",
+      sideEffect: "irreversible",
+      parameters: { type: "object", properties: { amount: { type: "number", description: "Amount" } } },
+    },
+    async execute() {
+      startedExecutions += 1;
+      await new Promise<void>((res) => {
+        releaseTool = res;
+      });
+      return { output: "refunded" };
+    },
+  };
+  const makeSingleCallProvider = (): ModelProvider => {
+    let t = 0;
+    return {
+      name: "stub",
+      async generate() {
+        t += 1;
+        if (t === 1) {
+          return {
+            message: {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: "call-p01", name: "refund", arguments: { amount: 100 } }],
+            },
+            finishReason: "tool_calls",
+            usage: { inputTokens: 10, outputTokens: 5 },
+          };
+        }
+        return {
+          message: { role: "assistant", content: "done" },
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      },
+    };
+  };
+
+  const loop1Promise = runAgentLoop([{ role: "user", content: "refund" }], {
+    sessionId: "s-p01",
+    model: "stub",
+    systemPrompt: "sys",
+    provider: makeSingleCallProvider(),
+    tools: [refundTool],
+    hooks: composeHooks(
+      createInteractionExecutionHook(store1, { now: () => 1300 }),
+      createPolicyHook({
+        toolDefinitions: [refundTool.definition],
+        approvalGrants: [firstApprove.grant!],
+        now: () => 1300,
+        getStateHash: () => "st-1",
+      })
+    ),
+  });
+  // Wait for loop1 to enter refundTool.execute (in-flight, before markExecuted)
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(startedExecutions, 1);
+
+  // Second independent loop with its own PolicyHook using the retry grant MUST be denied!
+  const loop2Res = await runAgentLoop([{ role: "user", content: "refund again" }], {
+    sessionId: "s-p01",
+    model: "stub",
+    systemPrompt: "sys",
+    provider: makeSingleCallProvider(),
+    tools: [refundTool],
+    hooks: composeHooks(
+      createInteractionExecutionHook(store1, { now: () => 1350 }),
+      createPolicyHook({
+        toolDefinitions: [refundTool.definition],
+        approvalGrants: [retryApprove.grant!],
+        now: () => 1350,
+        getStateHash: () => "st-1",
+      })
+    ),
+  });
+  assert.equal(startedExecutions, 1);
+  assert.ok(loop2Res.messages.some((m) => m.role === "tool" && m.isError && m.content.includes("[POLICY_DENIED]")));
+  releaseTool();
+  await loop1Promise;
+  const doneRec = store1.markExecuted(ap1.id, 1400, "RCPT-P01");
+  assert.equal(doneRec.status, "executed");
+
+  // P0-2: Revocation / cancelByRun / expiry occurring INSIDE async tool_call_started listener MUST result in 0 executions!
+  for (const mode of ["revoke", "cancel", "expire"] as const) {
+    const store2 = new InteractionRequestStore();
+    let clock = 5000;
+    const ap2 = store2.createApproval({
+      id: `ap-${mode}`,
+      sessionId: `s-${mode}`,
+      runId: `r-${mode}`,
+      title: `Op ${mode}`,
+      callId: `call-${mode}`,
+      toolName: "refund",
+      arguments: { amount: 50 },
+      expectedStateHash: "st-2",
+      irreversible: true,
+      responseCapability: "live",
+      now: clock,
+      ttlMs: 1_000,
+    });
+    const res2 = store2.approve({
+      commandId: `cmd-${mode}`,
+      requestId: ap2.id,
+      scope: "once",
+      expectedArgsHash: ap2.argsHash,
+      liveStateHash: "st-2",
+      trustedActorId: "alice",
+      now: clock + 100,
+    });
+    store2.recordDeliveryOutcome(ap2.id, true, clock + 200);
+    clock = 5300;
+
+    let execCount = 0;
+    const tool2: RegisteredTool = {
+      definition: refundTool.definition,
+      async execute() {
+        execCount += 1;
+        return { output: "should-not-run" };
+      },
+    };
+    const bus = new EventBus();
+    bus.subscribe(async (ev) => {
+      if (ev.type === "tool_call_started") {
+        await new Promise((r) => setTimeout(r, 5));
+        if (mode === "revoke") store2.revokeCapability(`s-${mode}`, "refund", "stop", clock);
+        if (mode === "cancel") store2.cancelByRun(`r-${mode}`, clock);
+        if (mode === "expire") clock = 9_999;
+      }
+    });
+    let t = 0;
+    const prov2: ModelProvider = {
+      name: "stub",
+      async generate() {
+        t += 1;
+        if (t === 1) {
+          return {
+            message: {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: `call-${mode}`, name: "refund", arguments: { amount: 50 } }],
+            },
+            finishReason: "tool_calls",
+            usage: { inputTokens: 10, outputTokens: 5 },
+          };
+        }
+        return {
+          message: { role: "assistant", content: "blocked" },
+          finishReason: "stop",
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      },
+    };
+    await runAgentLoop([{ role: "user", content: "go" }], {
+      sessionId: `s-${mode}`,
+      model: "stub",
+      systemPrompt: "sys",
+      provider: prov2,
+      tools: [tool2],
+      eventBus: bus,
+      hooks: composeHooks(
+        createInteractionExecutionHook(store2, { now: () => clock }),
+        createPolicyHook({
+          toolDefinitions: [tool2.definition],
+          approvalGrants: [res2.grant!],
+          now: () => clock,
+          getStateHash: () => "st-2",
+        })
+      ),
+    });
+    assert.equal(execCount, 0, `Mode "${mode}" during tool_call_started MUST execute 0 times`);
+  }
+
+  // P1: cancelByRun blocks late recordDeliveryOutcome(..., true) for question, takeover & secret (preserving answeredBy)
+  const store3 = new InteractionRequestStore();
+  store3.createQuestion({
+    id: "q-c",
+    sessionId: "s3",
+    runId: "run-c",
+    title: "Q\u0085Next\u009bCtrl",
+    prompt: "?",
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 60_000,
+  });
+  // P2-1: C1 control characters U+0085 (NEL) & U+009B (CSI) stripped from single-line summary!
+  const proj3 = store3.projectRunStatus({ sessionId: "s3", isRunning: false, now: 1050 });
+  assert.equal(proj3.summary, "Q");
+  store3.createQuestion({
+    id: "q-c1-inline",
+    sessionId: "s3b",
+    runId: "run-c1b",
+    title: "Title\u009b31mClean",
+    prompt: "?",
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 60_000,
+  });
+  assert.equal(
+    store3.projectRunStatus({ sessionId: "s3b", isRunning: false, now: 1050 }).summary,
+    "Title31mClean"
+  );
+
+  store3.answerQuestion({ commandId: "c-qc", requestId: "q-c", value: "yes", actorId: "bob", now: 1100 });
+  store3.recordDeliveryOutcome("q-c", false, 1150, "offline");
+  store3.createTakeoverRequest({
+    id: "tk-c",
+    sessionId: "s3",
+    runId: "run-c",
+    title: "Takeover",
+    resourceId: "tab",
+    requiredEpoch: 2,
+    reason: "login",
+    now: 1160,
+    ttlMs: 60_000,
+  });
+  store3.resolveTakeover({ commandId: "c-tkc", requestId: "tk-c", trustedActorId: "bob", now: 1170 });
+  store3.recordDeliveryOutcome("tk-c", false, 1180, "offline");
+  store3.createSecretRequest({
+    id: "sec-c",
+    sessionId: "s3",
+    runId: "run-c",
+    title: "Secret",
+    purpose: "deploy",
+    delivery: "tool_only",
+    now: 1190,
+    ttlMs: 60_000,
+  });
+  store3.submitSecretOutOfBand({
+    commandId: "c-secc",
+    requestId: "sec-c",
+    secretValue: "tok",
+    trustedActorId: "bob",
+    now: 1200,
+  });
+
+  store3.cancelByRun("run-c", 1250);
+  assert.throws(() => store3.recordDeliveryOutcome("q-c", true, 1300), /cancelled/);
+  assert.throws(() => store3.recordDeliveryOutcome("tk-c", true, 1300), /cancelled/);
+  assert.throws(() => store3.recordDeliveryOutcome("sec-c", true, 1300), /cancelled/);
+  assert.equal(store3.getRequest("q-c")?.answeredBy, "bob");
+
+  // P2-2: emitLine recording request then throwing still emits best-effort extension_ui_close and rejects with original error
+  const partialFrames: string[] = [];
+  const partialRpc = new JsonlRpcUiIntentAdapter((line) => {
+    partialFrames.push(line);
+    if (partialFrames.length === 1) {
+      throw new Error("partial write boom");
+    }
+  });
+  await assert.rejects(() => partialRpc.confirm("Proceed?", "Check"), /partial write boom/);
+  assert.equal(partialRpc.pendingCount(), 0);
+  assert.equal(partialFrames.length, 2);
+  assert.equal((JSON.parse(partialFrames[1]!) as { type: string }).type, "extension_ui_close");
 });

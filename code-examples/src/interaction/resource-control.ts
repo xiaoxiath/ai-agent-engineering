@@ -12,8 +12,10 @@ export class StaleControlEpochError extends Error {
 
 /**
  * Shared human-agent resource lease (e.g., live browser tab or desktop viewport).
- * Inspired by T3 Code's `SessionControl` (`owner` + monotonic `generation`), extended by this
- * book with an explicit `phase: "draining"` barrier and `domRefVersion` invalidation:
+ * Builds on T3 Code's `SessionControl` (`owner` + internal `epoch` / public `generation`,
+ * serialized tail queue draining running work before the new owner acts, and snapshot refresh
+ * on control changes), extended by this book with an explicit immediate-reject `phase: "draining"`
+ * barrier and mandatory integer `domRefVersion` validation on every agent action:
  *   1. Handoffs enter `draining` and bump `epoch` synchronously on invocation, serializing
  *      overlapping handoffs in strict FIFO order without allowing races.
  *   2. While `draining` is true, NO new action (old OR new owner) can start until `inFlight === 0`.

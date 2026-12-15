@@ -22,8 +22,8 @@
    第 2 章的 `SteeringQueue` 只负责把自然语言送进下一轮 Prompt，**它拦不住正在落刀的工具**。口头商量靠提示词，即时红线必须进确定性执行 Hook（`preToolUse`）。
 
 3. **没有产物锚点，审阅全靠肉眼考古。** Plan、代码 Diff 和文档修改如果全摊在聊天记录里，审一次改动就像在微信群里翻三天前的聊天记录拼合同。
-4. **单向门架构，把人类逼成「橡皮图章」。** 没有每轮 Checkpoint、Git Worktree 和 Undo，工程师不敢放手，只好给每个微操作都加弹窗。结果大家都懂：**超过 20 个弹窗之后，人类的手指会自动进入「同意微信用户协议」的肌肉记忆模式**——弹窗越多，真正的防线反而越薄（见第 9 章 ASI09 审批疲劳 [8]）。
-5. **并发一多，人就退化成「洗衣机管理员」。** 同时跑 8 个 Agent，如果每个都要你自己切标签页翻日志才知道它干完没、卡住没，你的注意力很快就会被切碎。
+4. **单向门架构，把人类逼成「橡皮图章」。** 没有每轮 Checkpoint、Git Worktree 和 Undo，工程师不敢放手，只好给每个微操作都加弹窗。结果大家都懂：**连弹一连串确认框之后，人类的手指会自动进入「同意微信用户协议」的肌肉记忆模式**——弹窗越多，真正的防线反而越薄（见第 9 章 ASI09 审批疲劳 [8]）。
+5. **并发一多，人就退化成「切窗口盯屏员」。** 同时跑 8 个 Agent，如果每个都要你自己切标签页翻日志才知道它干完没、卡住没，你的注意力很快就会被切碎。
 6. **听信模型「自报平安」。** 界面只要敢凭模型口头说「退款已到账 / 任务已停止」就亮绿灯，而不是盯着确定性工具回执和状态机事件渲染，线上迟早演变成大型罗生门。
 
 ---
@@ -50,7 +50,7 @@ T3 Code 仓库规范 `AGENTS.md` 里写了一句很狠的话（原句针对 snoo
 2. **四态承诺严分家**：`pending（待裁决）→ answered（控制面已记）→ delivered（Provider 已收）→ executed（外部回执已验）`，外加独立的 `delivery_failed` 故障分支。用户点了按钮，绝不等于外部已经成功。
 3. **每条输入都有身份证和版本**：命令必带 `commandId`、目标会话与版本；被消费前尽量让人看见、改掉或撤回。
 4. **注意力比 Token 贵**：正常干活静默沉淀进时间线，只在「等你拍板 / 报错了 / 交活了」三个瞬间打扰你。
-5. **再极简也不准藏红线**：日志和成功调用可以一路折叠到 Zen 模式，但**待处理的请求和报错永远置顶不准藏**。
+5. **再极简也不准藏红线**：日志和成功调用可以一路折叠到 Zen 模式，但**待处理的请求和报错永远不可隐藏**（在多会话收件箱中更要零延迟上浮）。
 6. **共享资源同一瞬间只认一个司机**：共享浏览器、终端和画布靠单调递增 `epoch` 与 `draining` 排空锁死控制权，切人瞬间把旧队列动作一刀切废。
 7. **四类阻塞请求井水不犯河水**：`question`（问需求）、`approval`（批操作）、`secret`（交密钥）、`takeover`（接管页面）各自独立流转——**你回答了「选生产环境」，绝不等于授权它删生产库**。
 8. **边界诚实，无头必拒**：崩溃后接不上的请求老实标 `not_resumable`；超长 Diff 截断了就明说截到哪；没有人类界面的 CI / Headless 环境，遇到 `confirm()` 一律返回 `false`（Fail-Closed）。
@@ -65,11 +65,11 @@ T3 Code 仓库规范 `AGENTS.md` 里写了一句很狠的话（原句针对 snoo
 
 ### 五大一等交互对象（IOM）
 
-1. **`Status`（注意力投影）**：把杂乱的事件流归约成一眼看懂的状态灯：`idle | working | blocked{...} | done | error`。在 `pi` 源码 `packages/tui/src/program-status.ts` 与 `packages/coding-agent/src/modes/interactive/program-status-reporter.ts` 中，终端用 `OSC 7501` 把 `permission | question | auth` 三类阻塞上报给支持该序列的终端和 Agent 仪表盘（注意：`pi` 官方 `docs/terminal-setup.md` 明确注明 `tmux`/`screen` 不转发 `OSC 7501`），并且死守**隐私白名单**——只报标题或错误首行，**用户 Prompt 与正文一字不泄** [5]。本书在此基础上将阻塞子类扩展为五种，补齐了 `secret` 与 `takeover`。
+1. **`Status`（注意力投影）**：把杂乱的事件流归约成一眼看懂的状态灯：`idle | working | blocked{...} | done | error`。在 `pi` 源码 `packages/tui/src/program-status.ts` 与 `packages/coding-agent/src/modes/interactive/program-status-reporter.ts` 中，终端用 `OSC 7501` 把 `permission | question | auth` 三类阻塞上报给支持该序列的终端和 Agent 仪表盘（注意：`pi` 官方 `packages/coding-agent/docs/terminal-setup.md` 明确注明 `tmux`/`screen` 不转发 `OSC 7501`），并且死守**隐私白名单**——只报标题或错误首行，**用户 Prompt 与正文一字不泄** [5]。本书在此基础上将阻塞子类扩展为五种，补齐了 `secret` 与 `takeover`。
 2. **`Request`（持久化阻塞实体）**：别再把弹窗当成浏览器的内存 React State，刷新一下就没了。参考 `t3code` 的 `OrchestrationV2RuntimeRequest`（`packages/contracts/src/orchestrationV2.ts:1477–1500` [6]），每个阻塞请求都是服务端持久化的实体，显式带 `status` 与 `responseCapability`（`live | message | not_resumable`）——换设备打开时，能不能恢复由服务端说了算。**本书在此基础上结合第 9 章策略引擎，进一步扩展了 `expiresAt` 有效期与四态交付跟踪（`answered → delivered → executed` + `delivery_failed`）。**
 3. **`Artifact`（可寻址协作产物）**：Plan、按执行轮次切分并剔除 `git pull`/`merge` 噪音的 `ThreadTurnDiff`（`t3code` `checkpointDiff.ts` [6]）、Canvas 文档和页面预览。每个产物带单调版本号与评论锚点，支持局部审阅和无冲突回滚。
 4. **`Steering Input`（带投递语义的命令队列）**：每条运行中插话带唯一 `commandId` 和修订号——同 `commandId` 且同载荷是网络重试（幂等去重），同 `commandId` 但载荷变了直接报冲突拒绝，换个新 `commandId` 发相同文案则是用户有意再发一次。`pi` 允许消费前把排队的文字捞回来改，`t3code` 的 `useQueuedRunEdit.ts` 则在另一台设备抢先消费时拒绝陈旧编辑、同时稳稳保住你的草稿不丢 [5][6]。
-5. **`Control Lease`（共享资源共驾租约）**：借鉴 `t3code` `SessionControl`（`apps/server/src/preview/SessionControl.ts` [6]）的 `owner` 与单调 `generation` 思路，**本书进一步扩展出显式 `phase: "draining"` 双向排空屏障与 `domRefVersion` 强制失效机制**，专治人机抢鼠标（见 §14.5 细拆）。
+5. **`Control Lease`（共享资源共驾租约）**：`t3code` 的 `SessionControl`（`apps/server/src/preview/SessionControl.ts` [6]）已经通过串行 `tail` 队列和内部 `epoch`（对外暴露为 `generation`）复核实现了「立即预留、排空在途后再交权」，并在控制权变更时要求刷新快照；**本书的扩展**是把排空阶段显式化为 `phase: "draining"` 立即拒绝屏障，并强制要求每次 Agent 动作必须携带整数 `domRefVersion`（见 §14.5 细拆）。
 
 ### 界面的本质：权威状态的受控投影
 
@@ -180,10 +180,10 @@ Agent 上线后，团队最爱把「点停止没反应」「双端重复审批�
 - `UiIntentPort`（[ui-intent.ts](../../code-examples/src/interaction/ui-intent.ts)）：提供 Headless Fail-Closed 与带运行时载荷校验的 JSONL RPC 双适配器；
 - `AttentionInbox` / `VersionedArtifactStore` / `NonBlockingDisplayChannel`（[attention-and-artifact.ts](../../code-examples/src/interaction/attention-and-artifact.ts)）：落地收件箱不可隐藏不变量、防 ABA 单调版本 Undo 与有界合并展示通道。
 
-下面两段源码直接摘自生产级防线最核心的位置——**不可变快照 + 原子审批裁决**（[interaction-controller.ts](../../code-examples/src/interaction/interaction-controller.ts)，`L859–L905`）与**双向排空屏障 + 强制 DOM 版本守卫**（[resource-control.ts](../../code-examples/src/interaction/resource-control.ts)，`L94–L151`）：
+下面两段源码直接摘自生产级防线最核心的位置——**不可变快照 + 原子审批裁决**（[interaction-controller.ts](../../code-examples/src/interaction/interaction-controller.ts)，`L879–L925`）与**双向排空屏障 + 强制 DOM 版本守卫**（[resource-control.ts](../../code-examples/src/interaction/resource-control.ts)，`L96–L153`）：
 
 ```ts
-// 摘自 code-examples/src/interaction/interaction-controller.ts (L859–L905)
+// 摘自 code-examples/src/interaction/interaction-controller.ts (L879–L925)
     const req = this.requests.get(params.requestId);
     if (!req || req.kind !== "approval") {
       return this.reject(params.commandId, cmdFp, "request_not_found", params.now);
@@ -234,7 +234,7 @@ Agent 上线后，团队最爱把「点停止没反应」「双端重复审批�
 ```
 
 ```ts
-// 摘自 code-examples/src/interaction/resource-control.ts (L94–L151)
+// 摘自 code-examples/src/interaction/resource-control.ts (L96–L153)
   take(newOwner: Exclude<ResourceOwner, "unclaimed">): Promise<ResourceControlState> {
     if (this.draining) {
       return new Promise<ResourceControlState>((resolve) => {
@@ -329,7 +329,7 @@ Agent 上线后，团队最爱把「点停止没反应」「双端重复审批�
 > **一线手记（Keith）：真正决定 Agent 能不能留住用户的，往往不是模型多聪明 3%，而是「我敢不敢转身去倒杯咖啡」**
 >
 > 天天开着多 Agent 工作台写代码、跑调研、磨书稿之后，我最深的体感是：**人对 Agent 的信任不是看全自动宣传片看出来的，是被三个实在瞬间攒出来的**——
-> 1. 它在干活时，我扫一眼就能分辨哪几路正常跑、哪一路卡着等我，不用当八台洗衣机的管理员挨个切窗口；
+> 1. 它在干活时，我扫一眼就能分辨哪几路正常跑、哪一路卡着等我，不用切十个标签页挨个翻日志；
 > 2. 它苗头不对时，我随手丢一句 `steer` 能掰回来，实在不行退回上一轮 Checkpoint，不用怕一句话说错前功尽弃；
 > 3. 碰到花钱、删数据或验证码时，它稳稳停在红线前，把真实参数摆在眼前让我批，或者一键交出方向盘等我点完再接回去。
 >
@@ -340,13 +340,13 @@ Agent 上线后，团队最爱把「点停止没反应」「双端重复审批�
 ---
 
 > **2026 生态版本快照（时效信息隔离）**：
-> 本章提炼的**在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、四条逻辑通道（含独立秘密旁路）、四态审批生命周期与共驾 `epoch`/`draining` 状态机**属于跨代稳定的工程原则；具体源码锚点与协议规范——包括 `pi@cb45898`（`ExtensionUIContext` / `OSC 7501` / 树状会话 [5]）、`t3code@42444929`（`OrchestrationV2RuntimeRequest` / `SessionControl` / `SecretRequests` / `ThreadHandoff` / `provider-pi/src/server/adapter.ts` [6]）、AG-UI 1.0 [1]、A2UI `v1.0` [3] 与 MCP Apps `SEP-1865`（`io.modelcontextprotocol/ui` / `ui://` [4]）——均为 2026 年底生态截面快照；其中 `expiresAt`、`delivery_failed` 四态跟踪、`phase: "draining"` 双向屏障与 `domRefVersion` 为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
+> 本章提炼的**在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、四条逻辑通道（含独立秘密旁路）、四态审批生命周期与共驾 `epoch`/`draining` 状态机**属于跨代稳定的工程原则；具体源码锚点与协议规范——包括 `pi@cb45898`（`ExtensionUIContext` / `OSC 7501` / 树状会话 [5]）、`t3code@42444929`（`OrchestrationV2RuntimeRequest` / `SessionControl`（含串行排空与 `epoch`/`generation` 复核）/ `SecretRequests` / `ThreadHandoff` / `provider-pi/src/server/adapter.ts` [6]）、AG-UI 1.0 [1]、A2UI `v1.0` [3] 与 MCP Apps `SEP-1865`（`io.modelcontextprotocol/ui` / `ui://` [4]）——均为 2026 年底生态截面快照；其中 `expiresAt`、`delivery_failed` 四态跟踪、显式立即拒绝的 `phase: "draining"` 屏障与强制整数 `domRefVersion` 为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
 ## 动手练习
 
-1. **击穿测试：亲手破坏 `epoch` 单调递增**：在 `code-examples/` 下先跑通 `npm run demo:interaction` 和 `npm test` 确认全绿，然后打开 [resource-control.ts](../../code-examples/src/interaction/resource-control.ts) 的 `take()`，把第 101 行的 `this.epoch += 1;` 注释掉或移到排空完成后再执行，重新运行 `npm test`——观察 [interaction-engineering.test.ts](../../code-examples/tests/interaction-engineering.test.ts) 里的 `H10–H12` 如何立刻捕获 `draining` 期旧代次以及交还后同 `owner` 旧 `epoch` 点击竞态。
+1. **击穿测试：亲手破坏 `epoch` 单调递增**：在 `code-examples/` 下先跑通 `npm run demo:interaction` 和 `npm test` 确认全绿，然后打开 [resource-control.ts](../../code-examples/src/interaction/resource-control.ts) 的 `take()`，把第 103 行的 `this.epoch += 1;` 注释掉或移到排空完成后再执行，重新运行 `npm test`——观察 [interaction-engineering.test.ts](../../code-examples/tests/interaction-engineering.test.ts) 中的 `H10–H12`（含顺序交接同 `owner` 旧 `epoch` 行为断言）与 `H16–H18`（`demo:interaction` 的 `staleEpochAgentClickBlocked`）如何立刻精准翻红。
 2. **用坐标系给你的线上 Agent「减弹窗」**：挑一个你团队现有或准备上线的 Agent 高频确认动作，先把它放进图 14-1 的格子，再设计一套「拉高可逆性」的工程改造（比如改用暂存区、Draft PR 或带 5 秒 Undo 的草稿表），算一笔账：它能帮你砍掉多少同步弹窗和「小于 2 秒橡皮图章点击」？
 3. **进阶挑战：把整文档版本细化到节点级并发**：阅读 [attention-and-artifact.ts](../../code-examples/src/interaction/attention-and-artifact.ts) 的 `VersionedArtifactStore`，思考当「模型建议改节点 A、人类同时拖了无关节点 B」时，如何设计节点级单调版本号（同时不破坏 Undo 防 ABA 语义），并权衡它与整文档 `baseRevision` 的复杂度差异。
 

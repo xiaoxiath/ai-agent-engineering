@@ -172,6 +172,8 @@ export class JsonlRpcUiIntentAdapter implements UiIntentPort {
       } catch (err) {
         this.pending.delete(payload.id);
         cleanup();
+        // Best-effort close signal in case the host observed a partial/committed request before throw.
+        this.emitCloseBestEffort(payload.id, "aborted");
         reject(err);
       }
     });

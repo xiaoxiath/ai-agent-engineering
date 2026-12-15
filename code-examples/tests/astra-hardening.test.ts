@@ -836,6 +836,109 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     assert.equal(firstAfterErr.replayed, true);
     assert.equal(firstAfterErr.result.output, "first-cached-receipt");
 
+    // 8e. Pre-replay untagged snapshot of a tainted session + follow-up `first` key MUST NEVER leak A's data!
+    const leakSess = "sess-pre-replay-taint";
+    const leakKey = "refund-req:PRE-REPLAY-K";
+    const diskTaintedS2: SessionCheckpoint = {
+      sessionId: leakSess,
+      status: "waiting_human_approval",
+      messages: [{ role: "user", content: "LEAK_A_MSG", provenance: "trusted_user" }],
+      pendingReason: "LEAK_A_REASON",
+      pendingToolCall: { id: "tc-leak-A", name: "refund", arguments: {} },
+      completedEffects: {
+        first: { output: "tainted-legacy-first" },
+        [leakKey]: { output: "tenant-A-receipt-S1" },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(diskTaintedS2);
+    // Tenant A succeeded in S1 and mirrored into S2; default has pending for leakKey
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`tenant-A::${leakKey}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "tenant-A",
+        idempotencyKey: leakKey,
+        sessionId: "sess-S1-origin",
+        status: "succeeded",
+        result: { output: "tenant-A-receipt-S1" },
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`default::${leakKey}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "default",
+        idempotencyKey: leakKey,
+        sessionId: leakSess,
+        status: "pending",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    // Pass a PRE-REPLAY untagged snapshot of S2 (no completedEffects[leakKey] yet, but still carrying A's approval data)
+    const preReplayUntaggedSnap: SessionCheckpoint = {
+      sessionId: leakSess,
+      status: "waiting_human_approval",
+      messages: [{ role: "user", content: "LEAK_A_MSG", provenance: "trusted_user" }],
+      pendingReason: "LEAK_A_REASON",
+      pendingToolCall: { id: "tc-leak-A", name: "refund", arguments: {} },
+      completedEffects: {},
+      updatedAt: new Date().toISOString(),
+    };
+    const recPreSnap = await executeIdempotentEffect(
+      store,
+      preReplayUntaggedSnap,
+      leakKey,
+      async () => ({ output: "SHOULD_NOT_RUN" }),
+      { tenantId: "default", reconcile: async () => ({ output: "default-rec-clean", isError: false }) }
+    );
+    assert.deepEqual(recPreSnap.checkpoint.messages, []);
+    assert.equal(recPreSnap.checkpoint.pendingReason, undefined);
+    assert.equal(recPreSnap.checkpoint.pendingToolCall, undefined);
+    assert.equal(recPreSnap.checkpoint.completedEffects[leakKey]?.output, "default-rec-clean");
+
+    // Follow-up execution of `first` using clean returned checkpoint MUST NOT replay/return tainted diskTaintedS2!
+    const followUpFirst = await executeIdempotentEffect(
+      store,
+      recPreSnap.checkpoint,
+      "first",
+      async () => ({ output: "default-fresh-first", isError: false }),
+      { tenantId: "default" }
+    );
+    assert.equal(followUpFirst.replayed, false);
+    assert.equal(followUpFirst.result.output, "default-fresh-first");
+    assert.deepEqual(followUpFirst.checkpoint.messages, []);
+    assert.equal(followUpFirst.checkpoint.pendingReason, undefined);
+    assert.equal(followUpFirst.checkpoint.pendingToolCall, undefined);
+    assert.equal(followUpFirst.checkpoint.completedEffects[leakKey]?.output, "default-rec-clean");
+    assert.equal(followUpFirst.checkpoint.completedEffects.first?.output, "default-fresh-first");
+
+    // Same pre-replay untagged snapshot on null reconcile + isError retry MUST also strip A's approval data!
+    const leakKeyErr = "refund-req:PRE-REPLAY-ERR";
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`default::${leakKeyErr}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "default",
+        idempotencyKey: leakKeyErr,
+        sessionId: leakSess,
+        status: "pending",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    const errPreSnap = await executeIdempotentEffect(
+      store,
+      preReplayUntaggedSnap,
+      leakKeyErr,
+      async () => ({ output: "retry-err", isError: true }),
+      { tenantId: "default", reconcile: async () => null }
+    );
+    assert.deepEqual(errPreSnap.checkpoint.messages, []);
+    assert.equal(errPreSnap.checkpoint.pendingReason, undefined);
+    assert.equal(errPreSnap.checkpoint.pendingToolCall, undefined);
+    assert.deepEqual(errPreSnap.checkpoint.completedEffects, {});
+
     // 9. Cross-tenant isolation on BOTH isError and success branches:
     //    Tenant B on Tenant A's session MUST NEVER receive A's tenantId, messages, pendingReason, or completedEffects!
     const isoSess = "sess-tenant-iso";

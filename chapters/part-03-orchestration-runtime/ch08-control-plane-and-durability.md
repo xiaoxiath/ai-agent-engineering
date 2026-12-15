@@ -114,10 +114,10 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
   }
 ```
 
-第二段是 `executeIdempotentEffect()`（L471–L617）在规范无歧义键 `JSON.stringify([tenantId, idempotencyKey])` 的 Lamport Bakery 跨进程锁内执行的核心写入路径（L563–L615）——先写前持久化 `"pending"` 意图，把瞬时失败（`isError: true`）与已成功回执彻底劈开，再在独立的短会话锁内安全合并检查点，并在所有返回分支严格隔离租户状态（同时保留同租户未落盘历史回执）：
+第二段是 `executeIdempotentEffect()`（L473–L642）在规范无歧义键 `JSON.stringify([tenantId, idempotencyKey])` 的 Lamport Bakery 跨进程锁内执行的核心写入路径（L586–L640）——先写前持久化 `"pending"` 意图，把瞬时失败（`isError: true`）与已成功回执彻底劈开，再在独立的短会话锁内安全合并检查点，并在所有返回分支严格隔离租户状态（同时保留同租户未落盘历史回执）：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L563–L615)
+// 来源: code-examples/src/runtime/durable-runner.ts (L586–L640)
     // 4. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
     //    If `effectFn()` throws (e.g., crash or unknown network outcome), `"pending"` stays
     //    on disk so recovery must reconcile before retrying.
@@ -136,17 +136,19 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
     if (freshResult.isError) {
       await store.deleteEffectRecord(tenantId, idempotencyKey);
       const latest = await store.load(fallbackCheckpoint.sessionId);
-      const latestOwnedCleanly =
+      const latestTainted =
         latest !== null &&
-        !(await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
-      if (latestOwnedCleanly) {
+        (await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
+      if (latest !== null && !latestTainted) {
         return { result: freshResult, replayed: false, checkpoint: latest };
       }
-      const fallbackTainted = await store.isCheckpointTaintedByForeignTenant(
-        fallbackCheckpoint,
-        tenantId,
-        idempotencyKey
-      );
+      const fallbackTainted =
+        (latestTainted && fallbackCheckpoint.tenantId === undefined) ||
+        (await store.isCheckpointTaintedByForeignTenant(
+          fallbackCheckpoint,
+          tenantId,
+          idempotencyKey
+        ));
       const safeCheckpoint = buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
         fallbackTainted,
       });
@@ -177,8 +179,8 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
 1. **无碰撞 `v2.<hex>` 命名 + 原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.pathFor()`（L138–L142）采用带 `v2.` 前缀的小写 **`hex` 编码**（`v2.${hex}.checkpoint.json`），与旧 `base64url` 文件完全不相交并在大小写不敏感磁盘上杜绝碰撞；`load()`（L193–L210）仅在 `ENOENT` 时返回 `null`，遇到损坏 JSON 直接抛出，绝不抹零账本。
 2. **零资源占用的跨进程 HITL + 批次预授权无残留**：在 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L476–L544）中，主循环先在 **Phase A 对整批调用跑完 `preToolUse` 预授权**——只要任一不可逆工具（如 `issue_refund`）返回 `ask_human`，循环立刻发射 `tool_call_blocked` 并以 `interrupted_for_approval` 干净终止，确保同批次兄弟副作用一个都没提前执行。控制面将 `status: "waiting_human_approval"` 与 `pendingToolCall` 原子落盘后，当前 Worker 即可彻底释放内存；审批通过后新进程重载即可无缝续跑。
-3. **跨会话规范 `(tenantId, idempotencyKey)` 独立账本 + 停机升级兼容 + 全分支租户隔离**：旧版仅把 `completedEffects` 挂在单会话检查点里，有两个致命漏洞——同一业务单号换个新 `sessionId` 提交仍会重复扣款，且下游瞬时超时返回 `isError: true` 若被一并缓存会把合法重试永久锁死。现在 `executeIdempotentEffect()`（L471–L617）用单射编码 `JSON.stringify([tenantId, idempotencyKey])`（杜绝 `("foo","bar::k")` 与 `("foo::bar","k")` 分隔符碰撞）取 SHA-256 落盘 `v3.effect.<hash>.json` 独立效应记录并加 Lamport Bakery 跨进程锁，同时以 `Object.hasOwn()` 杜绝 `"constructor"` 等原型键误命中，在成功、重放与 `isError: true` 全部分支严格隔离异租户污染并保留同租户既有回执；旧版回退迁移时先核查 `pending` 再按全局 `idempotencyKey` 校验是否存在异租户账本（绝不因跨会话旧检查点串租户重放或绕过对账），并明确要求本地文件态存储从旧版升级至 `v3.effect` 时必须**先停机排空旧 Worker 再启新版**（若探测到存活旧 `v2.effect.*.lock` 立即 Fail-Closed 拒绝混跑；多版本零停机滚动发布须使用关系型数据库 [schema.sql](../../code-examples/infra/schema.sql) `L37–L47` + `02-init-app-role.sh` 原生 JSONB 冲突预检迁移，或 Temporal / Restate）；提交会话检查点则走独立的短会话锁 `recordCompletedEffectOnSession()`（L372–L448），让同一会话内的不同业务键既能并行执行又绝不互相覆盖。
-4. **写前 `"pending"` 意图 + 双写窗口 Fail-Closed 对账（`reconcile()`）**：如果 `effectFn()` 刚刚在支付网关完成扣款、尚未落盘 `"succeeded"` 前进程就断电或抛出未知网络异常，磁盘上会留下 `status: "pending"` 意图记录。重启恢复再次进入 `executeIdempotentEffect()` 时（L509–L540，**优先级严格高于任何旧检查点回退**）：若未提供 `reconcile()`，引擎直接 **Fail-Closed 拒盲目重试**；若 `reconcile()` 探测本身报错或返回 `{ isError: true }`（例如对账超时、远端结果仍未知），引擎同样**保留 `"pending"` 并立即报错停止、绝不重放 `effectFn()`**；只有当 `reconcile()` 拿到远端成功回执时直接采纳（`reconciled: true, replayed: true`），或权威确认远端从未执行（返回 `null`）才允许重新执行，真正实现**零重复扣款**。
+3. **跨会话规范 `(tenantId, idempotencyKey)` 独立账本 + 停机升级兼容 + 全分支租户隔离**：旧版仅把 `completedEffects` 挂在单会话检查点里，有两个致命漏洞——同一业务单号换个新 `sessionId` 提交仍会重复扣款，且下游瞬时超时返回 `isError: true` 若被一并缓存会把合法重试永久锁死。现在 `executeIdempotentEffect()`（L473–L642）用单射编码 `JSON.stringify([tenantId, idempotencyKey])`（杜绝 `("foo","bar::k")` 与 `("foo::bar","k")` 分隔符碰撞）取 SHA-256 落盘 `v3.effect.<hash>.json` 独立效应记录并加 Lamport Bakery 跨进程锁，同时以 `Object.hasOwn()` 杜绝 `"constructor"` 等原型键误命中，在成功、重放与 `isError: true` 全部分支严格隔离异租户污染并保留同租户既有回执；旧版回退迁移时先核查 `pending` 再按全局 `idempotencyKey` 校验是否存在异租户账本（绝不因跨会话旧检查点串租户重放或绕过对账），并明确要求本地文件态存储从旧版升级至 `v3.effect` 时必须**先停机排空旧 Worker 再启新版**（若探测到存活旧 `v2.effect.*.lock` 立即 Fail-Closed 拒绝混跑；多版本零停机滚动发布须使用关系型数据库 [schema.sql](../../code-examples/infra/schema.sql) `L37–L47` + `02-init-app-role.sh` 原生 JSONB 冲突预检迁移，或 Temporal / Restate）；提交会话检查点则走独立的短会话锁 `recordCompletedEffectOnSession()`（L372–L450），让同一会话内的不同业务键既能并行执行又绝不互相覆盖。
+4. **写前 `"pending"` 意图 + 双写窗口 Fail-Closed 对账（`reconcile()`）**：如果 `effectFn()` 刚刚在支付网关完成扣款、尚未落盘 `"succeeded"` 前进程就断电或抛出未知网络异常，磁盘上会留下 `status: "pending"` 意图记录。重启恢复再次进入 `executeIdempotentEffect()` 时（L511–L542，**优先级严格高于任何旧检查点回退**）：若未提供 `reconcile()`，引擎直接 **Fail-Closed 拒盲目重试**；若 `reconcile()` 探测本身报错或返回 `{ isError: true }`（例如对账超时、远端结果仍未知），引擎同样**保留 `"pending"` 并立即报错停止、绝不重放 `effectFn()`**；只有当 `reconcile()` 拿到远端成功回执时直接采纳（`reconciled: true, replayed: true`），或权威确认远端从未执行（返回 `null`）才允许重新执行，真正实现**零重复扣款**。
 5. **端到端「等效一次（Effectively-Once）」的完整契约**：靠本地账本自己永远无法 100% 消灭“外部动作完成至本地状态落盘之间”的物理时间窗（即图 8-2 底部的 **Dual-Write 双写崩溃窗口**）。只有把三件事串在一起——**控制面按 `(tenantId, idempotencyKey)` 写前登记 `"pending"` + 透传同一不可变业务 `Idempotency-Key` 给下游网关 + 崩溃恢复时经 `reconcile()` 查账确认**——才能把控制面的“至少一次投递”真正收束为端到端**「等效一次（Effectively-Once）」**语义（完整回归验证见 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `P0-3` 用例；单脚本两阶段跨独立存储实例退款闭环见第 15 章 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts)，真实跨 OS 子进程重启持久化见第 15 章 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)）。
 
 ---

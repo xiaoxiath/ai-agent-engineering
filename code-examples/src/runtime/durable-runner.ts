@@ -390,11 +390,13 @@ export class FileCheckpointStore {
             idempotencyKey
           );
           if (diskTainted) {
-            const fallbackTainted = await this.isCheckpointTaintedByForeignTenant(
-              fallbackCheckpoint,
-              tenantId,
-              idempotencyKey
-            );
+            const fallbackTainted =
+              fallbackCheckpoint.tenantId === undefined ||
+              (await this.isCheckpointTaintedByForeignTenant(
+                fallbackCheckpoint,
+                tenantId,
+                idempotencyKey
+              ));
             // Never overwrite or leak another tenant's session-local checkpoint state.
             return buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
               fallbackTainted,
@@ -540,12 +542,33 @@ export async function executeIdempotentEffect(
     }
 
     // 3. Legacy session-local checkpoint fallback (ONLY when no v2/v3 ledger record exists):
-    //    use `Object.hasOwn()` to prevent prototype-key hits (`"constructor"`, `"toString"`),
-    //    and refuse untagged legacy entries if ANY foreign tenant owns a ledger record for that key.
-    if (existingRecord === null && Object.hasOwn(initialCp.completedEffects, idempotencyKey)) {
+    //    NEVER read from or return a disk checkpoint tainted by a foreign tenant; use `Object.hasOwn()`
+    //    to prevent prototype-key hits (`"constructor"`, `"toString"`).
+    const cleanFallbackForLegacy =
+      fallbackCheckpoint.tenantId === tenantId
+        ? fallbackCheckpoint
+        : diskCp === null &&
+            !(await store.isCheckpointTaintedByForeignTenant(
+              fallbackCheckpoint,
+              tenantId,
+              idempotencyKey
+            ))
+          ? fallbackCheckpoint
+          : null;
+    const legacySource =
+      diskCp !== null ? (diskOwnedCleanly ? diskCp : cleanFallbackForLegacy) : cleanFallbackForLegacy;
+
+    if (
+      existingRecord === null &&
+      legacySource !== null &&
+      Object.hasOwn(legacySource.completedEffects, idempotencyKey)
+    ) {
       const hasExplicitTag =
-        initialCp.effectTenants !== undefined && Object.hasOwn(initialCp.effectTenants, idempotencyKey);
-      const explicitOwner = hasExplicitTag ? initialCp.effectTenants![idempotencyKey] : initialCp.tenantId;
+        legacySource.effectTenants !== undefined &&
+        Object.hasOwn(legacySource.effectTenants, idempotencyKey);
+      const explicitOwner = hasExplicitTag
+        ? legacySource.effectTenants![idempotencyKey]
+        : legacySource.tenantId;
       let canTrustLegacy = false;
       if (explicitOwner !== undefined) {
         canTrustLegacy = explicitOwner === tenantId;
@@ -553,9 +576,9 @@ export async function executeIdempotentEffect(
         canTrustLegacy = !(await store.hasForeignEffectRecordForKey(idempotencyKey, tenantId));
       }
       if (canTrustLegacy) {
-        const legacyCached = initialCp.completedEffects[idempotencyKey];
+        const legacyCached = legacySource.completedEffects[idempotencyKey];
         if (legacyCached && !legacyCached.isError) {
-          return { result: legacyCached, replayed: true, checkpoint: initialCp };
+          return { result: legacyCached, replayed: true, checkpoint: legacySource };
         }
       }
     }
@@ -578,17 +601,19 @@ export async function executeIdempotentEffect(
     if (freshResult.isError) {
       await store.deleteEffectRecord(tenantId, idempotencyKey);
       const latest = await store.load(fallbackCheckpoint.sessionId);
-      const latestOwnedCleanly =
+      const latestTainted =
         latest !== null &&
-        !(await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
-      if (latestOwnedCleanly) {
+        (await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
+      if (latest !== null && !latestTainted) {
         return { result: freshResult, replayed: false, checkpoint: latest };
       }
-      const fallbackTainted = await store.isCheckpointTaintedByForeignTenant(
-        fallbackCheckpoint,
-        tenantId,
-        idempotencyKey
-      );
+      const fallbackTainted =
+        (latestTainted && fallbackCheckpoint.tenantId === undefined) ||
+        (await store.isCheckpointTaintedByForeignTenant(
+          fallbackCheckpoint,
+          tenantId,
+          idempotencyKey
+        ));
       const safeCheckpoint = buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
         fallbackTainted,
       });

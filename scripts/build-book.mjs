@@ -662,77 +662,187 @@ function buildHtmlDocument() {
   @media print {
     .book-shell { max-width: none; margin: 0; }
   }
-  /* Cover Page (full-bleed on A4) */
+  /* Cover Page (full-bleed A4 editorial monograph cover — zero CSS gradients for 100% cross-viewer PDF fidelity) */
   .cover {
+    position: relative;
     page-break-after: always;
     break-after: page;
     width: 210mm;
-    min-height: 297mm;
-    padding: 36mm 24mm 26mm 24mm;
+    height: 297mm;
+    overflow: hidden;
+    background-color: #0b1220;
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    padding: 21mm 22mm 19mm 26mm;
+    margin: 0;
+  }
+  .cover-bg-svg {
+    position: absolute;
+    inset: 0;
+    width: 210mm;
+    height: 297mm;
+    z-index: 0;
+    pointer-events: none;
+  }
+  @media screen {
+    .cover {
+      width: 100%;
+      height: auto;
+      min-height: 268mm;
+      aspect-ratio: 210 / 297;
+      margin: 14px auto 24px auto;
+      border-radius: 6px;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+    }
+    .cover-bg-svg {
+      width: 100%;
+      height: 100%;
+    }
+  }
+  .cover-content {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    background: linear-gradient(180deg, #0f172a 0%, #1e293b 42%, #ffffff 42.1%, #ffffff 100%);
+    flex: 1;
+    height: 100%;
   }
-  .cover-top { color: #f8fafc; }
-  .cover-edition {
-    display: inline-block;
-    font-size: 9.5pt;
-    letter-spacing: 0.14em;
+  .cover-eyebrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #1e2d47;
+    font-size: 7.8pt;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
-    padding: 4px 12px;
-    border: 1px solid #94a3b8;
-    border-radius: 4px;
-    color: #e2e8f0;
-    margin-bottom: 18px;
+    color: #94a3b8;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  .cover-eyebrow .badge-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: #38bdf8;
+    margin-right: 7px;
+    vertical-align: middle;
+  }
+  .cover-hero {
+    margin-top: 13mm;
+  }
+  .cover-en-kicker {
+    font-size: 9.8pt;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: #38bdf8;
+    margin: 0 0 9px 0;
   }
   .cover h1 {
-    font-size: 31pt;
-    line-height: 1.2;
-    margin: 0 0 14px 0;
-    letter-spacing: 0.02em;
+    font-size: 42pt;
+    font-weight: 800;
+    line-height: 1.1;
+    margin: 0 0 11px 0;
+    letter-spacing: -0.015em;
     color: #ffffff;
     border: none;
     padding: 0;
   }
   .cover-sub {
-    font-size: 13.5pt;
-    line-height: 1.5;
+    font-size: 15pt;
+    font-weight: 400;
+    line-height: 1.45;
     color: #cbd5e1;
+    margin: 0 0 16px 0;
+  }
+  .cover-formula {
+    display: inline-block;
+    padding: 7px 14px;
+    background-color: #111c33;
+    border: 1px solid #1e3a5f;
+    border-left: 3px solid #38bdf8;
+    border-radius: 3px;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 9.2pt;
+    color: #bae6fd;
+    letter-spacing: 0.02em;
+  }
+  .cover-formula .op { color: #f59e0b; font-weight: 700; margin: 0 3px; }
+  .cover-artwork {
     margin: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
   }
-  .cover-mid {
-    margin-top: 24mm;
-    color: #1f2937;
+  .cover-artwork svg {
+    width: 100%;
+    height: auto;
+    display: block;
   }
-  .cover-highlights {
+  .cover-bottom-block {
+    margin-top: 0;
+  }
+  .cover-metrics {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    padding: 13px 0 14px 0;
+    border-top: 1px solid #1e2d47;
+    border-bottom: 1px solid #1e2d47;
+    margin-bottom: 15px;
   }
-  .cover-highlights li {
-    border: 1px solid #cbd5e1;
-    border-left: 4px solid #1e3a8a;
-    border-radius: 6px;
-    padding: 10px 12px;
-    background: #f8fafc;
-    font-size: 9.5pt;
-    line-height: 1.5;
+  .cover-metric {
+    padding-right: 8px;
+    border-right: 1px solid #172338;
   }
-  .cover-highlights strong { display: block; color: #0f172a; margin-bottom: 2px; }
+  .cover-metric:last-child { border-right: none; padding-right: 0; }
+  .cover-metric-num {
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 16pt;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.15;
+    margin-bottom: 4px;
+  }
+  .cover-metric-num .unit {
+    font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 9pt;
+    font-weight: 500;
+    color: #38bdf8;
+    margin-left: 4px;
+  }
+  .cover-metric-label {
+    font-size: 7.7pt;
+    line-height: 1.45;
+    color: #94a3b8;
+  }
   .cover-footer {
-    border-top: 1.5px solid #e2e8f0;
-    padding-top: 14px;
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    font-size: 9.2pt;
-    color: #475569;
+    font-size: 8.6pt;
+    color: #94a3b8;
+    line-height: 1.5;
   }
-  .cover-author { font-size: 13pt; font-weight: 700; color: #0f172a; }
+  .cover-author {
+    font-size: 13.5pt;
+    font-weight: 700;
+    color: #f8fafc;
+    letter-spacing: 0.04em;
+    margin-bottom: 2px;
+  }
+  .cover-repo {
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 8.3pt;
+    color: #cbd5e1;
+  }
+  .cover-license {
+    font-size: 7.8pt;
+    color: #64748b;
+  }
 
   /* Table of Contents */
   .toc-page {
@@ -782,6 +892,7 @@ function buildHtmlDocument() {
     border-bottom: 2px solid #0f172a;
     color: #0f172a;
     break-after: avoid;
+    text-wrap: balance;
   }
   h2 {
     font-size: 13.5pt;
@@ -970,27 +1081,184 @@ function buildHtmlDocument() {
 <body>
 <div class="book-shell">
   <section class="cover">
-    <div class="cover-top">
-      <div class="cover-edition">Edition 2 · v2-2026-12 · Open-Source Ebook</div>
-      <h1>AI Agent 工程</h1>
-      <p class="cover-sub">从 Model + Harness 到生产级控制面（第 2 版 / 2026）</p>
-    </div>
-    <div class="cover-mid">
-      <ul class="cover-highlights">
-        <li><strong>6 大部分 · 15 章 · 4 篇附录</strong>Model + Harness + Control Plane 全栈工程与生产基础设施平台</li>
-        <li><strong>12,000+ 行零依赖参考代码</strong>46 项自动化测试 · 逐字源码摘录校验 · 4 套可运行端到端实战</li>
-        <li><strong>42 张定制矢量架构图</strong>矢量内嵌 · 自动化 XML 与可读性字号校验</li>
-        <li><strong>145 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
-      </ul>
-    </div>
-    <div class="cover-footer">
+    <!-- Full-bleed crisp geometric spine & blueprint grid (pure solid vector primitives, zero CSS gradients) -->
+    <svg class="cover-bg-svg" viewBox="0 0 794 1123" preserveAspectRatio="none" aria-hidden="true">
+      <rect x="0" y="0" width="794" height="1123" fill="#0B1220" />
+      <!-- Left precision publisher spine bar -->
+      <rect x="0" y="0" width="16" height="1123" fill="#172554" />
+      <rect x="0" y="0" width="16" height="340" fill="#2563EB" />
+      <rect x="0" y="340" width="16" height="64" fill="#38BDF8" />
+      <rect x="0" y="404" width="16" height="14" fill="#F59E0B" />
+      <!-- Subtle architectural drafting grid aligned to content margins -->
+      <g stroke="#15233E" stroke-width="0.75" stroke-opacity="0.6">
+        <line x1="98" y1="0" x2="98" y2="1123" />
+        <line x1="251" y1="0" x2="251" y2="1123" />
+        <line x1="404" y1="0" x2="404" y2="1123" />
+        <line x1="557" y1="0" x2="557" y2="1123" />
+        <line x1="711" y1="0" x2="711" y2="1123" />
+        <line x1="16" y1="154" x2="794" y2="154" />
+        <line x1="16" y1="382" x2="794" y2="382" />
+        <line x1="16" y1="610" x2="794" y2="610" />
+        <line x1="16" y1="838" x2="794" y2="838" />
+      </g>
+      <!-- Corner registration crosshairs -->
+      <g stroke="#2B4670" stroke-width="1">
+        <line x1="701" y1="154" x2="721" y2="154" />
+        <line x1="711" y1="144" x2="711" y2="164" />
+        <line x1="88" y1="838" x2="108" y2="838" />
+        <line x1="98" y1="828" x2="98" y2="848" />
+      </g>
+    </svg>
+
+    <div class="cover-content">
       <div>
-        <div class="cover-author">Keith 著</div>
-        <div>2026 年 12 月 · 第 2 版</div>
+        <div class="cover-eyebrow">
+          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2-2026-12</span>
+          <span>OPEN-SOURCE ENGINEERING MONOGRAPH</span>
+        </div>
+
+        <div class="cover-hero">
+          <p class="cover-en-kicker">AI Agent Engineering</p>
+          <h1>AI Agent 工程</h1>
+          <p class="cover-sub">从 Model + Harness 到生产级控制面</p>
+          <div class="cover-formula">
+            Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
+          </div>
+        </div>
       </div>
-      <div style="text-align:right">
-        <div>github.com/xiaoxiath/ai-agent-engineering</div>
-        <div>正文 CC BY-NC-SA 4.0 · 配套代码 MIT License</div>
+
+      <!-- Bespoke Swiss Geometric 3-Layer System Emblem (flush to Swiss content grid) -->
+      <div class="cover-artwork">
+        <svg viewBox="0 0 640 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Model + Harness + Control Plane 三层架构主视觉">
+          <!-- Outer Control Plane Frame -->
+          <rect x="2" y="8" width="636" height="360" rx="8" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1.4" />
+          <!-- Precision corner brackets -->
+          <g stroke="#38BDF8" stroke-width="2" fill="none">
+            <path d="M2 30 L2 8 L24 8" />
+            <path d="M616 8 L638 8 L638 30" />
+            <path d="M2 346 L2 368 L24 368" />
+            <path d="M616 368 L638 368 L638 346" />
+          </g>
+          <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">03 · CONTROL PLANE</text>
+          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">事件溯源 · 持久执行 · 原生模型网关 · 云端沙箱 · 开放协议栈</text>
+
+          <!-- Middle Deterministic Harness Ring -->
+          <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />
+          <text x="40" y="82" fill="#93C5FD" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.8">02 · DETERMINISTIC HARNESS</text>
+          <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">确定性循环与边界外壳</text>
+
+          <!-- Left & Right Harness Pillars -->
+          <g font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="11">
+            <rect x="40" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="53" y="119" fill="#F1F5F9" font-weight="600">上下文 &amp; KV Cache</text>
+            <text x="53" y="133" fill="#94A3B8" font-size="9.2">稳定前缀 · 两级压缩</text>
+
+            <rect x="40" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="53" y="170" fill="#F1F5F9" font-weight="600">ACI 工具 &amp; Skills</text>
+            <text x="53" y="184" fill="#94A3B8" font-size="9.2">窄契约 · Code Mode</text>
+
+            <rect x="40" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="53" y="221" fill="#F1F5F9" font-weight="600">文件优先记忆</text>
+            <text x="53" y="235" fill="#94A3B8" font-size="9.2">混合检索 · 时序图谱</text>
+
+            <rect x="434" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="447" y="119" fill="#F1F5F9" font-weight="600">沙箱 &amp; Worktree</text>
+            <text x="447" y="133" fill="#94A3B8" font-size="9.2">MicroVM · 零凭证代理</text>
+
+            <rect x="434" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="447" y="170" fill="#F1F5F9" font-weight="600">安全策略引擎</text>
+            <text x="447" y="184" fill="#94A3B8" font-size="9.2">Fail-Closed · 污点阻断</text>
+
+            <rect x="434" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+            <text x="447" y="221" fill="#F1F5F9" font-weight="600">终态评测 &amp; 成本</text>
+            <text x="447" y="235" fill="#94A3B8" font-size="9.2">pass^k · 缓存账本</text>
+          </g>
+
+          <!-- Connector Lines into Core -->
+          <g stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.72">
+            <line x1="206" y1="121" x2="255" y2="137" />
+            <line x1="206" y1="172" x2="246" y2="172" />
+            <line x1="206" y1="223" x2="255" y2="207" />
+            <line x1="434" y1="121" x2="385" y2="137" />
+            <line x1="434" y1="172" x2="394" y2="172" />
+            <line x1="434" y1="223" x2="385" y2="207" />
+          </g>
+          <g fill="#38BDF8">
+            <circle cx="255" cy="137" r="2.2" />
+            <circle cx="246" cy="172" r="2.2" />
+            <circle cx="255" cy="207" r="2.2" />
+            <circle cx="385" cy="137" r="2.2" />
+            <circle cx="394" cy="172" r="2.2" />
+            <circle cx="385" cy="207" r="2.2" />
+          </g>
+
+          <!-- Inner Model Core (Geometric Concentric Precision Emblem — text comfortably inside hexagon) -->
+          <circle cx="320" cy="172" r="74" fill="#0B1324" stroke="#38BDF8" stroke-width="1.5" />
+          <circle cx="320" cy="172" r="63" fill="none" stroke="#1E3A8A" stroke-width="1" stroke-dasharray="4 4" />
+          <polygon points="320,118 367,145 367,199 320,226 273,199 273,145" fill="#13264A" stroke="#38BDF8" stroke-width="1.25" />
+          <circle cx="320" cy="118" r="3.5" fill="#F59E0B" />
+          <circle cx="367" cy="199" r="3" fill="#38BDF8" />
+          <circle cx="273" cy="199" r="3" fill="#38BDF8" />
+          <text x="320" y="166" text-anchor="middle" fill="#FFFFFF" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">01 · MODEL</text>
+          <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.8">概率推理内核</text>
+
+          <!-- Bottom invariant caption inside Harness -->
+          <line x1="40" y1="264" x2="600" y2="264" stroke="#1D3357" stroke-width="1" />
+          <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="11" letter-spacing="0.8">把概率模型的不确定性，关进确定性软件工程的笼子</text>
+
+          <!-- Control Plane Protocol Satellites (aligned flush to x=22..618) -->
+          <g font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2">
+            <rect x="22" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="64" y="339" text-anchor="middle" fill="#BAE6FD">MCP 2026</text>
+
+            <rect x="116" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="158" y="339" text-anchor="middle" fill="#BAE6FD">A2A v1.0</text>
+
+            <rect x="210" y="322" width="62" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="241" y="339" text-anchor="middle" fill="#BAE6FD">ACP</text>
+
+            <rect x="282" y="322" width="108" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="336" y="339" text-anchor="middle" fill="#BAE6FD">AG-UI / A2UI</text>
+
+            <rect x="400" y="322" width="102" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="451" y="339" text-anchor="middle" fill="#BAE6FD">OTel GenAI</text>
+
+            <rect x="512" y="322" width="106" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
+            <text x="565" y="339" text-anchor="middle" fill="#FDE68A">HITL / Lease</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="cover-bottom-block">
+        <div class="cover-metrics">
+          <div class="cover-metric">
+            <div class="cover-metric-num">15<span class="unit">章</span></div>
+            <div class="cover-metric-label">6 大部分 · 4 篇附录<br />全栈工程与生产平台</div>
+          </div>
+          <div class="cover-metric">
+            <div class="cover-metric-num">46<span class="unit">测试</span></div>
+            <div class="cover-metric-label">12,000+ 行零依赖 TS<br />4 套端到端可运行实战</div>
+          </div>
+          <div class="cover-metric">
+            <div class="cover-metric-num">42<span class="unit">矢量图</span></div>
+            <div class="cover-metric-label">全书定制 SVG 架构图<br />XML 与可读字号门禁</div>
+          </div>
+          <div class="cover-metric">
+            <div class="cover-metric-num">145<span class="unit">出处</span></div>
+            <div class="cover-metric-label">一手论文 · 协议 · 源码<br />HTTP 200 1:1 溯源</div>
+          </div>
+        </div>
+
+        <div class="cover-footer">
+          <div>
+            <div class="cover-author">Keith 著</div>
+            <div>2026 年 12 月 · 第 2 版</div>
+          </div>
+          <div style="text-align:right">
+            <div class="cover-repo">github.com/xiaoxiath/ai-agent-engineering</div>
+            <div class="cover-license">正文 CC BY-NC-SA 4.0 &nbsp;·&nbsp; 配套代码 MIT License</div>
+          </div>
+        </div>
       </div>
     </div>
   </section>

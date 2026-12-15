@@ -1140,7 +1140,7 @@ function buildHtmlDocument() {
             <path d="M616 368 L638 368 L638 346" />
           </g>
           <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">03 · CONTROL PLANE</text>
-          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">事件溯源 · 持久执行 · 原生模型网关 · 云端沙箱 · 开放协议栈</text>
+          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议</text>
 
           <!-- Middle Deterministic Harness Ring -->
           <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />

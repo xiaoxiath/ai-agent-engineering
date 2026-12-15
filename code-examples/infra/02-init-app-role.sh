@@ -69,7 +69,8 @@ BEGIN
 
   IF pk_cols IS DISTINCT FROM 'tenant_id,idempotency_key' THEN
     -- 1. Pre-flight check: abort loudly if any legacy duplicate key carries DIVERGENT
-    --    request_hash or result_payload (never silently discard conflicting payment receipts!).
+    --    request_hash or semantic JSONB result_payload (never cast JSONB to text so semantically
+    --    equal JSON numbers like `{"a":1}` and `{"a":1.0}` are treated identically).
     SELECT COUNT(*)
       INTO divergent_count
       FROM (
@@ -79,13 +80,17 @@ BEGIN
         HAVING COUNT(*) > 1
            AND (
              COUNT(DISTINCT request_hash) > 1
-             OR COUNT(DISTINCT COALESCE(result_payload::text, '<NULL>')) > 1
+             OR COUNT(DISTINCT result_payload) > 1
+             OR (
+               COUNT(*) FILTER (WHERE result_payload IS NULL) > 0
+               AND COUNT(*) FILTER (WHERE result_payload IS NOT NULL) > 0
+             )
            )
       ) AS conflicts;
 
     IF divergent_count > 0 THEN
       RAISE EXCEPTION
-        'Migration halted: % divergent duplicate (tenant_id, idempotency_key) group(s) found in idempotent_effects. Inspect with: SELECT tenant_id, idempotency_key, session_id, request_hash, result_payload FROM idempotent_effects WHERE (tenant_id, idempotency_key) IN (SELECT tenant_id, idempotency_key FROM idempotent_effects GROUP BY 1, 2 HAVING COUNT(*) > 1); reconcile conflicting rows manually before re-running migration.',
+        'Migration halted: % divergent duplicate (tenant_id, idempotency_key) group(s) found in idempotent_effects. Inspect conflicting rows only with: SELECT tenant_id, idempotency_key, session_id, request_hash, result_payload FROM idempotent_effects WHERE (tenant_id, idempotency_key) IN (SELECT tenant_id, idempotency_key FROM idempotent_effects GROUP BY 1, 2 HAVING COUNT(*) > 1 AND (COUNT(DISTINCT request_hash) > 1 OR COUNT(DISTINCT result_payload) > 1 OR (COUNT(*) FILTER (WHERE result_payload IS NULL) > 0 AND COUNT(*) FILTER (WHERE result_payload IS NOT NULL) > 0))); reconcile conflicting rows manually before re-running migration.',
         divergent_count;
     END IF;
 

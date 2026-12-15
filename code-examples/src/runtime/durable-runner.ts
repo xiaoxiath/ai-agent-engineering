@@ -73,29 +73,49 @@ function isLocalPidAlive(pid: number): boolean {
 }
 
 /**
- * Builds a strictly tenant-isolated checkpoint view so a cross-tenant call on the same
- * `sessionId` NEVER inherits or leaks another tenant's `tenantId`, `messages`, `pendingReason`,
- * `pendingToolCall`, or `completedEffects` across success, replay, or `isError` branches.
+ * Builds a tenant-scoped checkpoint view:
+ * - When `fallback` cleanly belongs to `tenantId` (`!fallbackTainted`), preserves `fallback`'s
+ *   same-tenant `completedEffects`, `messages`, `pendingReason`, and `pendingToolCall`.
+ * - When `fallback` belongs to a different tenant OR is an untagged legacy checkpoint tainted by
+ *   foreign-tenant ledger entries (`fallbackTainted`), strips all foreign state cleanly.
  */
 function buildIsolatedTenantCheckpoint(
   fallback: SessionCheckpoint,
   tenantId: string,
-  completed?: { readonly key: string; readonly result: ToolResult }
+  options: {
+    readonly fallbackTainted?: boolean;
+    readonly completed?: { readonly key: string; readonly result: ToolResult };
+  } = {}
 ): SessionCheckpoint {
-  const fallbackMatchesTenant = (fallback.tenantId ?? "default") === tenantId;
+  const preserveFallback =
+    !options.fallbackTainted && (fallback.tenantId ?? "default") === tenantId;
   const completedEffects: Record<string, ToolResult> = {};
   const effectTenants: Record<string, string> = {};
-  if (completed) {
-    completedEffects[completed.key] = completed.result;
-    effectTenants[completed.key] = tenantId;
+
+  if (preserveFallback) {
+    for (const key of Object.keys(fallback.completedEffects)) {
+      const keyOwner =
+        fallback.effectTenants && Object.hasOwn(fallback.effectTenants, key)
+          ? fallback.effectTenants[key]
+          : fallback.tenantId ?? "default";
+      if (keyOwner === tenantId) {
+        completedEffects[key] = fallback.completedEffects[key]!;
+        effectTenants[key] = tenantId;
+      }
+    }
   }
+  if (options.completed) {
+    completedEffects[options.completed.key] = options.completed.result;
+    effectTenants[options.completed.key] = tenantId;
+  }
+
   return {
     sessionId: fallback.sessionId,
     tenantId,
-    status: fallbackMatchesTenant ? fallback.status : "running",
-    messages: fallbackMatchesTenant ? fallback.messages : [],
-    pendingToolCall: fallbackMatchesTenant ? fallback.pendingToolCall : undefined,
-    pendingReason: fallbackMatchesTenant ? fallback.pendingReason : undefined,
+    status: preserveFallback ? fallback.status : "running",
+    messages: preserveFallback ? fallback.messages : [],
+    pendingToolCall: preserveFallback ? fallback.pendingToolCall : undefined,
+    pendingReason: preserveFallback ? fallback.pendingReason : undefined,
     completedEffects,
     effectTenants,
     updatedAt: new Date().toISOString(),
@@ -190,41 +210,74 @@ export class FileCheckpointStore {
     }
   }
 
-  /**
-   * Detects whether another tenant already owns a `v2.effect` / `v3.effect` record for the same
-   * `(sessionId, idempotencyKey)`, preventing an untagged legacy checkpoint from misattributing
-   * another tenant's mirrored `completedEffects` entry to `"default"`.
-   */
-  async hasForeignEffectRecordForSession(
-    sessionId: string,
-    idempotencyKey: string,
-    tenantId: string
-  ): Promise<boolean> {
+  private async listAllEffectRecords(): Promise<IdempotentEffectRecord[]> {
     let entries: string[];
     try {
       entries = await readdir(this.dir);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw err;
     }
+    const records: IdempotentEffectRecord[] = [];
     for (const name of entries) {
       if (!/^v[23]\.effect\.[0-9a-f]+\.json$/.test(name)) continue;
       try {
         const raw = await readFile(path.join(this.dir, name), "utf8");
         const parsed = JSON.parse(raw) as Partial<IdempotentEffectRecord>;
         if (
-          parsed.sessionId === sessionId &&
-          parsed.idempotencyKey === idempotencyKey &&
           typeof parsed.tenantId === "string" &&
-          parsed.tenantId !== tenantId
+          typeof parsed.idempotencyKey === "string" &&
+          typeof parsed.sessionId === "string"
         ) {
-          return true;
+          records.push(parsed as IdempotentEffectRecord);
         }
       } catch {
-        // Ignore transient/unrelated entries during scan.
+        // Ignore transient/unrelated files during scan.
+      }
+    }
+    return records;
+  }
+
+  /**
+   * Checks whether an untagged legacy checkpoint may contain foreign-tenant data (either via
+   * another tenant's `v2/v3.effect` record for that `sessionId`, or for any key mirrored inside
+   * `cp.completedEffects` across any session).
+   */
+  async isCheckpointTaintedByForeignTenant(
+    cp: SessionCheckpoint,
+    tenantId: string,
+    targetKey?: string
+  ): Promise<boolean> {
+    if (cp.tenantId !== undefined) {
+      return cp.tenantId !== tenantId;
+    }
+    if (tenantId !== "default") {
+      return true;
+    }
+    if (cp.effectTenants) {
+      for (const k of Object.keys(cp.effectTenants)) {
+        if (cp.effectTenants[k] !== tenantId) return true;
+      }
+    }
+    const records = await this.listAllEffectRecords();
+    for (const rec of records) {
+      if (rec.tenantId === tenantId) continue;
+      if (rec.sessionId === cp.sessionId) return true;
+      if (Object.hasOwn(cp.completedEffects, rec.idempotencyKey)) return true;
+      if (targetKey !== undefined && rec.idempotencyKey === targetKey && Object.hasOwn(cp.completedEffects, targetKey)) {
+        return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Checks whether ANY `v2/v3.effect` ledger record across ANY session belongs to a foreign
+   * tenant for `idempotencyKey`, preventing cross-session legacy replay misattribution.
+   */
+  async hasForeignEffectRecordForKey(idempotencyKey: string, tenantId: string): Promise<boolean> {
+    const records = await this.listAllEffectRecords();
+    return records.some((rec) => rec.idempotencyKey === idempotencyKey && rec.tenantId !== tenantId);
   }
 
   async loadEffectRecord(tenantId: string, idempotencyKey: string): Promise<IdempotentEffectRecord | null> {
@@ -329,23 +382,60 @@ export class FileCheckpointStore {
       lockPath,
       `session:${fallbackCheckpoint.sessionId}`,
       async () => {
-        const latest = (await this.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-        const checkpointTenant = latest.tenantId ?? "default";
-        if (checkpointTenant !== tenantId) {
-          // Never write into or inherit another tenant's session-local checkpoint state.
+        const diskLatest = await this.load(fallbackCheckpoint.sessionId);
+        if (diskLatest !== null) {
+          const diskTainted = await this.isCheckpointTaintedByForeignTenant(
+            diskLatest,
+            tenantId,
+            idempotencyKey
+          );
+          if (diskTainted) {
+            const fallbackTainted = await this.isCheckpointTaintedByForeignTenant(
+              fallbackCheckpoint,
+              tenantId,
+              idempotencyKey
+            );
+            // Never overwrite or leak another tenant's session-local checkpoint state.
+            return buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
+              fallbackTainted,
+              completed: { key: idempotencyKey, result },
+            });
+          }
+          const updated: SessionCheckpoint = {
+            ...diskLatest,
+            completedEffects: {
+              ...diskLatest.completedEffects,
+              [idempotencyKey]: result,
+            },
+            effectTenants: {
+              ...(diskLatest.effectTenants ?? {}),
+              [idempotencyKey]: tenantId,
+            },
+            updatedAt: new Date().toISOString(),
+          };
+          await this.save(updated);
+          return updated;
+        }
+
+        const fallbackTainted = await this.isCheckpointTaintedByForeignTenant(
+          fallbackCheckpoint,
+          tenantId,
+          idempotencyKey
+        );
+        if (fallbackTainted) {
           return buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
-            key: idempotencyKey,
-            result,
+            fallbackTainted: true,
+            completed: { key: idempotencyKey, result },
           });
         }
         const updated: SessionCheckpoint = {
-          ...latest,
+          ...fallbackCheckpoint,
           completedEffects: {
-            ...latest.completedEffects,
+            ...fallbackCheckpoint.completedEffects,
             [idempotencyKey]: result,
           },
           effectTenants: {
-            ...(latest.effectTenants ?? {}),
+            ...(fallbackCheckpoint.effectTenants ?? {}),
             [idempotencyKey]: tenantId,
           },
           updatedAt: new Date().toISOString(),
@@ -396,13 +486,15 @@ export async function executeIdempotentEffect(
     const existingRecord = await store.loadEffectRecord(tenantId, idempotencyKey);
     const diskCp = await store.load(fallbackCheckpoint.sessionId);
     const initialCp = diskCp ?? fallbackCheckpoint;
-    const diskBelongsToTenant = diskCp !== null && (diskCp.tenantId ?? "default") === tenantId;
+    const diskOwnedCleanly =
+      diskCp !== null &&
+      !(await store.isCheckpointTaintedByForeignTenant(diskCp, tenantId, idempotencyKey));
 
     // 1. Authoritative cross-session effect ledger (`v3.effect` / verified legacy `v2.effect`):
     //    check `"succeeded"` AND `"pending"` BEFORE any legacy checkpoint fallback!
     if (existingRecord?.status === "succeeded" && existingRecord.result) {
       const synced =
-        diskBelongsToTenant && Object.hasOwn(diskCp.completedEffects, idempotencyKey)
+        diskOwnedCleanly && Object.hasOwn(diskCp.completedEffects, idempotencyKey)
           ? diskCp
           : await store.recordCompletedEffectOnSession(
               fallbackCheckpoint,
@@ -449,7 +541,7 @@ export async function executeIdempotentEffect(
 
     // 3. Legacy session-local checkpoint fallback (ONLY when no v2/v3 ledger record exists):
     //    use `Object.hasOwn()` to prevent prototype-key hits (`"constructor"`, `"toString"`),
-    //    and refuse untagged legacy entries if another tenant already owns a ledger record for it.
+    //    and refuse untagged legacy entries if ANY foreign tenant owns a ledger record for that key.
     if (existingRecord === null && Object.hasOwn(initialCp.completedEffects, idempotencyKey)) {
       const hasExplicitTag =
         initialCp.effectTenants !== undefined && Object.hasOwn(initialCp.effectTenants, idempotencyKey);
@@ -458,11 +550,7 @@ export async function executeIdempotentEffect(
       if (explicitOwner !== undefined) {
         canTrustLegacy = explicitOwner === tenantId;
       } else if (tenantId === "default") {
-        canTrustLegacy = !(await store.hasForeignEffectRecordForSession(
-          initialCp.sessionId,
-          idempotencyKey,
-          tenantId
-        ));
+        canTrustLegacy = !(await store.hasForeignEffectRecordForKey(idempotencyKey, tenantId));
       }
       if (canTrustLegacy) {
         const legacyCached = initialCp.completedEffects[idempotencyKey];
@@ -486,14 +574,24 @@ export async function executeIdempotentEffect(
     const freshResult = await effectFn();
 
     // 5. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
-    //    do NOT poison `completedEffects` (or leak another tenant's checkpoint state) so callers can retry!
+    //    preserve same-tenant history without leaking any foreign-tenant checkpoint state!
     if (freshResult.isError) {
       await store.deleteEffectRecord(tenantId, idempotencyKey);
       const latest = await store.load(fallbackCheckpoint.sessionId);
-      const safeCheckpoint =
-        latest !== null && (latest.tenantId ?? "default") === tenantId
-          ? latest
-          : buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId);
+      const latestOwnedCleanly =
+        latest !== null &&
+        !(await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
+      if (latestOwnedCleanly) {
+        return { result: freshResult, replayed: false, checkpoint: latest };
+      }
+      const fallbackTainted = await store.isCheckpointTaintedByForeignTenant(
+        fallbackCheckpoint,
+        tenantId,
+        idempotencyKey
+      );
+      const safeCheckpoint = buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
+        fallbackTainted,
+      });
       return { result: freshResult, replayed: false, checkpoint: safeCheckpoint };
     }
 

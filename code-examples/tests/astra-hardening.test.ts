@@ -711,6 +711,130 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     assert.equal(defaultReconcileCalls, 1);
     assert.equal(defaultRec.reconciled, true);
     assert.equal(defaultRec.result.output, "default-reconciled-ok");
+    // Untagged legacy checkpoint tainted by tenant A MUST NOT leak A's messages/pendingReason/pendingToolCall!
+    assert.deepEqual(defaultRec.checkpoint.messages, []);
+    assert.equal(defaultRec.checkpoint.pendingReason, undefined);
+    assert.equal(defaultRec.checkpoint.pendingToolCall, undefined);
+    assert.equal(defaultRec.checkpoint.completedEffects[mixKey]?.output, "default-reconciled-ok");
+
+    // 8b. Reconcile returning null + retry returning isError:true on tainted legacy checkpoint MUST NOT leak tenant A's receipt
+    const mixKey2 = "refund-req:MIX-PEND-ERR";
+    const mixCp2: SessionCheckpoint = {
+      sessionId: "sess-legacy-mix-2",
+      status: "waiting_human_approval",
+      messages: [{ role: "user", content: "secret-A-2", provenance: "trusted_user" }],
+      pendingReason: "reason-A-2",
+      pendingToolCall: { id: "tc-A", name: "refund", arguments: {} },
+      completedEffects: { [mixKey2]: { output: "tenant-A-receipt-2" } },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(mixCp2);
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`tenant-A::${mixKey2}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "tenant-A",
+        idempotencyKey: mixKey2,
+        sessionId: mixCp2.sessionId,
+        status: "succeeded",
+        result: { output: "tenant-A-receipt-2" },
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`default::${mixKey2}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "default",
+        idempotencyKey: mixKey2,
+        sessionId: mixCp2.sessionId,
+        status: "pending",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    const defaultRetryErr = await executeIdempotentEffect(
+      store,
+      mixCp2,
+      mixKey2,
+      async () => ({ output: "retry-failed", isError: true }),
+      { tenantId: "default", reconcile: async () => null }
+    );
+    assert.equal(defaultRetryErr.result.isError, true);
+    assert.deepEqual(defaultRetryErr.checkpoint.completedEffects, {});
+    assert.deepEqual(defaultRetryErr.checkpoint.messages, []);
+    assert.equal(defaultRetryErr.checkpoint.pendingReason, undefined);
+    assert.equal(defaultRetryErr.checkpoint.pendingToolCall, undefined);
+
+    // 8c. Legacy cross-session replay: tenant A succeeded in S1 (ledger records S1) and mirrored into S2;
+    //     default running the same key in S2 MUST NOT replay A's receipt!
+    const crossKey = "refund-req:CROSS-S1-S2";
+    const cpS2Untagged: SessionCheckpoint = {
+      sessionId: "sess-legacy-S2",
+      status: "running",
+      messages: [],
+      completedEffects: { [crossKey]: { output: "tenant-A-S1-receipt" } },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(cpS2Untagged);
+    await writeFile(
+      path.join(dir, `v2.effect.${createHash("sha256").update(`tenant-A::${crossKey}`).digest("hex")}.json`),
+      JSON.stringify({
+        tenantId: "tenant-A",
+        idempotencyKey: crossKey,
+        sessionId: "sess-legacy-S1",
+        status: "succeeded",
+        result: { output: "tenant-A-S1-receipt" },
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    let defaultS2Runs = 0;
+    const defaultS2Res = await executeIdempotentEffect(
+      store,
+      cpS2Untagged,
+      crossKey,
+      async () => {
+        defaultS2Runs++;
+        return { output: "default-S2-fresh", isError: false };
+      },
+      { tenantId: "default" }
+    );
+    assert.equal(defaultS2Runs, 1);
+    assert.equal(defaultS2Res.replayed, false);
+    assert.equal(defaultS2Res.result.output, "default-S2-fresh");
+
+    // 8d. Same-tenant fallback history preservation when no disk checkpoint exists and a second key fails (`isError: true`)
+    const memOnlyCp: SessionCheckpoint = {
+      sessionId: "sess-no-disk-yet",
+      tenantId: "tenant-mem",
+      status: "running",
+      messages: [{ role: "user", content: "mem-user", provenance: "trusted_user" }],
+      completedEffects: { first: { output: "first-cached-receipt" } },
+      updatedAt: new Date().toISOString(),
+    };
+    const secondErr = await executeIdempotentEffect(
+      store,
+      memOnlyCp,
+      "second",
+      async () => ({ output: "second-transient-error", isError: true }),
+      { tenantId: "tenant-mem" }
+    );
+    assert.equal(secondErr.result.isError, true);
+    assert.equal(secondErr.checkpoint.completedEffects.first?.output, "first-cached-receipt");
+    let firstReRuns = 0;
+    const firstAfterErr = await executeIdempotentEffect(
+      store,
+      secondErr.checkpoint,
+      "first",
+      async () => {
+        firstReRuns++;
+        return { output: "SHOULD_NOT_RERUN", isError: false };
+      },
+      { tenantId: "tenant-mem" }
+    );
+    assert.equal(firstReRuns, 0);
+    assert.equal(firstAfterErr.replayed, true);
+    assert.equal(firstAfterErr.result.output, "first-cached-receipt");
 
     // 9. Cross-tenant isolation on BOTH isError and success branches:
     //    Tenant B on Tenant A's session MUST NEVER receive A's tenantId, messages, pendingReason, or completedEffects!

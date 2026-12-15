@@ -677,9 +677,11 @@ const SITE_JS = `
 (function () {
   var root = document.documentElement;
   var themeBtn = document.getElementById("theme-toggle");
+  var isEnDoc = (root.getAttribute("lang") || "").toLowerCase().indexOf("en") === 0;
   function syncThemeLabel() {
     if (!themeBtn) return;
-    themeBtn.textContent = root.getAttribute("data-theme") === "dark" ? "浅色" : "深色";
+    var isDark = root.getAttribute("data-theme") === "dark";
+    themeBtn.textContent = isEnDoc ? (isDark ? "Light" : "Dark") : (isDark ? "浅色" : "深色");
   }
   syncThemeLabel();
   if (themeBtn) {
@@ -1028,25 +1030,54 @@ function extractChapterDescription(md, fallback) {
   return combined.length > 135 ? `${combined.slice(0, 134)}…` : combined;
 }
 
-function renderTopbar(base, showMenuBtn) {
+const ZH_TO_EN_SLUG = {
+  ch01: "ch01",
+  ch02: "ch02",
+  ch03: "ch03",
+  ch11: "ch03",
+  ch08: "ch08",
+  ch09: "ch09",
+  "appendix-c": "checklist",
+};
+const EN_TO_ZH_SLUG = {
+  "": "",
+  ch01: "ch01",
+  ch02: "ch02",
+  ch03: "ch03",
+  ch08: "ch08",
+  ch09: "ch09",
+  checklist: "appendix-c",
+};
+
+function renderTopbar(base, showMenuBtn, opts = {}) {
+  const isEn = opts.lang === "en";
+  const switchHref = opts.switchHref ?? (isEn ? base : `${base}en/`);
+  const switchLabel = isEn ? "中文" : "EN";
+  const switchAria = isEn ? "切换到中文完整版" : "Switch to English Preview";
+  const brandHref = isEn ? `${base}en/` : base;
+  const brandTitle = isEn ? "AI Agent Engineering" : "AI Agent 工程";
+  const menuLabel = isEn ? "Menu" : "目录";
+  const searchLabel = isEn ? "Search" : "搜索";
+  const labsLabel = isEn ? "Labs" : "实验室";
+  const themeLabel = isEn ? "Dark" : "深色";
   return `<header class="topbar">
   <div class="topbar-left">
-    ${showMenuBtn ? '<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="展开目录" aria-controls="sidebar" aria-expanded="false">目录</button>' : ""}
-    <a class="brand" href="${base}">
-      <span>AI Agent 工程</span>
+    ${showMenuBtn ? `<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="${isEn ? "Toggle navigation" : "展开目录"}" aria-controls="sidebar" aria-expanded="false">${menuLabel}</button>` : ""}
+    <a class="brand" href="${brandHref}">
+      <span>${brandTitle}</span>
       <span class="brand-badge">v2.1 · 2026</span>
     </a>
   </div>
   <div class="topbar-actions">
-    <button id="search-open" class="search-trigger" type="button" aria-label="搜索全书">
-      <span>搜索</span>
+    <button id="search-open" class="search-trigger" type="button" aria-label="${isEn ? "Search book" : "搜索全书"}">
+      <span>${searchLabel}</span>
       <kbd>⌘K</kbd>
     </button>
-    <a class="btn-icon hide-mobile" href="${base}labs/">实验室</a>
-    <a class="btn-icon hide-mobile" href="${base}en/">EN</a>
+    <a class="btn-icon hide-mobile" href="${base}labs/">${labsLabel}</a>
+    <a class="btn-icon" href="${switchHref}" aria-label="${switchAria}" hreflang="${isEn ? "zh-CN" : "en"}">${switchLabel}</a>
     <a class="btn-icon hide-mobile" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a>
     <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库"><span aria-hidden="true">★</span><span class="star-label"> GitHub</span></a>
-    <button id="theme-toggle" class="btn-icon" type="button" aria-label="切换主题">深色</button>
+    <button id="theme-toggle" class="btn-icon" type="button" aria-label="${isEn ? "Toggle theme" : "切换主题"}">${themeLabel}</button>
   </div>
 </header>`;
 }
@@ -1272,6 +1303,9 @@ function buildSite(outDir) {
         `《AI Agent 工程（第 2 版 / 2026）》${sec.part ? `${sec.part} · ` : ""}${sec.title}`
       );
 
+      const enTargetSlug = ZH_TO_EN_SLUG[sec.slug];
+      const switchHref = enTargetSlug ? `${base}en/${enTargetSlug}/` : `${base}en/`;
+
       const pageHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1283,7 +1317,7 @@ ${renderHeadMeta({
 })}
 </head>
 <body data-base="${base}">
-${renderTopbar(base, true)}
+${renderTopbar(base, true, { lang: "zh", switchHref })}
 <div class="layout">
   ${renderSidebar(sections, sec.slug, base)}
   <main class="content-wrap">
@@ -1347,6 +1381,8 @@ ${renderSearchModal()}
         ${prev ? `<a class="pager-card prev" href="${base}en/${prev.slug ? `${prev.slug}/` : ""}"><div class="pager-label">← Previous</div><div class="pager-title">${escapeHtml(prev.navTitle)}</div></a>` : "<div></div>"}
         ${next ? `<a class="pager-card next" href="${base}en/${next.slug ? `${next.slug}/` : ""}"><div class="pager-label">Next →</div><div class="pager-title">${escapeHtml(next.navTitle)}</div></a>` : "<div></div>"}
       </nav>`;
+      const zhTargetSlug = EN_TO_ZH_SLUG[page.slug] ?? "";
+      const switchHref = zhTargetSlug ? `${base}${zhTargetSlug}/` : base;
       const enHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1358,7 +1394,7 @@ ${renderHeadMeta({
 })}
 </head>
 <body data-base="${base}">
-${renderTopbar(base, true)}
+${renderTopbar(base, true, { lang: "en", switchHref })}
 <div class="layout">
   ${renderEnSidebar(page.slug, base)}
   <main class="content-wrap">

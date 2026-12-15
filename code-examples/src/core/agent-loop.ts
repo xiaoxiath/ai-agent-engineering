@@ -548,7 +548,7 @@ export async function runAgentLoop(
       // mid-flight revocation, cancellation, expiry, or concurrent retries cannot slip through.
       const isMultiCallBatch = toolCalls.length > 1;
       const prepared: Array<
-        | { readonly kind: "execute"; readonly call: ToolCall }
+        | { readonly kind: "execute"; readonly rawCall: ToolCall; readonly call: ToolCall }
         | { readonly kind: "denied"; readonly call: ToolCall; readonly reason: string }
       > = [];
 
@@ -558,11 +558,15 @@ export async function runAgentLoop(
             pairAllRemainingAsAborted("[ABORTED] Operation aborted before tool pre-authorization.");
             return finish("aborted", "", "Run aborted during tool pre-authorization");
           }
+          const rawCallSnapshot: ToolCall = {
+            ...call,
+            arguments: structuredClone(call.arguments),
+          };
           if (config.hooks?.preToolUse) {
             const decision = await config.hooks.preToolUse({
               sessionId,
               step,
-              toolCall: call,
+              toolCall: { ...rawCallSnapshot, arguments: structuredClone(rawCallSnapshot.arguments) },
               messages,
               phase: "precheck",
             });
@@ -603,11 +607,11 @@ export async function runAgentLoop(
             }
 
             const effectiveCall = decision.modifiedArgs
-              ? { ...call, arguments: decision.modifiedArgs }
-              : call;
-            prepared.push({ kind: "execute", call: effectiveCall });
+              ? { ...rawCallSnapshot, arguments: decision.modifiedArgs }
+              : rawCallSnapshot;
+            prepared.push({ kind: "execute", rawCall: rawCallSnapshot, call: effectiveCall });
           } else {
-            prepared.push({ kind: "execute", call });
+            prepared.push({ kind: "execute", rawCall: rawCallSnapshot, call: rawCallSnapshot });
           }
         }
 
@@ -636,7 +640,7 @@ export async function runAgentLoop(
             const preDecision = await config.hooks.preToolUse({
               sessionId,
               step,
-              toolCall: effectiveCall,
+              toolCall: { ...item.rawCall, arguments: structuredClone(item.rawCall.arguments) },
               messages,
               phase: "precheck",
             });
@@ -680,9 +684,9 @@ export async function runAgentLoop(
               });
               continue;
             }
-            if (preDecision.modifiedArgs) {
-              effectiveCall = { ...effectiveCall, arguments: preDecision.modifiedArgs };
-            }
+            effectiveCall = preDecision.modifiedArgs
+              ? { ...item.rawCall, arguments: preDecision.modifiedArgs }
+              : item.rawCall;
           }
           if (effectiveCall.rawArgumentsError) {
             pushToolResult({
@@ -738,11 +742,12 @@ export async function runAgentLoop(
 
           // Final execution-boundary authorization & single-use grant claim AFTER the last async
           // wait (`tool_call_started`) and synchronously before `registered.execute()` when hooks are sync.
+          // Always re-evaluate from `item.rawCall` so non-idempotent `modifiedArgs` hooks NEVER stack twice.
           if (config.hooks?.preToolUse) {
             const maybeDecision = config.hooks.preToolUse({
               sessionId,
               step,
-              toolCall: effectiveCall,
+              toolCall: { ...item.rawCall, arguments: structuredClone(item.rawCall.arguments) },
               messages,
               phase: "execute",
             });
@@ -793,8 +798,10 @@ export async function runAgentLoop(
               });
               continue;
             }
+            effectiveCall = execDecision.modifiedArgs
+              ? { ...item.rawCall, arguments: execDecision.modifiedArgs }
+              : item.rawCall;
             if (execDecision.modifiedArgs) {
-              effectiveCall = { ...effectiveCall, arguments: execDecision.modifiedArgs };
               const postModValidationError = validateToolArgs(registered.definition, effectiveCall.arguments);
               if (postModValidationError) {
                 pushToolResult({

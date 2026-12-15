@@ -127,10 +127,10 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 1. **零部分副作用**：如果按「鉴权一个、执行一个」的朴素写法逐个处理，第一个 `write_file` 已经改写磁盘，紧接着第二个 `send_email` 触发人工审批（`ask_human`）导致循环中断，整批操作只执行了一半，既难回滚又难重放。
 2. **批内实时污点拦截**：如果只在整批执行前检查一次策略、执行期间不再复检，那么在 Phase A 预检 `[read_crm, http_post]` 时，`read_crm` 尚未运行，`messages` 里还没有私密数据读取痕迹，`http_post` 就会绕过策略检查；等 Phase B 依次执行完 `read_crm` 并紧接着跑 `http_post` 时，同一轮助手消息内就已经发生了典型的「致命三要素（Lethal Trifecta）」数据外泄！
 
-为此，[hooks.ts](../../code-examples/src/core/hooks.ts) 中 `preToolUse` 的上下文参数引入可选字段 `phase?: "precheck" | "execute"`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 把批次处理拆成**两阶段协同鉴权**（完整实现见 `L476–L734`）：
+为此，[hooks.ts](../../code-examples/src/core/hooks.ts) 中 `preToolUse` 的上下文参数引入可选字段 `phase?: "precheck" | "execute"`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 把批次处理拆成**两阶段协同鉴权**（完整实现见 `L549–L819`）：
 
-- **Phase A · 整批预鉴权（`L476–L544`）**：多调用批次（`isMultiCallBatch = toolCalls.length > 1`）先在产生任何外部副作用前，以 `phase: "precheck"` 依次评估批内全部调用（单调用批次直接以 `phase: "execute"` 评估一次）。只要**任意一个调用**返回 `ask_human`，立刻发射 `tool_call_blocked`（`requiresApproval: true`）并以 `interrupted_for_approval` 退出，确保该批次在外部世界留下**零部分副作用**；返回 `deny` 的调用先记入 `prepared` 留待 Phase B 回填错误；返回 `allow` 且带 `modifiedArgs` 的调用生成新参数快照。由于多调用预检显式标记为 `"precheck"`，第 9 章策略引擎不会在此阶段核销一次性审批凭证（`ApprovalGrant`），避免批次后半段因其他调用拦截而白白浪费已审批的凭证。
-- **Phase B · 实时复检与原子核销（`L546–L734`）**：确认整批无挂起后，逐项处理 `prepared`。对多调用批次中的每一项可执行调用，循环在真正执行前都会对着**实时更新后的 `messages`** 重跑 `preToolUse(..., phase: "execute")`，既能当场识破前序工具新引入的批内污点（如 `[read_crm, http_post]` 构成的批内 Lethal Trifecta），也能在这一刻原子核销一次性 `ApprovalGrant`。
+- **Phase A · 整批预鉴权（`L549–L616`）**：无论单调用还是多调用批次，循环在产生任何外部副作用与发射 `tool_call_started` 之前，都先对原始参数快照 `rawCallSnapshot` 以 `phase: "precheck"` 依次评估批内全部调用。只要**任意一个调用**返回 `ask_human`，立刻发射 `tool_call_blocked`（`requiresApproval: true`）并以 `interrupted_for_approval` 退出，确保该批次在外部世界留下**零部分副作用**；返回 `deny` 的调用先记入 `prepared` 留待 Phase B 回填错误；返回 `allow` 且带 `modifiedArgs` 的调用同时保留 `rawCall` 与生效参数。由于预检显式标记为 `"precheck"`，第 9 章策略引擎与第 14 章交互执行钩子都不会在此阶段提前核销一次性审批凭证（`ApprovalGrant`）。
+- **Phase B · 事件后最终复核与原子核销（`L618–L819`）**：确认整批无挂起后，逐项处理 `prepared`（多调用批次先针对实时更新后的 `messages` 再跑一次 `precheck` 拦截批内新增污点），在 `tool_call_started` 异步事件监听结束后、**紧贴 `registered.execute()` 之前**，统一从原始参数快照 `item.rawCall` 重新执行 `preToolUse(..., phase: "execute")`——既避免非幂等 `modifiedArgs` 钩子跨阶段重复叠加，又让同步策略/交互钩子在零微任务间隙内完成撤权/过期复核与单次 `ApprovalGrant` 原子占用。
 
 需要特别注意一条面向真实模型 API 的恢复协议约束：由于 `L257` 已经把包含完整 `toolCalls` 数组的助手消息写入了 `messages`，后续对接 OpenAI / Anthropic 等真实接口恢复会话时，Control Plane（第 8 章）必须把审批通过后执行的结果（或拒绝原因）与该助手消息里的每一个 `toolCalls` ID 一一配对补齐 `role: "tool"` 消息，绝不能留出悬空未闭合的 `tool_call_id`。
 

@@ -37,7 +37,7 @@
 
 <!-- Arrow 1 -> 2 -->
 <line x1="170" y1="202" x2="170" y2="238" stroke="#4F46E5" stroke-width="2" marker-end="url(#arr-indigo)" />
-<text x="178" y="225" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#3730A3">单胜者原子写入（不可逆禁 always）</text>
+<text x="176" y="225" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10" fill="#3730A3">单胜者原子写入（不可逆禁 always）</text>
 
 <!-- State 2: answered -->
 <rect x="52" y="242" width="236" height="58" rx="9" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.5" filter="url(#card-shadow)" />

@@ -1234,4 +1234,131 @@ test("Regression P0-1/P0-2/P1/P2: Atomic shared execution claim, post-tool_call_
   assert.equal(partialRpc.pendingCount(), 0);
   assert.equal(partialFrames.length, 2);
   assert.equal((JSON.parse(partialFrames[1]!) as { type: string }).type, "extension_ui_close");
+
+  // Non-idempotent `modifiedArgs` regression: MUST compute fresh from rawCall (NEVER apply n -> n+1 twice!)
+  const incHook = {
+    preToolUse: ({ toolCall }: { toolCall: { arguments: Record<string, unknown> } }) => ({
+      action: "allow" as const,
+      modifiedArgs: { n: Number(toolCall.arguments["n"]) + 1 },
+    }),
+  };
+  const incDef = {
+    name: "inc_op",
+    description: "Incremented op",
+    sideEffect: "write_local" as const,
+    parameters: { type: "object" as const, properties: { n: { type: "number" as const, description: "N" } }, required: ["n"] },
+  };
+  let seenStartedN: number | undefined;
+  let seenExecutedN: number | undefined;
+  let seenCompletedN: number | undefined;
+  const incBus = new EventBus();
+  incBus.subscribe((ev) => {
+    if (ev.type === "tool_call_started") seenStartedN = Number(ev.toolCall.arguments["n"]);
+    if (ev.type === "tool_call_completed") seenCompletedN = Number(ev.toolCall.arguments["n"]);
+  });
+  let incTurn = 0;
+  await runAgentLoop([{ role: "user", content: "inc" }], {
+    sessionId: "s-inc-1",
+    model: "stub",
+    systemPrompt: "sys",
+    eventBus: incBus,
+    provider: {
+      name: "stub",
+      async generate() {
+        incTurn += 1;
+        if (incTurn === 1) {
+          return {
+            message: { role: "assistant", content: "", toolCalls: [{ id: "c-inc-1", name: "inc_op", arguments: { n: 7 } }] },
+            finishReason: "tool_calls",
+            usage: { inputTokens: 10, outputTokens: 5 },
+          };
+        }
+        return { message: { role: "assistant", content: "ok" }, finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    },
+    tools: [
+      {
+        definition: incDef,
+        async execute(args) {
+          seenExecutedN = Number(args["n"]);
+          return { output: `n=${args["n"]}` };
+        },
+      },
+    ],
+    hooks: incHook,
+  });
+  assert.equal(seenStartedN, 8);
+  assert.equal(seenExecutedN, 8);
+  assert.equal(seenCompletedN, 8);
+
+  // Same non-idempotent modifier composed with Interaction + Policy approval bound to transformed n=8 MUST execute ONCE with 8!
+  const incStore = new InteractionRequestStore();
+  const incAp = incStore.createApproval({
+    id: "ap-inc-8",
+    sessionId: "s-inc-2",
+    runId: "r-inc-2",
+    title: "Approve n=8",
+    callId: "c-inc-2",
+    toolName: "inc_op",
+    arguments: { n: 8 },
+    expectedStateHash: "h-inc",
+    irreversible: true,
+    responseCapability: "live",
+    now: 2000,
+    ttlMs: 60_000,
+  });
+  const incApprove = incStore.approve({
+    commandId: "cmd-inc-8",
+    requestId: incAp.id,
+    scope: "once",
+    expectedArgsHash: incAp.argsHash,
+    liveStateHash: "h-inc",
+    trustedActorId: "alice",
+    now: 2050,
+  });
+  incStore.recordDeliveryOutcome(incAp.id, true, 2100);
+  let approvedExecutedN: number | undefined;
+  let approvedExecCount = 0;
+  let incTurn2 = 0;
+  await runAgentLoop([{ role: "user", content: "inc approved" }], {
+    sessionId: "s-inc-2",
+    model: "stub",
+    systemPrompt: "sys",
+    provider: {
+      name: "stub",
+      async generate() {
+        incTurn2 += 1;
+        if (incTurn2 === 1) {
+          return {
+            message: { role: "assistant", content: "", toolCalls: [{ id: "c-inc-2", name: "inc_op", arguments: { n: 7 } }] },
+            finishReason: "tool_calls",
+            usage: { inputTokens: 10, outputTokens: 5 },
+          };
+        }
+        return { message: { role: "assistant", content: "ok" }, finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5 } };
+      },
+    },
+    tools: [
+      {
+        definition: { ...incDef, sideEffect: "irreversible" },
+        async execute(args) {
+          approvedExecCount += 1;
+          approvedExecutedN = Number(args["n"]);
+          return { output: `n=${args["n"]}` };
+        },
+      },
+    ],
+    hooks: composeHooks(
+      incHook,
+      createInteractionExecutionHook(incStore, { now: () => 2200 }),
+      createPolicyHook({
+        toolDefinitions: [{ ...incDef, sideEffect: "irreversible" }],
+        approvalGrants: [incApprove.grant!],
+        now: () => 2200,
+        getStateHash: () => "h-inc",
+      })
+    ),
+  });
+  assert.equal(approvedExecCount, 1);
+  assert.equal(approvedExecutedN, 8);
 });

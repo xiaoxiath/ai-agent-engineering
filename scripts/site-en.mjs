@@ -7,23 +7,23 @@ export const EN_PAGES = [
   {
     slug: "",
     navTitle: "Overview & Quickstart",
-    title: "AI Agent Engineering (v2.1) — English Preview",
+    title: "AI Agent Engineering (v2.2) — English Preview",
     description:
-      "Production Agent System = Model + Harness + Control Plane. Zero-dependency TypeScript reference harness, 12-invariant conformance suite, 20-task benchmark, and interactive labs.",
+      "Production Agent System = Model + Harness + Control Plane. Zero-dependency TypeScript reference harness, 12-invariant conformance suite, 20-task benchmark, interaction engineering, and interactive labs.",
     bodyHtml: `
-      <div class="part-kicker">ENGLISH PREVIEW · v2.1 (2026)</div>
+      <div class="part-kicker">ENGLISH PREVIEW · v2.2 (2026)</div>
       <h1>AI Agent Engineering: From Model + Harness to Production Control Planes</h1>
-      <p><strong>Full Monograph</strong>: 15 Chapters + 5 Appendices (~150k Chinese characters), 42 bespoke vector SVG diagrams, and a zero-dependency TypeScript reference harness with 56 automated tests, a reusable <strong>12-Invariant Fail-Closed Conformance Suite</strong>, and a <strong>20-Task Harness Benchmark</strong>.</p>
+      <p><strong>Full Monograph</strong>: 16 Chapters + 5 Appendices (~160k Chinese characters), 45 bespoke vector SVG diagrams, and a zero-dependency TypeScript reference harness with 64 automated tests, a reusable <strong>12-Invariant Fail-Closed Conformance Suite</strong>, a <strong>20-Task Harness Benchmark</strong>, and an <strong>Interaction Engineering</strong> state-machine reference.</p>
       <div class="hero-formula" style="margin:18px 0">Production Agent System = Model + Harness + Control Plane</div>
-      <p>This English Preview distills the five load-bearing architecture chapters and the production launch checklist so international engineers can evaluate the architecture and run the TypeScript harness in 60 seconds.</p>
+      <p>This English Preview distills the six load-bearing architecture chapters and the production launch checklist so international engineers can evaluate the architecture and run the TypeScript harness in 60 seconds.</p>
 
       <h2>60-Second Quickstart (Zero Runtime Dependencies, Node.js &gt;= 22)</h2>
       <pre class="code-block"><code>git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples &amp;&amp; npm install
-npm test                  # 56 unit, contract, HTTP MCP, gateway &amp; e2e tests
+npm test                  # 64 unit, contract, interaction race, HTTP MCP, gateway &amp; e2e tests
 npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard
 npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness (100%) vs NaiveLoop (20%)
-npm run demo:minimal      # 44-line zero-abstraction core loop</code></pre>
+npm run demo:interaction  # Multi-client approvals, browser takeover epoch, SecretRef &amp; Canvas conflict</code></pre>
 
       <h2>20-Task Benchmark: Same Model, Different Harness</h2>
       <p>Fixing identical model responses across 20 tasks × 5 trials (100 runs) across Coding, ACL Hybrid Retrieval, Enterprise HITL Security, and Long-Context Compaction proves why deterministic Harness engineering dominates reliability:</p>
@@ -42,6 +42,7 @@ npm run demo:minimal      # 44-line zero-abstraction core loop</code></pre>
         <li><a href="./ch03/"><strong>Chapter 3 &amp; 11</strong> — Context Engineering, KV Cache Economics &amp; Cost per Solved Task</a></li>
         <li><a href="./ch08/"><strong>Chapter 8</strong> — Control Plane, Event Sourcing, File Locks &amp; Effectively-Once Idempotency</a></li>
         <li><a href="./ch09/"><strong>Chapter 9</strong> — Security, Lethal Trifecta, Single-Use Approvals &amp; MCP Tool Pinning</a></li>
+        <li><a href="./ch14/"><strong>Chapter 14</strong> — Agent Interaction Engineering: IOM, Reversibility Law &amp; Co-Driving State Machines</a></li>
         <li><a href="./checklist/"><strong>Appendix C</strong> — Production Launch Security &amp; Reliability Checklist</a></li>
         <li><a href="../labs/"><strong>Interactive Browser Labs</strong> — KV Cache Simulator, ACL RRF Lab &amp; Trace Replayer</a></li>
       </ul>
@@ -148,6 +149,26 @@ npm run demo:minimal      # 44-line zero-abstraction core loop</code></pre>
         <li><strong>MCP Tool Pinning (INV-08)</strong>: Hash every remote tool's description, schema, and side-effect level on first trust (TOFU) to block silent rug-pull mutations.</li>
       </ol>
       <p>Full chapter: <a href="../../ch09/">第 9 章 →</a> · Try ACL pre-filtering: <a href="../../labs/#acl">Hybrid RRF + ACL Lab →</a></p>
+    `,
+  },
+  {
+    slug: "ch14",
+    navTitle: "Ch14 · Agent Interaction Engineering",
+    title: "Chapter 14: Agent Interaction Engineering — From Chatboxes to Human-Agent Control Loops",
+    description: "Presence × Consequence coordinate plane, Reversibility Exchange Law, 5-object IOM, 4 logical channels (incl. Out-of-Band SecretRef), and dual approval/takeover state machines.",
+    bodyHtml: `
+      <div class="part-kicker">CHAPTER 14 · INTERACTION ENGINEERING (v2.2)</div>
+      <h1>From Chatboxes to Controllable Human-Agent Systems</h1>
+      <p>Plain chat boxes fail production agents because blocking requests get buried in scrolling logs, one input box blurs <code>steer</code> / <code>interrupt</code> / <code>revoke_capability</code>, and missing reversibility triggers approval fatigue. Keep the three-layer formula intact and model human-agent interaction through <strong>five first-class Control Plane objects (IOM)</strong>:</p>
+      <ol>
+        <li><strong>Status Projection</strong>: Privacy-whitelisted attention state (<code>idle | working | blocked{kind} | done | error</code>, inspired by Pi's <code>OSC 7501</code>).</li>
+        <li><strong>Persistent Request</strong>: Strictly separate <code>question</code> (never mints an <code>ApprovalGrant</code>), <code>approval</code> (5-stage commitment: <code>pending → answered → delivered → executed</code> + <code>delivery_failed</code>), <code>secret</code> (out-of-band <code>SecretRef</code> vault, invisible to model/logs), and <code>takeover</code>.</li>
+        <li><strong>Versioned Artifact</strong>: Turn-scoped diffs, plans, and canvases with <code>baseRevision</code> conflict checks so agent proposals never clobber concurrent human edits.</li>
+        <li><strong>Command-Identified Steering Queue</strong>: Deduplicates retries via <code>commandId</code> and preserves user drafts when another device consumes a queued turn first.</li>
+        <li><strong>Shared Control Lease</strong>: Monotonic <code>epoch</code> + <code>draining</code> phase + post-release <code>domRefVersion</code> invalidation so stale queued agent clicks execute zero times after human takeover.</li>
+      </ol>
+      <p><strong>Reversibility Exchange Law</strong>: Every level you lift an action's reversibility (Worktree, Turn Checkpoint, <code>_to-clean/</code> staging, 5s Undo), synchronous approval friction legally drops one level—trading infrastructure for autonomy and slashing rubber-stamp rates (&lt;2s approvals).</p>
+      <p>Run the multi-client race demo: <code>cd code-examples &amp;&amp; npm run demo:interaction</code> · Full Chinese chapter: <a href="../../ch14/">第 14 章 →</a></p>
     `,
   },
   {

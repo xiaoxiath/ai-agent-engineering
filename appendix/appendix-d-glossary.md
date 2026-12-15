@@ -22,6 +22,7 @@
 | **Confused Deputy** | 困惑代理人漏洞 | 第 9 章 | 高权限 Agent（如手握企业内网工具令牌的代理）受到低信任外部数据诱导，以自身高权限替攻击者执行未授权写操作或外泄数据的典型提权故障。 |
 | **Context Engineering** | 上下文工程 | 第 3 章 | 动态编排模型每一步推理所见 Token 集合的工程实践（静态前缀保护、按需加载、压缩、外部卸载与上下文隔离）。 |
 | **Context Rot** | 上下文腐化 | 第 1 章（主讲第 3 章） | 随着输入上下文增长，即使远未触及模型标称窗口上限，检索与推理准确率仍持续非均匀退化的现象（Chroma Research, 2025）。 |
+| **Control Lease (`epoch` / `draining`)** | 共享资源共驾租约 | 第 14 章 | 人机共享浏览器或桌面视口时的互斥所有权协议：接管瞬间递增单调 `epoch` 拒绝旧队列点击、`draining` 排空在途操作，交还后递增 `domRefVersion` 强制 Agent 重新观察页面。 |
 | **Control Plane** | 控制面 | 第 1 章 | 位于单会话 Harness 与数据/执行面之上的编排与治理中枢，负责多会话并发、事件溯源、持久执行、租约围栏、策略/预算下发、Worktree 隔离与多端协议状态同步。 |
 | **Doom-Loop Guard** | 死循环熔断守卫 | 第 2 章 | 对每轮工具调用批次做规范化哈希指纹追踪，连续重复相同 `(tool, args)` 达到阈值时强制终止循环并返回显式 `doom_loop` 终态，避免静默空烧预算。 |
 | **Durable Execution** | 持久执行 | 第 8 章 | 通过事件溯源、日志化检查点与幂等副作用记录，使长程任务在进程崩溃或跨天等待人工审批后可无损恢复的执行模型。 |
@@ -32,12 +33,14 @@
 | **Handoff** | 专员交棒 / 控制权移交 | 第 7 章 | 多 Agent 或人机协同中将当前会话后续控制权移交给领域专员 Agent（或从云端沙箱交回本地终端）的模式，须显式裁剪输入过滤以防权限或噪音外溢。 |
 | **Harness Bundle** | 不可变 Harness 发布包 | 第 12 章 | 将系统提示词、工具 Schema、压缩阈值、缓存 TTL 与模型版本打包为单一不可变版本标识，配合灰度评测与在途会话钉住（Session Pinning）实现可回滚发布。 |
 | **HITL (Human-in-the-Loop)** | 人在回路 | 第 1 章（主讲第 9 章） | 在不可逆、高风险或策略受限动作前暂停执行并交由人类审阅结构化原始参数后签发强绑定凭证恢复的人机协作机制。 |
+| **IOM (Interaction Object Model)** | 交互对象模型 | 第 14 章 | 将人机协作从纯事件流升维为五类一等控制面对象（`Status` 注意力投影、`Request` 持久化阻塞实体、`Artifact` 版本化产物、`Steering Input` 幂等命令队列、`Control Lease` 共驾租约）的工程模型。 |
 | **Idempotency Key** | 业务幂等键 | 第 8 章 | 绑定到不可变业务实体（如 `(tenantId, refundRequestId)` 而非可变金额或会话 ID）的去重标识，配合写前 `pending` 意图与下游 `reconcile()` 实现端到端等效一次执行。 |
 | **KV Cache / Prompt Caching** | KV 缓存 / 提示词前缀缓存 | 第 1 章（主讲第 3 章） | 推理引擎复用相同请求前缀的注意力键值计算结果，显著降低首 Token 延迟与输入成本（要求前缀字节级稳定）。 |
 | **`lease_epoch` (Fencing Token)** | 租约纪元 / 围栏令牌 | 第 8 章 | 单调递增的 Worker 持锁代次编号；旧 Worker 在 GC 暂停或抢占后携带过期 `lease_epoch` 发起的迟到写操作会被存储层与工具网关硬拒绝，彻底阻断脑裂双写。 |
 | **Least Agency** | 最小代理权 | 第 9 章 | 最小权限原则在 Agent 领域的延伸：仅授予完成当前任务必需的最小工具集、数据域与自治幅度。 |
 | **Lethal Trifecta** | 致命三要素 | 第 1 章（主讲第 9 章） | 私有数据访问、不可信外部内容暴露、外部通信出口三者同处一个 Agent 上下文时引发的静默数据外泄结构性风险（Simon Willison, 2025）。 |
 | **MCP (Model Context Protocol)** | 模型上下文协议 | 第 13 章 | 连接 Agent 与外部工具、数据源的 JSON-RPC 2.0 开放协议；`2026-07-28` 版转向无状态 Streamable HTTP 与扩展插件模型。 |
+| **MCP Apps (`SEP-1865`)** | MCP 沙箱微应用扩展 | 第 13 章（主讲第 14 章） | 官方 `io.modelcontextprotocol/ui` 扩展：允许工具通过 `ui://` 资源返回运行在 CSP 沙箱 iframe 中的交互式微应用，经 JSON-RPC 与宿主通信并保留纯文本渐进降级；回写模型上下文须打 `untrusted_external` 污点。 |
 | **MCP Elicitation** | MCP 结构化人机追问 | 第 13 章 | MCP `2026-07-28` 客户端原语，允许工具服务端在活跃请求内按 Form Mode（JSON Schema 表单）或 URL Mode（外带 OAuth/支付页）暂停收集用户输入，与不可逆高危操作的强绑定审批凭证严格解耦。 |
 | **MCP Tool Poisoning / Rug Pull** | MCP 工具投毒 / 定义拉地毯 | 第 9 章 | 恶意或被劫持的 MCP Server 在工具描述元数据或返回值中嵌入注入指令，或在初次审核通过后静默篡改工具定义。 |
 | **MicroVM** | 微虚拟机 | 第 6 章 | 基于硬件虚拟化（如 KVM）且为每个沙箱提供独立 Linux 内核的轻量虚拟机（代表实现 AWS Firecracker）。 |
@@ -49,6 +52,8 @@
 | **Prompt Injection (Indirect)** | 间接提示注入 | 第 9 章 | 攻击者将恶意指令埋入网页、邮件、工单或工具输出等外部数据中，利用大模型无法从机制上区分指令与数据的弱点劫持 Agent 后续工具调用。 |
 | **PTC (Programmatic Tool Calling, Anthropic)** | 编程式工具调用（Anthropic） | 第 4 章 | Anthropic 提出的容器内脚本编排模式：模型在代码执行容器中编写脚本并发调用经 `allowed_callers` 开放的工具，原始中间结果旁路上下文、仅回传浓缩摘要；注意 `allowed_callers` 为平台路由声明，**不构成独立安全授权边界**，宿主机仍须强制策略鉴权。 |
 | **RRF (Reciprocal Rank Fusion)** | 倒数名次融合 | 第 5 章 | Cormack 等人（SIGIR 2009）提出的多路排序融合算法 $\sum 1/(k + \text{rank}_r(d))$（常取 $k=60$），摒弃不可比原始分值、仅按正分有效榜单名次融合 BM25 与向量召回。 |
+| **Rubber-Stamp Rate** | 橡皮图章率 | 第 14 章 | 审批耗时低于启发阈值（如 `< 2s`）即点击批准的占比；指标飙升表明审批疲劳爆发、人类已停止审阅真实参数，必须提高工具可逆性以削减低价值弹窗。 |
+| **SecretRef (Out-of-Band Secret)** | 旁路单次秘密引用 | 第 14 章 | 独立于聊天记录与通用事件流的凭证交付通道：用户通过原生掩码卡片输入密码/Token 后由保管库存证并签发单次不透明 `SecretRef`，供受控工具消费即毁，模型全程物理不可见。 |
 | **SSE Commit Point** | 流式响应提交点 | 第 12 章 | 模型网关划分故障切换边界的状态机节点：**尚未提交且上游错误可重试**（`PRE_COMMIT`，受 64 KiB 有界缓冲上限约束，超限或遇不可重试 4xx 将提前提交）时可安全切换备用上游；进入 `COMMITTED` 态后严禁静默重放造成双写或内容撕裂。 |
 | **Steering / Follow-Up** | 运行中抢占引导 / 回合尾续接 | 第 2 章 | 在长周期 Agent 循环中向 `SteeringQueue` 投递用户新指令的两种语义：`steer` 在当前工具批安全闭合后插入纠偏，`followUp` 待当前主任务收束后再延续执行。 |
 | **Subagent** | 上下文隔离只读子智能体 | 第 7 章 | 由主循环派生、在独立干净上下文中执行只读调研/检索并仅回传精炼结论的子会话单元（须继承父会话安全污点，不得成为洗白通道）。 |

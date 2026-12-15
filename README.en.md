@@ -1,4 +1,4 @@
-# AI Agent Engineering (v2.1, 2026): From Model + Harness to Production Control Planes
+# AI Agent Engineering (v2.2, 2026): From Model + Harness to Production Control Planes
 
 > [中文完整版](./README.md) | **English** · [Online English Preview](https://xiaoxiath.github.io/ai-agent-engineering/en/) · [Interactive Browser Labs](https://xiaoxiath.github.io/ai-agent-engineering/labs/)
 
@@ -7,7 +7,7 @@
 [![Interactive Labs](https://img.shields.io/badge/Interactive_Labs-3_Browser_Sims-0f766e.svg)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 
-An open-source production engineering monograph (15 chapters + 5 appendices in Chinese, with a curated [English Preview Edition](https://xiaoxiath.github.io/ai-agent-engineering/en/) and MIT-licensed TypeScript reference harness) built around one architectural boundary:
+An open-source production engineering monograph (16 chapters + 5 appendices in Chinese, with a curated [English Preview Edition](https://xiaoxiath.github.io/ai-agent-engineering/en/) and MIT-licensed TypeScript reference harness) built around one architectural boundary:
 
 $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control Plane}$$
 
@@ -18,9 +18,10 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 ```bash
 git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples && npm install
-npm test                  # 56 unit, contract, ACL, security, SSE gateway, HTTP MCP & e2e tests
+npm test                  # 64 unit, contract, interaction race, ACL, security, SSE gateway, HTTP MCP & e2e tests
 npm run test:conformance  # 12-Invariant Fail-Closed Harness Conformance Scorecard (12/12 PASS)
 npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness vs NaiveLoop
+npm run demo:interaction  # Chapter 14 multi-client approvals, browser takeover epoch, SecretRef & Canvas conflicts
 npm run demo:minimal      # 44-line zero-abstraction starter loop
 ```
 
@@ -41,7 +42,7 @@ Every failure mode is isolated as a standalone runnable repro under [`code-examp
 
 ## What You Can Try Right Now
 
-1. **[Curated English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)**: 7 concise engineering guides covering Three-Layer Architecture, Minimal 44-Line Loop & Steering, KV Cache & *Cost per Solved Task* Model Tiering, Control Plane Durability & Idempotency, Lethal Trifecta Security, and the Production Launch Checklist.
+1. **[Curated English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)**: 8 concise engineering guides covering Three-Layer Architecture, Minimal 44-Line Loop & Steering, KV Cache & *Cost per Solved Task* Model Tiering, Control Plane Durability, Lethal Trifecta Security, **Agent Interaction Engineering (Ch14)**, and the Production Launch Checklist.
 2. **[3 Zero-Backend Interactive Labs (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**:
    - **KV Cache & Model Selection Simulator**: Compare *Cost per Solved Task* across four model tiers and see how prefix breaks trigger $O(T^2)$ bills.
    - **Hybrid RRF + Document ACL Lab**: Toggle pre-filter vs post-filter and inspect BM25 IDF leakage live.

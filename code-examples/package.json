@@ -1,6 +1,6 @@
 {
   "name": "ai-agent-engineering-harness",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (v2.1).",
@@ -17,6 +17,7 @@
     "demo:minimal": "npm run build && node dist/src/examples/minimal-50-line-loop.js",
     "demo:coding": "npm run build && node dist/src/examples/coding-agent-demo.js",
     "demo:enterprise": "npm run build && node dist/src/examples/enterprise-agent-demo.js",
+    "demo:interaction": "npm run build && node dist/src/examples/interaction-agent-demo.js",
     "demo:mcp-lab": "npm run build && node dist/src/examples/local-hygiene-mcp-demo.js",
     "demo:live": "npm run build && node dist/src/examples/live-agent-demo.js",
     "mcp:server": "npm run build && node dist/src/examples/mcp-server-cli.js",

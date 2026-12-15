@@ -3,7 +3,7 @@
  * Zero-dependency publication HTML + vector PDF builder for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Key publishing features:
- *   - 42 inline vector SVGs (in print PDF mode, `<feDropShadow>` SVG filters are stripped so
+ *   - 45 inline vector SVGs (in print PDF mode, `<feDropShadow>` SVG filters are stripped so
  *     Chromium/Skia emits 100% pure vector geometry + selectable text instead of raster bitmaps)
  *   - Offline semantic math & zero-dependency syntax highlighting
  *   - CID-embeddable CJK TrueType font stack for compact PDFs (reduces Type 3 subsets from 1,300+ down to residual symbol/emoji glyphs)
@@ -650,7 +650,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     <div class="cover-content">
       <div>
         <div class="cover-eyebrow">
-          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2.1 (2026)</span>
+          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2.2 (2026)</span>
           <span>OPEN-SOURCE ENGINEERING MONOGRAPH</span>
         </div>
 
@@ -780,7 +780,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
         <div class="cover-footer">
           <div>
             <div class="cover-author">Keith 著</div>
-            <div>2026 年 12 月 · v2.1</div>
+            <div>2026 年 12 月 · v2.2</div>
           </div>
           <div style="text-align:right">
             <div class="cover-repo">github.com/xiaoxiath/ai-agent-engineering</div>

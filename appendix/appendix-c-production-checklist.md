@@ -59,4 +59,5 @@
 - [ ] **MCP OAuth 与 `elicitation` 边界**：启用 MCP OAuth 2.1 授权时，授权服务器 **SHOULD** 返回 `iss` 参数（RFC 9207），客户端按发行方元数据严格校验 `iss` 与受众资源绑定（RFC 8707 Resource Indicators），新接入优先采用 CIMD 替代已弃用的 DCR；业务追问（Ask-User / `elicitation`）与不可逆操作审批（`ApprovalGrant`）严格分道。
 - [ ] **AG-UI 帧级游标、基线驱逐守卫与声明式 UI 防注入**：SSE 断线重连采用 `${seq}:${frameIndex}` 复合游标防止单事件多帧丢失，并在初始 `STATE_SNAPSHOT` 滚出环形缓冲后强制要求新客户端重同步快照；需要动态生成跨端界面时优先使用声明式白名单组件目录（如 A2UI）大幅降低脚本注入风险，远端可执行微界面（MCP Apps）隔离于无宿主凭证的沙箱 `iframe`。
 - [ ] **浏览器 Agent 隔离登录态与网络出口**：不在员工主浏览器会话中运行自主浏览器 Agent，强制经由沙箱 Egress Proxy 实施域名/私网段白名单隔离，遇登录认证、验证码与不可逆提交/支付环节交还人类操作。
-- [ ] **遵循渐进自主上线（四阶段）**：新业务 Agent 依次经历 **L0 Shadow Mode（只读比对）→ L1 Human-Gated（人工逐笔审批写操作）→ L2 Policy-Scoped Autonomy（低风险限额放行 + 异常升级）→ L3 持续回归观测与一键降级**（与第 15 章 §15.4 对齐），并保留按工具粒度的配置级回滚开关。
+- [ ] **人机交互对象与并发边界（第 14 章）**：四类阻塞请求（`question` / `approval` / `secret` / `takeover`）彻底隔离，回答业务问题绝不签发 `ApprovalGrant`；不可逆动作禁止 `always` 授权；审批严格区分 `answered → delivered → executed` 与 `delivery_failed`；共享浏览器/桌面接管带单调 `epoch` + `draining` 排空与 `domRefVersion` 失效；密码/Token 走独立 `SecretRef` 旁路且不入聊天日志；无头 CI 环境 `confirm()` 默认返回 `false`（Fail-Closed）；监控橡皮图章率（$< 2$ 秒批准占比）并保证旧代次误执行次数 `=== 0`。
+- [ ] **遵循渐进自主上线（四阶段）**：新业务 Agent 依次经历 **L0 Shadow Mode（只读比对）→ L1 Human-Gated（人工逐笔审批写操作）→ L2 Policy-Scoped Autonomy（低风险限额放行 + 异常升级）→ L3 持续回归观测与一键降级**（与第 16 章 §16.4 对齐），并保留按工具粒度的配置级回滚开关。

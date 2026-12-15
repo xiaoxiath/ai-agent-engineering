@@ -137,8 +137,8 @@ test("demo:live completes real HTTP OpenAI-compatible multi-turn tool loop and v
     assert.equal(observedAuth, "Bearer sk-local-test-key");
     assert.equal(toolPayloads.length, 2);
     const chapters = JSON.parse(toolPayloads[0]!) as Array<{ path: string; title: string }>;
-    assert.equal(chapters.length, 15);
-    assert.ok(chapters.some((c) => c.path.endsWith("ch12-production-platform.md")));
+    assert.equal(chapters.length, 16);
+    assert.ok(chapters.some((c) => c.path.endsWith("ch14-agent-interaction-engineering.md")));
 
     const outline = JSON.parse(toolPayloads[1]!) as { path: string; headings: string[] };
     assert.equal(outline.path, "chapters/part-05-eval-observability/ch12-production-platform.md");

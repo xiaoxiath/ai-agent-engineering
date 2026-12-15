@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 在线阅读站（推荐：全书目录 + 全文搜索 + 42 张可放大矢量图）
+  - name: 在线阅读站（推荐：全书目录 + 全文搜索 + 45 张可放大矢量图）
     url: https://xiaoxiath.github.io/ai-agent-engineering/
-    about: 直接在浏览器阅读第 2 版完整内容（序言 + 15 章 + 5 篇附录）
+    about: 直接在浏览器阅读第 2 版完整内容（序言 + 16 章 + 5 篇附录）
   - name: 零后端互动工程实验室（/labs/）
     url: https://xiaoxiath.github.io/ai-agent-engineering/labs/
     about: 在线体验 KV Cache 与模型选型模拟器、ACL RRF 实验室与轨迹回放器
   - name: 全书目录与阅读路线图（SUMMARY.md）
     url: https://github.com/xiaoxiath/ai-agent-engineering/blob/main/SUMMARY.md
-    about: 查看第 2 版完整目录（序言 + 6 大部分 15 章 + 5 篇附录）
+    about: 查看第 2 版完整目录（序言 + 6 大部分 16 章 + 5 篇附录）

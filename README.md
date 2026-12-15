@@ -1,12 +1,12 @@
 # 《AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面》
 
-> **AI Agent Engineering (v2.1, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
+> **AI Agent Engineering (v2.2, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
 
 [![CI](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml)
 [![Online Book](https://img.shields.io/badge/Read_Online-GitHub_Pages-2563eb.svg)](https://xiaoxiath.github.io/ai-agent-engineering/)
 [![Interactive Labs](https://img.shields.io/badge/Interactive_Labs-3_Browser_Sims-0f766e.svg)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)
 [![English Preview](https://img.shields.io/badge/English-Preview_Edition-4f46e5.svg)](https://xiaoxiath.github.io/ai-agent-engineering/en/)
-[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.1.0)
+[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.0)
 [![Book License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 
@@ -16,7 +16,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 | 立即阅读 | 浏览器互动实验 | 离线与代码 |
 |---|---|---|
-| **[在线阅读站（推荐）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>15 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 42 张 SVG | **[3 个零后端互动实验室](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>KV Cache & 模型选型模拟器 · ACL RRF 实验室 · 轨迹回放器 | **[免费下载 v2.1 纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.1.0)**<br>**[English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
+| **[在线阅读站（推荐）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>16 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 45 张 SVG | **[3 个零后端互动实验室](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>KV Cache & 模型选型模拟器 · ACL RRF 实验室 · 轨迹回放器 | **[免费下载 v2.2 纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.0)**<br>**[English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
 
 ![生产级 Agent 三层解耦架构](assets/diagrams/ch01-three-layer-architecture.svg)
 
@@ -27,9 +27,10 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 ```bash
 git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples && npm install
-npm test                  # 56 项单元、契约、ACL、安全加固、SSE 网关、HTTP MCP 与端到端测试
+npm test                  # 64 项单元、契约、交互竞态、ACL、安全加固、SSE 网关、HTTP MCP 与端到端测试
 npm run test:conformance  # 12 项 Fail-Closed Harness 生产合规评分卡（12/12 PASS）
 npm run eval:offline      # 20 题 × 5 次对照基准：同模型下 GuardedHarness vs NaiveLoop
+npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch、SecretRef 旁路与 Canvas 冲突演示
 ```
 
 **同一批模型输出、不同 Harness 工程保护的离线对照结果**（`npm run eval:offline`，20 题 × 5 次 = 100 次运行；加 `--live` 可选探针接真实 API）：
@@ -45,10 +46,10 @@ npm run eval:offline      # 20 题 × 5 次对照基准：同模型下 GuardedHa
 
 ## 本书包含什么
 
-- **系统化的三层工程体系**：**6 大部分 15 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈。
-- **42 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
-- **一手出处与可复验代码**：正文 29 段核心接口与契约摘录由 CI 逐字节核对源码与行号；145 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
-- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **56 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**4 套离线端到端实战**（含 44 行核心入门循环）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+- **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及**全新第 14 章《Agent 交互工程》**（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、6 类 Agent 交互方案与并发状态机）。
+- **45 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
+- **一手出处与可复验代码**：正文 31 段核心接口与契约摘录由 CI 逐字节核对源码与行号；146 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
+- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **64 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
 
@@ -63,14 +64,14 @@ npm run eval:offline      # 20 题 × 5 次对照基准：同模型下 GuardedHa
 | **第 3 部分：编排、控制面与持久执行** | [第 7 章](chapters/part-03-orchestration-runtime/ch07-multi-agent-and-worktrees.md) – [第 8 章](chapters/part-03-orchestration-runtime/ch08-control-plane-and-durability.md) | 并行写入 Multi-Agent 为何极易翻车？只读 Subagent + Git Worktree 如何协作？如何借事件溯源、租约围栏与跨会话幂等账本扛过崩溃与人工审批？ |
 | **第 4 部分：安全与最小代理权** | [第 9 章](chapters/part-04-security-trust/ch09-security-and-least-agency.md) | 面对 OWASP Agentic Top 10 (2026)、致命三要素与 MCP Tool Poisoning，如何用信息流隔离、单次绑定审批与工具指纹固定守住边界？ |
 | **第 5 部分：评估、观测与生产基础设施平台** | [第 10 章](chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md) – [第 12 章](chapters/part-05-eval-observability/ch12-production-platform.md) | 如何用终态 Grader、`pass@k`/`pass^k` 驯服随机性？如何算清 *Cost per Solved Task* 与四档模型选型？中小团队到多租户如何落地原生透传网关与 Agent 上云？ |
-| **第 6 部分：开放协议栈与实战案例** | [第 13 章](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md) – [第 15 章](chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md) | MCP `2026-07-28`、A2A、ACP、AG-UI 与 A2UI 如何协同？Coding、Browser/Computer-Use 与企业交易型 Agent 如何组装上线？ |
-| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、145 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
+| **第 6 部分：开放协议、交互工程与实战案例** | [第 13 章](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md) – [第 16 章](chapters/part-06-protocols-cases/ch16-case-browser-and-enterprise.md) | MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 如何协同？**第 14 章 6 类 Agent 如何做好用户交互与并发接管**？Coding、Browser 与企业交易型 Agent 如何组装上线？ |
+| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、146 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
 
 ### 按角色推荐阅读路线
 
-- **首次构建 Agent 的研发工程师**：第 1–4 章 → 第 6 章 → 第 10 章 → 第 14 章（先跑通可验证的单会话与引导闭环）。
-- **准备推上生产环境的架构师**：第 3 章 → 第 6 章 → 第 8–12 章（持久执行、安全、评测、模型选型与成本、网关与上云）→ [附录 C 检查清单](appendix/appendix-c-production-checklist.md)。
-- **平台与协议集成团队**：第 4 章 → 第 7–8 章 → 第 12–13 章 + [12 项合规测试套件](code-examples/src/conformance/harness-conformance.ts)。
+- **首次构建 Agent 的研发工程师**：第 1–4 章 → 第 6 章 → 第 10 章 → 第 14–15 章（先跑通可验证的单会话与人机交互闭环）。
+- **准备推上生产环境的架构师**：第 3 章 → 第 6 章 → 第 8–12 章 → 第 14 章（持久执行、安全、评测、模型选型与成本、网关、上云与交互控制回路）→ [附录 C 检查清单](appendix/appendix-c-production-checklist.md)。
+- **平台与协议集成团队**：第 4 章 → 第 7–8 章 → 第 12–14 章 + [12 项合规测试套件](code-examples/src/conformance/harness-conformance.ts)。
 - **构建极简本地个人工程助理**：[序言](PREFACE.md) → 第 3 / 5 / 9 / 11 章 + [local-first-assistant 模板](code-examples/templates/local-first-assistant/AGENTS.md)。
 
 ---
@@ -82,15 +83,16 @@ npm run eval:offline      # 20 题 × 5 次对照基准：同模型下 GuardedHa
 cd code-examples
 npm run typecheck         # 严格 TypeScript 类型检查
 npm run demo:minimal      # 第 2 章 44 行核心零抽象入门循环
-npm run demo:coding       # 第 14 章 Coding Agent（串联 EventStore + PolicyHook + 3-trial Eval）
-npm run demo:enterprise   # 第 15 章企业退款 HITL + 跨实例幂等恢复
+npm run demo:interaction  # 第 14 章多端审批、浏览器接管 epoch、SecretRef 与 Canvas 冲突演示
+npm run demo:coding       # 第 15 章 Coding Agent（串联 EventStore + PolicyHook + 3-trial Eval）
+npm run demo:enterprise   # 第 16 章企业退款 HITL + 跨实例幂等恢复
 npm run demo:mcp-lab      # 零 Mock 本地 HTTP MCP 服务端重启 + 安全暂存区审批实验
 npm run mcp:server        # 启动本机 127.0.0.1 HTTP MCP 服务端（默认只读）
 OPENAI_API_KEY="sk-..." npm run demo:live  # 可选：接入真实 OpenAI 兼容模型
 
 # 在仓库根目录校验全书、构建静态阅读站或导出离线电子书
 cd ..
-node scripts/verify-book.mjs   # 校验 29 段源码摘录、链接、行号、42 张 SVG 与 145 篇出处
+node scripts/verify-book.mjs   # 校验 31 段源码摘录、链接、行号、45 张 SVG 与 146 篇出处
 node scripts/build-site.mjs    # 导出多页在线阅读站（含 /labs/ 与 /en/）到 site-dist/
 node scripts/build-book.mjs    # 导出单文件离线 HTML 与带目录书签的纯矢量 PDF 到 dist/
 ```

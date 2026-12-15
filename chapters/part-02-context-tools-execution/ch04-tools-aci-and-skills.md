@@ -170,7 +170,7 @@
 
 2026 年在编码与浏览器自动化领域还冒出一条非常务实的反潮流经验：**当 Agent 本身已经拥有受控 Shell 与文件系统访问权时，不一定非要把每个本地或浏览器能力都接成常驻 MCP Server。** 以浏览器自动化为例，挂载完整的 Playwright MCP（通常包含 20+ 个工具定义，且将完整无障碍树直接回传进对话历史）会持续吞噬可观的上下文与输入 Token；而面向编码 Agent 优化的轻量命令行工具——如 Vercel Labs 的 **`agent-browser`**（Rust CLI，以紧凑的 `@e1`/`@e2` 元素引用做单步快照循环 [15]）与 Microsoft 官方的 **`playwright-cli`**（通过简短子命令驱动浏览器并把大体积快照落盘供按需检索，配合 `SKILL.md` 教授用法 [16]）——能把固定工具前缀压缩到几乎为零。
 
-选型界线很干脆：**无 Shell 的远程托管/多租户 Web Agent 优先走 MCP（或 Code Mode）以获得标准鉴权与结构化契约；自带受控终端的 Coding Agent 做偶发性 CLI/浏览器自检时，优先用“薄 CLI + 落盘快照 + `SKILL.md`”避开 MCP 上下文税**（与第 13 章 MCP 协议边界、第 15 章浏览器蓝图呼应）。
+选型界线很干脆：**无 Shell 的远程托管/多租户 Web Agent 优先走 MCP（或 Code Mode）以获得标准鉴权与结构化契约；自带受控终端的 Coding Agent 做偶发性 CLI/浏览器自检时，优先用“薄 CLI + 落盘快照 + `SKILL.md`”避开 MCP 上下文税**（与第 13 章 MCP 协议边界、第 16 章浏览器蓝图呼应）。
 
 ---
 
@@ -286,4 +286,4 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 
 [15] Vercel Labs. *`agent-browser` — Browser Automation CLI for AI Agents*. https://github.com/vercel-labs/agent-browser — 面向 AI Agent 的原生命令行浏览器自动化工具，采用紧凑元素引用（`@eN`）快照循环降低工具 Schema 与上下文开销，支撑本章 4.2 节 CLI vs MCP 选型对比。
 
-[16] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 面向编码 Agent 优化的高 Token 效率浏览器 CLI 与可安装技能包，支撑本章 4.2 节与第 15 章关于 CLI 落盘快照与 MCP 对比的工程依据。
+[16] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 面向编码 Agent 优化的高 Token 效率浏览器 CLI 与可安装技能包，支撑本章 4.2 节与第 16 章关于 CLI 落盘快照与 MCP 对比的工程依据。

@@ -34,7 +34,7 @@ import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
-const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.1.0";
+const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.0";
 const OG_IMAGE_URL = `${SITE_ORIGIN}/assets/og-cover.png`;
 const BUILD_MARKER = ".aae-site-build";
 
@@ -1037,6 +1037,7 @@ const ZH_TO_EN_SLUG = {
   ch11: "ch03",
   ch08: "ch08",
   ch09: "ch09",
+  ch14: "ch14",
   "appendix-c": "checklist",
 };
 const EN_TO_ZH_SLUG = {
@@ -1046,6 +1047,7 @@ const EN_TO_ZH_SLUG = {
   ch03: "ch03",
   ch08: "ch08",
   ch09: "ch09",
+  ch14: "ch14",
   checklist: "appendix-c",
 };
 
@@ -1065,7 +1067,7 @@ function renderTopbar(base, showMenuBtn, opts = {}) {
     ${showMenuBtn ? `<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="${isEn ? "Toggle navigation" : "展开目录"}" aria-controls="sidebar" aria-expanded="false">${menuLabel}</button>` : ""}
     <a class="brand" href="${brandHref}">
       <span>${brandTitle}</span>
-      <span class="brand-badge">v2.1 · 2026</span>
+      <span class="brand-badge">v2.2 · 2026</span>
     </a>
   </div>
   <div class="topbar-actions">
@@ -1134,7 +1136,7 @@ function renderSidebar(sections, activeSlug, base) {
 }
 
 function renderEnSidebar(activeSlug, base) {
-  const chunks = ['<div class="nav-part">English Preview (v2.1)</div>'];
+  const chunks = ['<div class="nav-part">English Preview (v2.2)</div>'];
   for (const page of EN_PAGES) {
     const href = `${base}en/${page.slug ? `${page.slug}/` : ""}`;
     const cls = page.slug === activeSlug ? "nav-link active" : "nav-link";
@@ -1143,7 +1145,7 @@ function renderEnSidebar(activeSlug, base) {
   chunks.push(
     `<div class="nav-part">Resources</div>` +
       `<a class="nav-link" href="${base}labs/">Interactive Labs (Browser)</a>` +
-      `<a class="nav-link" href="${base}">中文原版（15 章完整版）</a>` +
+      `<a class="nav-link" href="${base}">中文原版（16 章完整版）</a>` +
       `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
   );
   return `<aside id="sidebar" class="sidebar" aria-label="English Preview Navigation">${chunks.join("\n")}</aside>`;
@@ -1347,7 +1349,7 @@ ${renderSearchModal()}
 <html lang="zh-CN">
 <head>
 ${renderHeadMeta({
-  title: "互动工程实验室 — AI Agent 工程（v2.1）",
+  title: "互动工程实验室 — AI Agent 工程（v2.2）",
   description: "零后端浏览器内互动实验：KV Cache 与模型选型 Cost per Solved Task 模拟器、Hybrid RRF + 文档级 ACL 隔离实验室、Agent 执行轨迹回放器与 pass@k / pass^k 计算器。",
   canonicalPath: "/labs/",
   base: "../",
@@ -1387,7 +1389,7 @@ ${renderSearchModal()}
 <html lang="en">
 <head>
 ${renderHeadMeta({
-  title: `${page.title} — AI Agent Engineering (v2.1)`,
+  title: `${page.title} — AI Agent Engineering (v2.2)`,
   description: page.description,
   canonicalPath,
   base,
@@ -1424,7 +1426,7 @@ ${renderSearchModal()}
       group.items.push(sec);
     }
 
-    const homeDesc = `开源中文 AI Agent 生产工程技术书（v2.1）：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 3 个互动实验室。`;
+    const homeDesc = `开源中文 AI Agent 生产工程技术书（v2.2）：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 3 个互动实验室。`;
     const homeHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1440,7 +1442,7 @@ ${renderTopbar("./", false)}
 <main class="home-wrap">
   <section class="hero-card">
     <div>
-      <div class="hero-kicker">SECOND EDITION · v2.1 (2026) · KEITH 著</div>
+      <div class="hero-kicker">SECOND EDITION · v2.2 (2026) · KEITH 著</div>
       <h1>AI Agent 工程</h1>
       <p class="hero-sub">从 Model + Harness 到生产级控制面——写给一线软件工程师与架构师的开源工程专著</p>
       <div class="hero-formula">
@@ -1476,18 +1478,18 @@ ${renderTopbar("./", false)}
     </div>
   </section>
 
-  <section class="home-feature-grid" aria-label="v2.1 工程扩展入口">
+  <section class="home-feature-grid" aria-label="v2.2 工程扩展入口">
     <a class="home-feature-card" href="./labs/">
       <strong>零后端互动实验室 (/labs/) →</strong>
       <span>在浏览器里直接调参 KV Cache 与模型选型 Cost per Solved Task、验证 ACL 前置过滤与后置过滤差异、单步回放 Agent 执行轨迹。</span>
     </a>
     <a class="home-feature-card" href="./en/">
       <strong>English Preview Edition (/en/) →</strong>
-      <span>面向国际读者的 7 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行与上线检查清单。</span>
+      <span>面向国际读者的 8 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行、人机交互工程与上线检查清单。</span>
     </a>
-    <a class="home-feature-card" href="${REPO_URL}/tree/main/code-examples/cases" target="_blank" rel="noopener noreferrer">
-      <strong>12 项合规套件 &amp; 4 个失败案例 →</strong>
-      <span>运行 <code>npm run test:conformance</code> 与 <code>npm run eval:offline</code>，实测同模型下 <code>GuardedHarness (100%)</code> vs <code>NaiveLoop (20%)</code>。</span>
+    <a class="home-feature-card" href="./ch14/">
+      <strong>第 14 章：Agent 交互工程（v2.2 新增） →</strong>
+      <span>在场度 × 后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、6 类形态最佳实践与 <code>demo:interaction</code> 竞态状态机。</span>
     </a>
   </section>
 

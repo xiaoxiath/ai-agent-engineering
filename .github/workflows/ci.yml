@@ -46,15 +46,16 @@ jobs:
         working-directory: code-examples
         run: npm run eval:offline
 
-      - name: Run end-to-end demos (Minimal, Coding, Enterprise, Zero-Mock MCP Lab)
+      - name: Run end-to-end demos (Minimal, Interaction, Coding, Enterprise, Zero-Mock MCP Lab)
         working-directory: code-examples
         run: |
           npm run demo:minimal
+          npm run demo:interaction
           npm run demo:coding
           npm run demo:enterprise
           npm run demo:mcp-lab
 
-      - name: Validate all 42 SVGs with xmllint
+      - name: Validate all 45 SVGs with xmllint
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-utils >/dev/null
           xmllint --noout assets/diagrams/*.svg

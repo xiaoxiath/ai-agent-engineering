@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、56 项自动化测试、4 套端到端实战与一键接入真实模型的 `demo:live`。
+本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、64 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -12,7 +12,7 @@
 
 1. **纯 Node.js 标准库**：仅使用 Node.js `>= 22` 内置的 `node:fs/promises`、`node:crypto`、`node:child_process`、`node:test`、`node:assert/strict` 与原生 `fetch`，开发期仅依赖 `typescript` 与 `@types/node`。
 2. **严格类型纪律**：`tsconfig.json` 开启 `strict: true`、`noUncheckedIndexedAccess: true` 与 `noFallthroughCasesInSwitch: true`，确保接口契约清晰无歧义。
-3. **离线可复现 + 真模型可插拔**：所有核心逻辑均面向 `ModelProvider` 接口编程；测试与演示默认注入确定性的 `ScriptedModelProvider`，但第 6 章的受限子进程沙箱、第 4/14 章的真实文件编辑、第 7 章的真实 `git worktree` 隔离、第 12 章的真实 `node:http` 原生模型网关以及第 8/15 章的磁盘 JSONL 事件日志均为**真实系统调用实测**。
+3. **离线可复现 + 真模型可插拔**：所有核心逻辑均面向 `ModelProvider` 接口编程；测试与演示默认注入确定性的 `ScriptedModelProvider`，但第 6 章的受限子进程沙箱、第 4/15 章的真实文件编辑、第 7 章的真实 `git worktree` 隔离、第 12 章的真实 `node:http` 原生模型网关以及第 8/16 章的磁盘 JSONL 事件日志均为**真实系统调用实测**。
 
 ---
 
@@ -31,7 +31,8 @@
 | **第 11 章** | `src/observability/{telemetry,cost-tracker}.ts` | `security-eval-obs-proto.test.ts`, `v21-contracts.test.ts` | `npm run test:conformance` |
 | **第 12 章** | `src/gateway/model-gateway.ts` | `steering-and-gateway.test.ts`, `v21-contracts.test.ts` | `npm test` |
 | **第 13 章** | `src/protocols/{mcp-stateless-http,mcp-http-server,ag-ui-stream}.ts`, `src/examples/mcp-server-cli.ts` | `zero-mock-mcp-lab.test.ts`, `hardening-regression.test.ts` | `npm run mcp:server -- --workspace . --port 3877` |
-| **第 14–15 章** | `src/examples/{coding-agent-demo,enterprise-agent-demo,local-hygiene-mcp-demo,live-agent-demo}.ts` | `end-to-end-cases.test.ts`, `live-demo.test.ts` | `npm run demo:coding && npm run demo:enterprise` |
+| **第 14 章** | `src/interaction/{contracts,interaction-controller,resource-control,ui-intent,attention-and-artifact}.ts`, `src/examples/interaction-agent-demo.ts` | `interaction-engineering.test.ts` | `npm run demo:interaction` |
+| **第 15–16 章** | `src/examples/{coding-agent-demo,enterprise-agent-demo,local-hygiene-mcp-demo,live-agent-demo}.ts` | `end-to-end-cases.test.ts`, `live-demo.test.ts` | `npm run demo:coding && npm run demo:enterprise` |
 | **合规套件与案例** | `src/conformance/harness-conformance.ts`, `cases/` | `conformance-and-bench.test.ts` | `npm run test:conformance && npm run eval:offline` |
 
 完整工程目录：
@@ -55,7 +56,7 @@ code-examples/
 │   ├── tools/
 │   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 与 tool_invoke 鉴权
 │   │   ├── ptc-runner.ts           # 第 4 章：ProgrammaticToolBridge（allowedCallers + Hook/审计 + 旁路上下文）
-│   │   └── workspace-tools.ts      # 第 4/14 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
+│   │   └── workspace-tools.ts      # 第 4/15 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
 │   ├── memory/
@@ -65,11 +66,11 @@ code-examples/
 │   │   └── sandbox-runner.ts       # 第 6 章：SandboxProvider 抽象与进程组超时/取消受限本地执行器
 │   ├── multi-agent/
 │   │   ├── subagent-runner.ts      # 第 7 章：自动剥离写工具的只读上下文隔离 Subagent
-│   │   └── worktree-coordinator.ts # 第 7/14 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
+│   │   └── worktree-coordinator.ts # 第 7/15 章：真实 git worktree 创建、锚定 baseSha 全量 Diff 与清理
 │   ├── runtime/
 │   │   ├── file-lock.ts            # 第 8 章：POSIX Lamport Bakery 跨进程锁（唯一 UUID 票据零 unlink 竞态 + PID 存活校验 + 进程内 FIFO）
 │   │   ├── event-store.ts          # 第 8 章：跨进程锁保护追加写 JSONL 事件溯源（严格单调递增序号）
-│   │   └── durable-runner.ts       # 第 8/15 章：hex 命名原子检查点落盘（Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本 + Fail-Closed `reconcile`
+│   │   └── durable-runner.ts       # 第 8/16 章：hex 命名原子检查点落盘（Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本 + Fail-Closed `reconcile`
 │   ├── security/
 │   │   ├── policy-engine.ts        # 第 9 章：Fail-Closed 策略引擎、单调 Lethal Trifecta 阻断与绑定参数摘要/时效/状态哈希的单次审批
 │   │   └── tool-pinning.ts         # 第 9/13 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
@@ -88,11 +89,18 @@ code-examples/
 │   │   ├── mcp-stateless-http.ts   # 第 13 章：MCP 2026-07-28 无状态 Streamable HTTP（含 `Mcp-Method`/`Mcp-Name` Base64 UTF-8 与 -32020/-32022 校验）
 │   │   ├── mcp-http-server.ts      # 第 13 章：零 Mock 回环 node:http MCP 服务端（防 DNS 重绑定/体量限流）与 fetch 客户端
 │   │   └── ag-ui-stream.ts         # 第 13 章：AG-UI 1.0 SSE 适配器（STATE_SNAPSHOT 驱逐守卫 + 审批/硬拒绝分离 + (seq,frameIndex) 重放缓冲）
+│   ├── interaction/
+│   │   ├── contracts.ts            # 第 14 章：五大交互对象（IOM）与四条逻辑通道类型契约
+│   │   ├── interaction-controller.ts # 第 14 章：幂等命令队列、原子单胜者审批五段状态机、独立 OutOfBandSecretVault 与隐私状态投影
+│   │   ├── resource-control.ts     # 第 14 章：共享浏览器/桌面共驾租约（epoch + draining 排空 + domRefVersion 失效）
+│   │   ├── ui-intent.ts            # 第 14 章：可移植 UiIntentPort（Headless Fail-Closed 与 JSONL RPC 适配器）
+│   │   └── attention-and-artifact.ts # 第 14 章：渐进披露底线、多会话注意力收件箱、带版本 Canvas 冲突检测与非阻塞展示通道
 │   └── examples/
 │       ├── minimal-50-line-loop.ts # 第 2 章：零抽象极简可读入门循环（核心函数 44 行，整文件含示例 107 行，`npm run demo:minimal`）
-│       ├── coding-agent-demo.ts    # 第 14 章：串联策略 Hook + JSONL 落盘 + 循环外独立验真 + 3 轮 pass^3 评测的 Coding Agent
-│       ├── enterprise-agent-demo.ts# 第 15 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
-│       ├── local-hygiene-mcp-demo.ts# 第 4/8/13/15 章：零 Mock 工作区安全体检 + 真实 HTTP MCP 重启 + 写前意图恢复与 _to-clean/ 暂存审批
+│       ├── interaction-agent-demo.ts # 第 14 章：多端并发审批、浏览器接管、SecretRef 旁路、Canvas 冲突与收件箱唤醒演示
+│       ├── coding-agent-demo.ts    # 第 15 章：串联策略 Hook + JSONL 落盘 + 循环外独立验真 + 3 轮 pass^3 评测的 Coding Agent
+│       ├── enterprise-agent-demo.ts# 第 16 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
+│       ├── local-hygiene-mcp-demo.ts# 第 4/8/13/16 章：零 Mock 工作区安全体检 + 真实 HTTP MCP 重启 + 写前意图恢复与 _to-clean/ 暂存审批
 │       ├── live-agent-demo.ts      # 附录 A：一键接入真实 OpenAI 兼容模型（OPENAI_API_KEY）的只读工具闭环与预算核算示例
 │       └── mcp-server-cli.ts       # 第 13 章：可直连的独立本地 127.0.0.1 HTTP MCP 服务端 CLI（默认只读，写入需服务端绑定授权）
 ├── cases/                          # 4 个可复现生产失败案例与社区 PR 贡献模板（acl-double-filter / cache-ttl-underbilling 等）
@@ -102,7 +110,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 11 个测试文件，共 56 项单元、契约、合规、基准与端到端测试
+└── tests/                          # 12 个测试文件，共 64 项单元、契约、交互竞态、合规、基准与端到端测试
 ```
 
 ---
@@ -116,15 +124,16 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 56 项自动化测试
+# 2. 编译并执行全部 64 项自动化测试
 npm test
 
 # 3. 运行 12 项 Fail-Closed 合规测试套件与 20 题对比评测集
 npm run test:conformance
 npm run eval:offline
 
-# 4. 单独运行四个离线端到端演示（含极简入门循环与零 Mock 本地真实 HTTP MCP 重启实验）
+# 4. 单独运行五个离线端到端演示（含极简入门循环、交互竞态演示与零 Mock HTTP MCP 重启实验）
 npm run demo:minimal
+npm run demo:interaction
 npm run demo:coding
 npm run demo:enterprise
 npm run demo:mcp-lab
@@ -137,9 +146,10 @@ OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.00
 ```
 
-在 Node.js `v24.12.0` 下实测 **56/56 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；四个离线演示分别输出：
+在 Node.js `v24.12.0` 下实测 **64/64 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（核心函数 44 行直读循环）
+- `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleBrowserClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`、`persistedEvents: 26`、`evalPassPower3: 1`
 - `npm run demo:enterprise`：`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`refundExecutions: 1`、`storedEvents: 24`、`agUiFrames: 17`、`finalCheckpointStatus: "completed"`
 - `npm run demo:mcp-lab`：`discoveredVersion: "2026-07-28"`、`skippedSymlinks: ["outside-link.tmp"]`、`protectedRefused: true`、`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`stagedFileExists: true`、`protectedFileIntact: true`、`replayReturnedStaged: true`、`storedEvents: 24`

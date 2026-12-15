@@ -1,6 +1,6 @@
 # 目录
 
-> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 协议与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、离线可复现（模型默认由确定性 `ScriptedModelProvider` 模拟，文件、进程与本地 HTTP 传输等组件真实运行，亦提供 `demo:live` 接入真实兼容模型）、已通过 56 项自动化测试、12 项 Fail-Closed 合规测试套件与 20 题对比基准集的 TypeScript 参考实现、动手练习以及经核验的一手出处。
+> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 开放协议、交互工程与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、离线可复现（模型默认由确定性 `ScriptedModelProvider` 模拟，文件、进程与本地 HTTP 传输等组件真实运行，亦提供 `demo:live` 接入真实兼容模型）、已通过 64 项自动化测试、12 项 Fail-Closed 合规测试套件与 20 题对比基准集的 TypeScript 参考实现、动手练习以及经核验的一手出处。
 
 - [序言：最好的工程决策，往往是趁早发现这行代码根本不用写](PREFACE.md)
 
@@ -31,11 +31,12 @@
 - [第 11 章：可观测性、运维与 Agent 经济学](chapters/part-05-eval-observability/ch11-observability-and-economics.md)
 - [第 12 章：生产基础设施平台 —— 模型网关、Agent 上云与发布治理](chapters/part-05-eval-observability/ch12-production-platform.md)
 
-## 第 6 部分：开放协议栈与实战案例
+## 第 6 部分：开放协议、交互工程与实战案例
 
 - [第 13 章：2026 Agent 开放协议栈（MCP / A2A / ACP / AG-UI / A2UI）](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md)
-- [第 14 章：生产案例一 —— Coding Agent 与自主软件工程](chapters/part-06-protocols-cases/ch14-case-coding-agent.md)
-- [第 15 章：生产案例二 —— Computer-Use、Browser 与企业级业务 Agent](chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md)
+- [第 14 章：Agent 交互工程 —— 从对话框到可控的人机协作系统](chapters/part-06-protocols-cases/ch14-agent-interaction-engineering.md)
+- [第 15 章：生产案例一 —— Coding Agent 与自主软件工程](chapters/part-06-protocols-cases/ch15-case-coding-agent.md)
+- [第 16 章：生产案例二 —— Computer-Use、Browser 与企业级业务 Agent](chapters/part-06-protocols-cases/ch16-case-browser-and-enterprise.md)
 
 ## 附录
 

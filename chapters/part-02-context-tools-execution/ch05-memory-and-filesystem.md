@@ -179,11 +179,11 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 本书零依赖参考实现 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts) 专注演示 **Contextual BM25 + 稠密向量 + 正分过滤 RRF** 核心骨架（需要坦诚说明：为保持零外部依赖与离线可测试性，它接收调用方预先算好的向量 `embedding`/`queryEmbedding` 与预先拼装的 `contextHeader`，不包含离线用 LLM 生成上下文前缀或调用 Cross-Encoder Reranker 的部分）。其前置准备与核心融合分工如下：
 
-- **带语境头的词法召回与安全余弦计算**（L23–L88）：`bm25Rank` 在分词前先将 `contextHeader` 拼接到文档正文前方（L56），在打分后立即执行 `.filter((hit) => hit.score > 0)` 剔除零分候选并以 `id` 做确定性破平局（L86–L87）；`cosineSimilarity`（L31–L46）通过 `Number.isFinite` 防护拦截 `NaN`/`Infinity` 向量污染；`hybridSearchRRF` 同样对稠密向量路执行正分过滤与确定性排序（L102–L109）。
-- **16 行倒数名次融合核心**（`hybridSearchRRF`, L111–L126）：
+- **文档级 ACL 预过滤、带语境头的词法召回与安全余弦计算**（L25–L139）：`filterAuthorizedDocs`（L31–L46）在词法与向量打分前先按 `allowedPrincipals` 对文档做 Fail-Closed 主体预过滤（防止未授权文档挤占 Top-K 或泄露语料统计）；`bm25Rank`（L73–L115）在已授权子集上拼接 `contextHeader`（L83）并计算 IDF，打分后立即执行 `.filter((hit) => hit.score > 0)` 剔除零分候选并以 `id` 做确定性破平局（L113–L114）；`cosineSimilarity`（L56–L71）通过 `Number.isFinite` 防护拦截 `NaN`/`Infinity` 向量污染；`hybridSearchRRF`（L122–L157）同样对稠密向量路执行正分过滤与确定性排序（L132–L139）。
+- **16 行倒数名次融合核心**（`hybridSearchRRF`, L141–L156）：
 
 ```ts
-// 来源：code-examples/src/memory/hybrid-search.ts (L111-L126)
+// 来源：code-examples/src/memory/hybrid-search.ts (L141-L156)
   const fused = new Map<string, { score: number; text: string }>();
   const addList = (list: readonly SearchHit[]) => {
     list.forEach((hit, idx) => {
@@ -212,9 +212,9 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 守住企业检索权限边界，必须立四条硬规矩（工程经验）：
 
-1. **强制检索前过滤（Pre-filter），绝不依赖后置 Prompt 拒答**：绝不能先把越权切片召回进上下文、再靠系统提示词祈祷模型“别把不该看的内容说出来”——一旦越权数据进入模型上下文，防线即告失守；同样不要只在 Top-K 召回后再做后置过滤（Post-filter），否则前 K 条全是无权文档时会被滤成空集，把合法文档挤出窗口。必须在 BM25 与向量检索条件中直接带上当前调用主体的权限谓词（`tenant_id` / `allowed_principals`）。
-2. **元数据 ACL 同步 + ReBAC 实时复核**：企业文档的权限随时会被收回（员工离职、群组移出、文档从公开改为仅管理员可见）。纯静态元数据标签存在同步延迟，高敏场景应在索引层做 `tenant_id` 粗过滤后，对召回的候选文档 ID 列表调用源系统或关系型访问控制引擎（ReBAC，如 Google Zanzibar / OpenFGA 范式）做**毫秒级实时权限复核**，并明确权限回收的最大传播 SLA。
-3. **物理隔离“共享知识索引”与“个人私有记忆”**：个人工作草稿、私密沟通偏好与群组级项目文档不得混入同一宽权限共享索引；不同租户与安全密级应采用独立命名空间或分区。
+1. **强制检索前过滤（Pre-filter），绝不依赖后置 Prompt 拒答**：绝不能先把越权切片召回进上下文、再靠系统提示词祈祷模型“别把不该看的内容说出来”——一旦越权数据进入模型上下文，防线即告失守；同样不要只在 Top-K 召回后再做一次后置过滤（Post-filter），否则前 K 条全是无权文档时会被滤成空集，把排在第 K+1 位的合法文档挤出窗口。必须在 BM25 与向量检索前就按当前调用主体的权限谓词（`tenant_id` / `allowedPrincipals`）做**检索前过滤**（见本书 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts) `L31–L46` 的 `filterAuthorizedDocs` 与回归测试）；且词频/逆文档频率（IDF）必须在当前主体的已授权子集内计算，避免全库 IDF 统计形成侧信道泄露无权文档的存在。
+2. **元数据 ACL 预过滤 + ReBAC 实时复核须配迭代补召回**：企业文档的权限随时会被收回（员工离职、群组移出、文档改为仅管理员可见）。当一个用户隶属上千个群组时，切忌把几千个组 ID 暴力展开拼进查询谓词（触发索引查询退化），而应采用**倒排组归属索引**或“先按主体/租户粗过滤预召回 → 调源系统或关系型访问控制引擎（ReBAC，如 Google Zanzibar / OpenFGA 范式）对候选 ID 做毫秒级批量实时复核”；注意只要存在二次复核过滤，就必须配合**分页/超量补召回循环**（直至凑齐 Top-K 条合法文档或触达查询上限），并明确权限回收的最大传播 SLA。
+3. **派生物（Contextual Header / 摘要记忆）必须继承源文档 ACL 并级联失效**：第 5.5 节的 `contextHeader` 是用整篇文档生成的，本身可能包含机密项目代号；第 5.4 节提取出的记忆条目同样来源于原文档。一旦源文档收紧权限或删除，必须沿 `sourceRecordIds` 血缘索引级联吊销对应的切片、语境头与派生记忆，同时将“共享知识索引”与“个人私有记忆”物理分库隔离。
 4. **极高敏文档不进离线复制索引，改为运行时委派查询**：涉及财务、法务、人事核心数据时，最稳妥的架构是不做离线全量拷贝，而是让 Agent 工具在运行时以**当前用户自身的委派身份（On-Behalf-Of / OAuth 2.1 受众绑定令牌，见第 9 章）**直接调源系统的受权搜索接口，天然继承源头最新 ACL。
 
 ---
@@ -242,7 +242,7 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 ## 动手练习
 
 1. **补齐记忆写门禁的“非法时间窗与自然过期”双端回归测试**：阅读 [memory-store.ts](../../code-examples/src/memory/memory-store.ts) 中的 `validateMemoryWrite`（L35–L60）与 `MarkdownMemoryStore.loadActive`（L83–L106），在 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts) 中追加两条断言：（a）传入格式非法的 `validUntil: "next-friday"`，确认写入阶段即被 fail-closed 拒绝；（b）同时写入一条已过期条目与一条仍有效条目，验证 `loadActive("2026-12-10T00:00:00Z")` 与 `exportMarkdown` 只保留未过期记录。在 `code-examples/` 下执行 `npm test` 确认全部通过。
-2. **复现 RRF “幽灵词法名次”陷阱并改进中文分词**：打开 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts)，先临时注释掉 `bm25Rank` 第 86 行的 `.filter((hit) => hit.score > 0)`，运行 `npm test` 观察 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L181–L203）中精确错误码 `40P01` 如何被零词法命中的泛泛文档反超（确认现象后立即还原）。接着针对 `tokenize`（L23–L29）在无空格中文长句上的词法盲区，尝试为中文字符序列补充 bigram 切分并写一条包含中文报错描述与错误码的混合召回对比测试。
+2. **复现 RRF “幽灵词法名次”陷阱、ACL 预过滤与改进中文分词**：打开 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts)，先临时注释掉 `bm25Rank` 第 113 行的 `.filter((hit) => hit.score > 0)`，运行 `npm test` 观察 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts)（L181–L203）中精确错误码 `40P01` 如何被零词法命中的泛泛文档反超（确认现象后立即还原）；再对照新增的文档级 ACL 预过滤测试（L374–L404），验证当 Top-5 均为无权文档时 `filterAuthorizedDocs` 如何保住第 6 份合法文档并隔离 BM25 IDF。接着针对 `tokenize`（L48–L54）在无空格中文长句上的词法盲区，尝试为中文字符序列补充 bigram 切分并写一条包含中文报错描述与错误码的混合召回对比测试。
 3. **15 分钟搭起你的 0 代码本地优先助理**：以 [AGENTS.md](../../code-examples/templates/local-first-assistant/AGENTS.md) 所在的模板目录为起点，复制到一个独立的本机私密目录并执行 `git init`（**切勿配置公开 `git remote`**），检查同目录 `CLAUDE.md` 的一行 `@AGENTS.md` 引用是否生效。填好 `NOW.md`（限 30 行内）与 `knowledge/profile.md`，用你常用的编码 Agent 跑两轮会话：第一轮测试纯概念问答时它是否克制不乱调外部查询工具，第二轮让它沉淀一条偏好并核查它是否正确标注了 `[explicit·YYYY-MM]` 或 `[inferred·YYYY-MM]`——一旦跑偏，立刻在 `AGENTS.md` 末尾追加一行纠偏记录。
 
 ---

@@ -1,10 +1,10 @@
 /**
- * Shared zero-dependency Markdown, offline math, syntax highlighting, and inline SVG engine
- * for both `scripts/build-book.mjs` (standalone HTML + vector PDF) and `scripts/build-site.mjs`
- * (GitHub Pages multi-page online reading site).
+ * Shared zero-dependency Markdown, offline math, syntax highlighting, inline SVG,
+ * dynamic book statistics, and search-chunk engine for `scripts/build-book.mjs`
+ * and `scripts/build-site.mjs`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -188,7 +188,6 @@ export function renderMath(tex) {
 
 /**
  * Zero-dependency single-pass lexical syntax highlighter for publication HTML/PDF code blocks.
- * Supports ts/js, bash/sh, sql, json, yaml, http with zero regex re-entry corruption.
  */
 const TS_KEYWORDS = new Set([
   "as", "async", "await", "break", "case", "catch", "class", "const", "continue",
@@ -369,14 +368,52 @@ export function highlightCode(rawCode, rawLang) {
   return escapeHtml(code);
 }
 
+/**
+ * Generates deterministic, position-independent heading IDs so inserting a new heading
+ * never invalidates existing deep links or external bookmarks.
+ */
+export function makeStableHeadingId(rawTitle, usedIds, prefix = "") {
+  const plain = rawTitle
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .trim();
+
+  let base;
+  const numbered = /^([A-Za-z]?\d+(?:\.\d+)+)\b/.exec(plain);
+  if (numbered) {
+    base = `s-${numbered[1].toLowerCase().replaceAll(".", "-")}`;
+  } else {
+    const slug = plain
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    base = slug ? `s-${slug}` : "s-section";
+  }
+
+  if (prefix) {
+    base = `${prefix}-${base}`;
+  }
+
+  let id = base;
+  let n = 2;
+  while (usedIds.has(id)) {
+    id = `${base}-${n++}`;
+  }
+  usedIds.add(id);
+  return id;
+}
+
 export function createRenderContext(options = {}) {
   return {
     svgCounter: 0,
-    headingCounter: 0,
+    usedHeadingIds: new Set(),
     headings: [],
     preferPrintCidFonts: Boolean(options.preferPrintCidFonts),
+    stripSvgFiltersForPrint: Boolean(options.stripSvgFiltersForPrint ?? options.preferPrintCidFonts),
     resolveHref: options.resolveHref ?? ((_mdAbsPath, href) => href),
-    sectionPrefix: options.sectionPrefix ?? "h",
+    headingIdPrefix: options.headingIdPrefix ?? "",
   };
 }
 
@@ -407,15 +444,15 @@ export function inlineSvgDiagram(mdAbsPath, relHref, altText, ctx) {
       .replace(new RegExp(`(xlink:)?href="#${escId}"`, "g"), `$1href="#${prefix}${id}"`);
   }
 
-  // For print-to-PDF builds, prefer true CID-embeddable CJK fonts over macOS AAT `.ttc` fonts
-  // (`PingFang SC` / `Hiragino Sans GB`) which Chromium/Skia rasterizes into hundreds of Type 3 subsets.
+  // For print-to-PDF builds:
+  // 1. Prefer CID-embeddable CJK TrueType fonts over macOS AAT `.ttc` fonts (`PingFang SC` / `Hiragino Sans GB`).
+  // 2. Strip `<feDropShadow>` filter references (`filter="url(#...)"`), which otherwise cause Chromium/Skia
+  //    to rasterize every shadowed SVG card + its text into hundreds of 300-DPI bitmaps inside the PDF!
   if (ctx.preferPrintCidFonts) {
-    // Replace any PingFang SC / Hiragino Sans GB SVG sans-serif font stack with CID-embeddable CJK fonts
     raw = raw.replace(
       /font-family="([^"]*(?:PingFang SC|Hiragino Sans GB)[^"]*)"/g,
       `font-family="'Noto Sans CJK SC', 'Noto Sans SC', 'STHeiti', 'Heiti SC', 'Microsoft YaHei', sans-serif"`
     );
-    // Add CID CJK fallback to SVG monospace labels in case they contain Chinese punctuation/characters
     raw = raw.replace(
       /font-family="([^"]*monospace[^"]*)"/g,
       (full, inner) =>
@@ -423,6 +460,10 @@ export function inlineSvgDiagram(mdAbsPath, relHref, altText, ctx) {
           ? full
           : `font-family="'SF Mono', Menlo, Consolas, 'Noto Sans CJK SC', 'STHeiti', monospace"`
     );
+  }
+  if (ctx.stripSvgFiltersForPrint) {
+    raw = raw.replace(/\s+filter="url\(#[^"]+\)"/g, "");
+    raw = raw.replace(/<filter\b[^>]*>[\s\S]*?<\/filter>/g, "");
   }
 
   raw = raw.replace(/<svg\b([^>]*)>/i, (_full, attrs) => {
@@ -494,7 +535,12 @@ export function renderInline(rawText, mdAbsPath, ctx) {
   );
 
   text = escapeHtml(text);
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+
+  // Support nested italic inside bold (e.g., `**...（*Lost in the Middle*）**`) cleanly without stray `**`
+  text = text.replace(/\*\*((?:(?!\*\*).)+?)\*\*/g, (_, inner) => {
+    const renderedInner = inner.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
+    return `<strong>${renderedInner}</strong>`;
+  });
   text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
 
   let prev;
@@ -595,9 +641,12 @@ export function renderMarkdown(mdText, mdAbsPath, ctx) {
       const level = hMatch[1].length;
       const rawTitle = hMatch[2].trim();
       const content = renderInline(rawTitle, mdAbsPath, ctx);
-      const hid = `${ctx.sectionPrefix}-h${++ctx.headingCounter}`;
+      const hid = makeStableHeadingId(rawTitle, ctx.usedHeadingIds, ctx.headingIdPrefix);
       if (level >= 2 && level <= 3) {
-        const plainText = rawTitle.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1");
+        const plainText = rawTitle
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/\*\*([^*]+)\*\*/g, "$1")
+          .replace(/\*([^*]+)\*/g, "$1");
         ctx.headings.push({ level, id: hid, text: plainText });
       }
       out.push(`<h${level} id="${hid}">${content}</h${level}>`);
@@ -739,12 +788,161 @@ export function loadBookSections() {
   });
 }
 
+/**
+ * Strips Markdown formatting for full-text search while PRESERVING underscores (`_`)
+ * so technical identifiers (`allowed_principals`, `lease_epoch`, `OPENAI_API_KEY`) stay searchable.
+ */
 export function stripMarkdownForSearch(md) {
   return md
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[#>*`|_~]/g, " ")
+    .replace(/```[\s\S]*?```/g, (block) =>
+      block.replace(/^```[^\n]*\n?/, "").replace(/```$/, " ")
+    )
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, " $1 ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, " $1 ")
+    .replace(/[#>*`|~]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Splits a section's Markdown into subsection search entries (`h1` intro + each `h2`/`h3`)
+ * with deterministic stable anchor IDs matching `renderMarkdown`.
+ */
+export function extractSectionSearchChunks(sec) {
+  const usedIds = new Set();
+  const lines = sec.md.replace(/\r\n/g, "\n").split("\n");
+  const chunks = [];
+  let current = {
+    slug: sec.slug,
+    hash: "",
+    chapterTitle: sec.title,
+    sectionTitle: sec.title,
+    lines: [],
+  };
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^`{3,}/.test(line.trim())) {
+      inFence = !inFence;
+      current.lines.push(line);
+      continue;
+    }
+    if (!inFence) {
+      const hm = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (hm) {
+        const level = hm[1].length;
+        const rawTitle = hm[2].trim();
+        const hid = makeStableHeadingId(rawTitle, usedIds, "");
+        if (level === 2 || level === 3) {
+          const bodyText = stripMarkdownForSearch(current.lines.join("\n"));
+          if (bodyText) {
+            chunks.push({
+              slug: current.slug,
+              hash: current.hash,
+              chapterTitle: current.chapterTitle,
+              sectionTitle: current.sectionTitle,
+              body: bodyText,
+            });
+          }
+          const cleanHeading = rawTitle
+            .replace(/`([^`]+)`/g, "$1")
+            .replace(/\*\*([^*]+)\*\*/g, "$1")
+            .replace(/\*([^*]+)\*/g, "$1");
+          current = {
+            slug: sec.slug,
+            hash: `#${hid}`,
+            chapterTitle: sec.title,
+            sectionTitle: cleanHeading,
+            lines: [],
+          };
+          continue;
+        }
+      }
+    }
+    current.lines.push(line);
+  }
+  const tailBody = stripMarkdownForSearch(current.lines.join("\n"));
+  if (tailBody) {
+    chunks.push({
+      slug: current.slug,
+      hash: current.hash,
+      chapterTitle: current.chapterTitle,
+      sectionTitle: current.sectionTitle,
+      body: tailBody,
+    });
+  }
+  return chunks;
+}
+
+function collectFilesRecursive(dir, predicate, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir)) {
+    if (entry === "node_modules" || entry === "dist" || entry === ".git") continue;
+    const full = path.join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) collectFilesRecursive(full, predicate, out);
+    else if (predicate(full)) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * Computes exact live build-time repository metrics so landing pages, covers, and QA gates
+ * never rely on stale hand-typed numbers.
+ */
+export function computeBookStats() {
+  const sections = loadBookSections();
+  let hanziCount = 0;
+  let proseWordCount = 0;
+
+  for (const sec of sections) {
+    // Strip fenced code blocks and URLs before counting editorial prose volume
+    const proseOnly = sec.md
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/https?:\/\/\S+/g, " ");
+    const hanzi = proseOnly.match(/[\u4e00-\u9fff]/g);
+    const words = proseOnly.match(/[\u4e00-\u9fff]|[A-Za-z0-9_]+/g);
+    hanziCount += hanzi ? hanzi.length : 0;
+    proseWordCount += words ? words.length : 0;
+  }
+
+  const chapterCount = sections.filter((s) => s.kind === "chapter").length;
+  const appendixCount = sections.filter((s) => s.kind === "appendix").length;
+
+  const svgFiles = collectFilesRecursive(path.join(ROOT, "assets", "diagrams"), (p) =>
+    p.endsWith(".svg")
+  );
+  const tsFiles = collectFilesRecursive(path.join(ROOT, "code-examples"), (p) =>
+    p.endsWith(".ts")
+  );
+  const tsLines = tsFiles.reduce(
+    (sum, f) => sum + readFileSync(f, "utf8").split("\n").length,
+    0
+  );
+  const testFiles = collectFilesRecursive(path.join(ROOT, "code-examples", "tests"), (p) =>
+    p.endsWith(".test.ts")
+  );
+  const testCount = testFiles.reduce((sum, f) => {
+    const matches = readFileSync(f, "utf8").match(/^\s*test\(/gm);
+    return sum + (matches ? matches.length : 0);
+  }, 0);
+
+  const appB = readFileSync(path.join(ROOT, "appendix", "appendix-b-references.md"), "utf8");
+  const refCount = (appB.match(/^\d+\.\s+\*\*/gm) ?? []).length;
+
+  const roundedHanziWan = Math.round(hanziCount / 10000);
+  const roundedTsThousands = Math.floor(tsLines / 1000) * 1000;
+
+  return {
+    chapterCount,
+    appendixCount,
+    svgCount: svgFiles.length,
+    tsLines,
+    tsLinesLabel: `${roundedTsThousands.toLocaleString("en-US")}+`,
+    testCount,
+    refCount,
+    hanziCount,
+    proseWordCount,
+    hanziWanLabel: `约 ${roundedHanziWan} 万汉字`,
+  };
 }

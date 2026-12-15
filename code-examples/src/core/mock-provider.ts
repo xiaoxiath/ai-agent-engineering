@@ -169,10 +169,16 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }
     });
 
+    const hasPromptTokens =
+      typeof json.usage?.prompt_tokens === "number" && Number.isFinite(json.usage.prompt_tokens);
+    const hasCompletionTokens =
+      typeof json.usage?.completion_tokens === "number" && Number.isFinite(json.usage.completion_tokens);
+    const usageMissing = !json.usage || !hasPromptTokens || !hasCompletionTokens;
     const usage: TokenUsage = {
-      inputTokens: json.usage?.prompt_tokens ?? 0,
-      outputTokens: json.usage?.completion_tokens ?? 0,
+      inputTokens: hasPromptTokens ? json.usage!.prompt_tokens! : 0,
+      outputTokens: hasCompletionTokens ? json.usage!.completion_tokens! : 0,
       cacheReadTokens: json.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      ...(usageMissing ? { missing: true } : {}),
     };
 
     // Preserve abnormal upstream finish_reason FIRST—NEVER let presence of tool_calls

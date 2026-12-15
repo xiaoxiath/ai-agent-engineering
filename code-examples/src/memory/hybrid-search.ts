@@ -12,12 +12,37 @@ export interface IndexedDocument {
   /** Optional contextual header prepended prior to lexical indexing (Contextual BM25). */
   readonly contextHeader?: string;
   readonly embedding: readonly number[];
+  /**
+   * Optional document-level ACL principals (Ch05 §5.5).
+   * When defined, the document is ONLY visible to callers presenting at least one
+   * matching principal (fail-closed when omitted or unmatched).
+   */
+  readonly allowedPrincipals?: readonly string[];
 }
 
 export interface SearchHit {
   readonly id: string;
   readonly score: number;
   readonly text: string;
+}
+
+/**
+ * Enforces document-level ACL pre-filtering BEFORE lexical/vector scoring so unauthorized
+ * documents neither enter Top-K candidates nor leak corpus statistics via BM25 IDF.
+ */
+export function filterAuthorizedDocs(
+  docs: readonly IndexedDocument[],
+  principal?: string | readonly string[]
+): readonly IndexedDocument[] {
+  const callerSet =
+    principal === undefined
+      ? null
+      : new Set(Array.isArray(principal) ? principal : [principal]);
+  return docs.filter((doc) => {
+    if (doc.allowedPrincipals === undefined) return true;
+    if (!callerSet || callerSet.size === 0) return false;
+    return doc.allowedPrincipals.some((p) => callerSet.has(p));
+  });
 }
 
 function tokenize(text: string): string[] {
@@ -49,13 +74,15 @@ export function bm25Rank(
   docs: readonly IndexedDocument[],
   query: string,
   k1 = 1.5,
-  b = 0.75
+  b = 0.75,
+  principal?: string | readonly string[]
 ): SearchHit[] {
+  const authorized = filterAuthorizedDocs(docs, principal);
   const queryTerms = tokenize(query);
-  const tokenizedDocs = docs.map((d) =>
+  const tokenizedDocs = authorized.map((d) =>
     tokenize(d.contextHeader ? `${d.contextHeader} ${d.text}` : d.text)
   );
-  const N = docs.length;
+  const N = authorized.length;
   if (N === 0 || queryTerms.length === 0) return [];
 
   const avgdl = tokenizedDocs.reduce((sum, t) => sum + t.length, 0) / N || 1;
@@ -66,7 +93,7 @@ export function bm25Rank(
     }
   }
 
-  return docs
+  return authorized
     .map((doc, idx) => {
       const tokens = tokenizedDocs[idx] ?? [];
       const tf = new Map<string, number>();
@@ -89,17 +116,20 @@ export function bm25Rank(
 
 /**
  * Combines positive-score BM25 lexical candidates and positive-similarity dense
- * candidates using Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))).
+ * candidates using Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))),
+ * enforcing document-level ACL pre-filtering prior to both retrieval legs.
  */
 export function hybridSearchRRF(
   docs: readonly IndexedDocument[],
   query: string,
   queryEmbedding: readonly number[],
   topK = 5,
-  rrfK = 60
+  rrfK = 60,
+  principal?: string | readonly string[]
 ): SearchHit[] {
-  const lexical = bm25Rank(docs, query);
-  const dense = docs
+  const authorized = filterAuthorizedDocs(docs, principal);
+  const lexical = bm25Rank(authorized, query);
+  const dense = authorized
     .map((d) => ({
       id: d.id,
       score: cosineSimilarity(d.embedding, queryEmbedding),

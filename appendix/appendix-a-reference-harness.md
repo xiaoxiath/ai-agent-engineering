@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **48 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与空流/缺 `message_stop` 异常断流实测、双队列运行中引导、跨进程文件锁事件溯源与跨会话全局业务键幂等账本、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化及 `demo:live` 回环端到端测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 55 行入门最小循环、0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
+本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **51 项自动化测试**（含文档级 ACL 预过滤与 IDF 隔离、整数皮美元预算守卫与缺失用量 Fail-Closed、真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与空流/缺 `message_stop` 异常断流实测、双队列运行中引导、跨进程文件锁事件溯源与跨会话全局业务键幂等账本、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化及 `demo:live` CLI 子进程端到端测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 55 行入门最小循环、0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -80,7 +80,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 9 个测试文件，共 48 项单元、真实 HTTP 网关/MCP、子进程重启、安全加固与端到端测试
+└── tests/                          # 9 个测试文件，共 51 项单元、ACL、预算边界、真实 HTTP 网关/MCP、子进程重启、安全加固与端到端测试
 ```
 
 ---
@@ -94,7 +94,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 48 项自动化测试
+# 2. 编译并执行全部 51 项自动化测试
 npm test
 
 # 3. 单独运行四个离线端到端演示（含 55 行入门循环与零 Mock 本地真实 HTTP MCP 重启实验）
@@ -110,7 +110,7 @@ npm run mcp:server -- --workspace . --port 3877
 OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 ```
 
-在 Node.js `v24.12.0` 下实测 **48/48 项测试全部通过**；四个离线演示分别输出：
+在 Node.js `v24.12.0` 下实测 **51/51 项测试全部通过**；四个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（初学者 55 行直读循环）
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`
@@ -142,12 +142,24 @@ docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 `src/core/mock-provider.ts` 内置了零依赖的 `OpenAICompatibleProvider`，适合**教学验证与快速原型**对接 `/v1/chat/completions` 兼容端点（如 OpenAI、OpenRouter、vLLM、LiteLLM Proxy），并挂载真实的工作区工具供模型检视源码与测试文件。**但面向生产环境务必牢记第 12 章 §12.2 的硬教训**：跨厂商强转成统一 Chat Completions 会丢弃 Anthropic `thinking` 签名、Gemini `thoughtSignature`、显式 `cache_control` 断点与 OpenAI Responses API 推理项；生产接入请直接使用官方原生 SDK 或走**原生协议透传网关**（参考 [model-gateway.ts](../code-examples/src/gateway/model-gateway.ts)）：
 
 ```ts
+import { mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { OpenAICompatibleProvider } from "./src/core/mock-provider.js";
 import { runAgentLoop } from "./src/core/agent-loop.js";
 import { createWorkspaceTools } from "./src/tools/workspace-tools.js";
 
-const workspaceDir = path.resolve("./sample-workspace");
+// 自包含初始化临时演示工作区（与 coding-agent-demo.ts 一致，开箱无 ENOENT）
+const workspaceDir = mkdtempSync(path.join(os.tmpdir(), "agent-live-ws-"));
+writeFileSync(
+  path.join(workspaceDir, "math.mjs"),
+  "export function discountPrice(price, pct) { return price + (price * pct) / 100; }\n"
+);
+writeFileSync(
+  path.join(workspaceDir, "math.test.mjs"),
+  "import assert from 'node:assert/strict';\nimport { discountPrice } from './math.mjs';\nassert.equal(discountPrice(100, 20), 80);\n"
+);
+
 const provider = new OpenAICompatibleProvider({
   apiKey: process.env.OPENAI_API_KEY!,
   baseUrl: process.env.OPENAI_BASE_URL, // 可选，默认 https://api.openai.com/v1
@@ -156,7 +168,7 @@ const provider = new OpenAICompatibleProvider({
 const result = await runAgentLoop(
   [{ role: "user", content: "Inspect math.mjs and math.test.mjs, then summarize the bug." }],
   {
-    model: "gpt-5",
+    model: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
     systemPrompt: "Be concise and verify every claim against tool outputs.",
     provider,
     tools: createWorkspaceTools(workspaceDir),
@@ -178,7 +190,7 @@ console.log(result.stopReason, result.finalOutput);
 | 层次 | 本书参考实现 | 生产环境典型替换 |
 |---|---|---|
 | **执行沙箱**（第 6 / 12 章） | `LocalRestrictedSandbox`（本机进程白名单封装） | Firecracker MicroVM（E2B）、gVisor（Modal）或 K8s `Agent Sandbox` / Daytona 预热池 |
-| **模型流量与成本网关**（第 12 章） | `NativeModelGateway` + `StickyAffinityRouter` | 1 档直连 → 2 档 `yetone/magpie` 或单机 New API → 3 档 LiteLLM / Bifrost / Agent Router / agentgateway 集群 |
+| **模型流量与成本网关**（第 12 章） | `NativeModelGateway` + `StickyAffinityRouter` | 1 档直连 → 2 档单机 `New API` / `Bifrost`（或锁版本、关闭订阅轮换与跨协议转换的可选 `yetone/magpie`）→ 3 档 LiteLLM / Bifrost / Agent Router / agentgateway 集群 |
 | **事件与检查点存储**（第 8 章） | `JsonlEventStore` + `FileCheckpointStore` | PostgreSQL + DBOS、Temporal 集群或 Restate Virtual Objects |
 | **混合检索索引**（第 5 章） | 内存版 `hybridSearchRRF` | PostgreSQL `pgvector` + BM25（ParadeDB）、Elasticsearch 或专用时序记忆服务（Zep / Graphiti） |
 | **遥测后端**（第 11 章） | 内存版 `GenAiTelemetryCollector` | 标准 OpenTelemetry SDK OTLP 导出至 Langfuse、Arize Phoenix、Datadog 或 Honeycomb |

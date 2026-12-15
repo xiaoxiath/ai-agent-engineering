@@ -3,11 +3,12 @@
  * Zero-dependency publication HTML + vector PDF builder for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Key publishing features:
- *   - 42 inline vector SVGs with automatic ID namespacing
+ *   - 42 inline vector SVGs (in print PDF mode, `<feDropShadow>` SVG filters are stripped so
+ *     Chromium/Skia emits 100% pure vector geometry + selectable text instead of raster bitmaps)
  *   - Offline semantic math & zero-dependency syntax highlighting
- *   - Pure CID TrueType CJK font embedding for compact, razor-sharp print PDFs (zero Type 3 bloat)
- *   - Native Chrome DevTools Protocol (CDP) `generateDocumentOutline: true` sidebar bookmarks (`/Outlines`)
- *   - Two-pass exact printed page numbers with dotted leaders on Page 2 Table of Contents
+ *   - CID-embeddable CJK TrueType font stack for compact PDFs (reduces Type 3 subsets from 1,300+ down to residual symbol/emoji glyphs)
+ *   - Native Chrome DevTools Protocol (CDP) `generateDocumentOutline: true` sidebar bookmarks (`/Outlines`) with unified timeout & close safety
+ *   - Two-pass exact printed page numbers with dotted leaders on Page 2 TOC + Pass-2 verification
  *
  * Usage:
  *   node scripts/build-book.mjs                # builds both HTML and PDF (when Chrome/Chromium is available)
@@ -21,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  computeBookStats,
   createRenderContext,
   escapeHtml,
   GITHUB_BASE,
@@ -46,6 +48,7 @@ function findChromeBinary() {
 }
 
 function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } = {}) {
+  const stats = computeBookStats();
   const sections = loadBookSections();
   const sectionAnchorByRelPath = new Map(sections.map((s) => [s.file, s.anchor]));
 
@@ -63,10 +66,10 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
 
   const ctx = createRenderContext({
     preferPrintCidFonts,
+    stripSvgFiltersForPrint: preferPrintCidFonts,
     resolveHref: resolveHrefForBook,
   });
 
-  // Build clickable TOC grouped by Part (with exact page numbers when supplied by Pass 1)
   const tocChunks = [];
   let lastPart = null;
   for (const sec of sections) {
@@ -84,7 +87,6 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     );
   }
 
-  // Render every section
   const bodyChunks = [];
   let currentPart = null;
   for (const sec of sections) {
@@ -93,15 +95,15 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
       partHeader = `<div class="part-kicker">${escapeHtml(sec.part)}</div>`;
       currentPart = sec.part;
     }
-    ctx.sectionPrefix = sec.slug;
+    ctx.headingIdPrefix = sec.slug;
     const html = renderMarkdown(sec.md, sec.absPath, ctx);
     bodyChunks.push(
       `<section id="${sec.anchor}" class="book-section kind-${sec.kind}">${partHeader}${html}</section>`
     );
   }
 
-  // Font stack: print PDF prefers CID-embeddable CJK TrueType/OpenType (`Noto Sans CJK SC`, `STHeiti`)
-  // so Chromium/Skia embeds compact CID TrueType subsets instead of 1,300+ Type 3 bitmap/outline fonts.
+  // Print PDF prefers CID-embeddable CJK TrueType (`Noto Sans CJK SC`, `STHeiti`) to reduce
+  // macOS AAT `.ttc` Type 3 font bloat from 1,300+ subsets down to residual symbol/emoji glyphs.
   const sansFont = preferPrintCidFonts
     ? '"Noto Sans CJK SC", "Noto Sans SC", "STHeiti", "Heiti SC", "Microsoft YaHei", -apple-system, sans-serif'
     : '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "STHeiti", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif';
@@ -347,7 +349,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     color: #64748b;
   }
 
-  /* Table of Contents (with dotted leaders & exact page numbers) */
+  /* Table of Contents */
   .toc-page {
     page-break-after: always;
     break-after: page;
@@ -402,6 +404,13 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     page-break-before: always;
     break-before: page;
   }
+  .kind-front h2 { margin: 13px 0 6px 0; }
+  .kind-front p { margin-bottom: 5.5px; }
+  .kind-front ul, .kind-front ol { margin: 2px 0 6px 0; }
+  .kind-front li { margin: 1.5px 0; }
+  .kind-front hr { margin: 8px 0; }
+  .kind-front table { margin: 7px 0 9px 0; }
+  .kind-front table th, .kind-front table td { padding: 4.5px 7px; }
   .part-kicker {
     font-size: 8.8pt;
     font-weight: 700;
@@ -477,7 +486,6 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     font-size: inherit;
     border-radius: 0;
   }
-  /* Crisp print-friendly syntax highlighting */
   .tok-kw   { color: #1d4ed8; font-weight: 600; }
   .tok-str  { color: #0f766e; }
   .tok-com  { color: #64748b; font-style: italic; }
@@ -614,15 +622,12 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
 <body>
 <div class="book-shell">
   <section class="cover">
-    <!-- Full-bleed crisp geometric spine & blueprint grid (pure solid vector primitives, zero CSS gradients) -->
     <svg class="cover-bg-svg" viewBox="0 0 794 1123" preserveAspectRatio="none" aria-hidden="true">
       <rect x="0" y="0" width="794" height="1123" fill="#0B1220" />
-      <!-- Left precision publisher spine bar -->
       <rect x="0" y="0" width="16" height="1123" fill="#172554" />
       <rect x="0" y="0" width="16" height="340" fill="#2563EB" />
       <rect x="0" y="340" width="16" height="64" fill="#38BDF8" />
       <rect x="0" y="404" width="16" height="14" fill="#F59E0B" />
-      <!-- Subtle architectural drafting grid aligned to content margins -->
       <g stroke="#15233E" stroke-width="0.75" stroke-opacity="0.6">
         <line x1="98" y1="0" x2="98" y2="1123" />
         <line x1="251" y1="0" x2="251" y2="1123" />
@@ -634,7 +639,6 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
         <line x1="16" y1="610" x2="794" y2="610" />
         <line x1="16" y1="838" x2="794" y2="838" />
       </g>
-      <!-- Corner registration crosshairs -->
       <g stroke="#2B4670" stroke-width="1">
         <line x1="701" y1="154" x2="721" y2="154" />
         <line x1="711" y1="144" x2="711" y2="164" />
@@ -660,12 +664,9 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
         </div>
       </div>
 
-      <!-- Bespoke Swiss Geometric 3-Layer System Emblem (flush to Swiss content grid) -->
       <div class="cover-artwork">
         <svg viewBox="0 0 640 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Model + Harness + Control Plane 三层架构主视觉">
-          <!-- Outer Control Plane Frame -->
           <rect x="2" y="8" width="636" height="360" rx="8" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1.4" />
-          <!-- Precision corner brackets -->
           <g stroke="#38BDF8" stroke-width="2" fill="none">
             <path d="M2 30 L2 8 L24 8" />
             <path d="M616 8 L638 8 L638 30" />
@@ -675,12 +676,10 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
           <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">03 · CONTROL PLANE</text>
           <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议</text>
 
-          <!-- Middle Deterministic Harness Ring -->
           <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />
           <text x="40" y="82" fill="#93C5FD" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.8">02 · DETERMINISTIC HARNESS</text>
           <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">确定性循环与边界外壳</text>
 
-          <!-- Left & Right Harness Pillars -->
           <g font-family="${svgSansFont}" font-size="11">
             <rect x="40" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
             <text x="53" y="119" fill="#F1F5F9" font-weight="600">上下文 &amp; KV Cache</text>
@@ -707,7 +706,6 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
             <text x="447" y="235" fill="#94A3B8" font-size="9.2">pass^k · 缓存账本</text>
           </g>
 
-          <!-- Connector Lines into Core -->
           <g stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.72">
             <line x1="206" y1="121" x2="255" y2="137" />
             <line x1="206" y1="172" x2="246" y2="172" />
@@ -725,7 +723,6 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
             <circle cx="385" cy="207" r="2.2" />
           </g>
 
-          <!-- Inner Model Core -->
           <circle cx="320" cy="172" r="74" fill="#0B1324" stroke="#38BDF8" stroke-width="1.5" />
           <circle cx="320" cy="172" r="63" fill="none" stroke="#1E3A8A" stroke-width="1" stroke-dasharray="4 4" />
           <polygon points="320,118 367,145 367,199 320,226 273,199 273,145" fill="#13264A" stroke="#38BDF8" stroke-width="1.25" />
@@ -735,11 +732,9 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
           <text x="320" y="166" text-anchor="middle" fill="#FFFFFF" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">01 · MODEL</text>
           <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="${svgSansFont}" font-size="10.8">概率推理内核</text>
 
-          <!-- Bottom invariant caption inside Harness -->
           <line x1="40" y1="264" x2="600" y2="264" stroke="#1D3357" stroke-width="1" />
           <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="${svgSansFont}" font-size="11" letter-spacing="0.8">把概率模型的不确定性，关进确定性软件工程的笼子</text>
 
-          <!-- Control Plane Protocol Satellites (aligned flush to x=22..618) -->
           <g font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2">
             <rect x="22" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
             <text x="64" y="339" text-anchor="middle" fill="#BAE6FD">MCP 2026</text>
@@ -765,19 +760,19 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
       <div class="cover-bottom-block">
         <div class="cover-metrics">
           <div class="cover-metric">
-            <div class="cover-metric-num">15<span class="unit">章</span></div>
-            <div class="cover-metric-label">6 大部分 · 4 篇附录<br />全栈工程与生产平台</div>
+            <div class="cover-metric-num">${stats.chapterCount}<span class="unit">章</span></div>
+            <div class="cover-metric-label">6 大部分 · ${stats.appendixCount} 篇附录<br />${escapeHtml(stats.hanziWanLabel)}全栈架构</div>
           </div>
           <div class="cover-metric">
-            <div class="cover-metric-num">48<span class="unit">测试</span></div>
-            <div class="cover-metric-label">15,000+ 行零依赖 TS<br />4 套实战 + Live 接入</div>
+            <div class="cover-metric-num">${stats.testCount}<span class="unit">测试</span></div>
+            <div class="cover-metric-label">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS<br />4 套实战 + Live 接入</div>
           </div>
           <div class="cover-metric">
-            <div class="cover-metric-num">42<span class="unit">矢量图</span></div>
+            <div class="cover-metric-num">${stats.svgCount}<span class="unit">矢量图</span></div>
             <div class="cover-metric-label">全书定制 SVG 架构图<br />XML 与可读字号门禁</div>
           </div>
           <div class="cover-metric">
-            <div class="cover-metric-num">145<span class="unit">出处</span></div>
+            <div class="cover-metric-num">${stats.refCount}<span class="unit">出处</span></div>
             <div class="cover-metric-label">一手论文 · 协议 · 源码<br />HTTP 200 1:1 溯源</div>
           </div>
         </div>
@@ -811,10 +806,9 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
 
 /**
  * Prints an HTML file to PDF via Chromium DevTools Protocol (`Page.printToPDF`)
- * so the resulting PDF carries real hierarchical sidebar bookmarks (`/Outlines`)
- * and tagged structure (`generateTaggedPDF: true`) with zero external npm dependencies.
+ * with unified hard timeout and immediate rejection on WebSocket close or Chrome exit.
  */
-async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
+async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath, timeoutMs = 120000) {
   const profileDir = mkdtempSync(path.join(os.tmpdir(), "book-chrome-cdp-"));
   const proc = spawn(
     chromeBin,
@@ -830,29 +824,52 @@ async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
   );
 
   let ws = null;
+  let aborted = false;
+  const pending = new Map();
+  const abortCallbacks = new Set();
+
+  const failAll = (err) => {
+    if (aborted) return;
+    aborted = true;
+    for (const { reject } of pending.values()) reject(err);
+    pending.clear();
+    for (const cb of abortCallbacks) cb(err);
+    abortCallbacks.clear();
+  };
+
+  const deadlineTimer = setTimeout(() => {
+    failAll(new Error(`Chrome CDP PDF print timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  let stderrBuf = "";
+  proc.stderr.on("data", (chunk) => {
+    stderrBuf += chunk.toString("utf8");
+  });
+  proc.on("exit", (code, signal) => {
+    failAll(
+      new Error(`Chrome exited unexpectedly (code=${code}, signal=${signal}):\n${stderrBuf.slice(-400)}`)
+    );
+  });
+
   try {
     const browserWsUrl = await new Promise((resolve, reject) => {
-      let stderrBuf = "";
-      const timer = setTimeout(
-        () => reject(new Error(`Chrome CDP startup timeout:\n${stderrBuf.slice(-500)}`)),
-        20000
-      );
-      proc.on("exit", (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early (${code}):\n${stderrBuf.slice(-500)}`));
-      });
-      proc.stderr.on("data", (chunk) => {
-        stderrBuf += chunk.toString("utf8");
+      const onAbort = (err) => reject(err);
+      abortCallbacks.add(onAbort);
+      const check = () => {
         const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
         if (m) {
-          clearTimeout(timer);
+          abortCallbacks.delete(onAbort);
           resolve(m[1]);
         }
-      });
+      };
+      proc.stderr.on("data", check);
+      check();
     });
 
     const port = new URL(browserWsUrl).port;
-    const targetsRes = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targetsRes = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      signal: AbortSignal.timeout(15000),
+    });
     const targets = await targetsRes.json();
     const pageTarget = targets.find((t) => t.type === "page");
     if (!pageTarget?.webSocketDebuggerUrl) {
@@ -861,13 +878,26 @@ async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
 
     ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = (ev) => reject(new Error(`CDP WebSocket error: ${ev.type}`));
+      const onAbort = (err) => reject(err);
+      abortCallbacks.add(onAbort);
+      ws.onopen = () => {
+        abortCallbacks.delete(onAbort);
+        resolve();
+      };
+      ws.onerror = (ev) => {
+        abortCallbacks.delete(onAbort);
+        reject(new Error(`CDP WebSocket open error: ${ev.type}`));
+      };
     });
 
     let msgId = 0;
-    const pending = new Map();
     const listeners = [];
+    ws.onclose = (ev) => {
+      failAll(new Error(`CDP WebSocket closed prematurely (code=${ev.code})`));
+    };
+    ws.onerror = (ev) => {
+      failAll(new Error(`CDP WebSocket error: ${ev.type}`));
+    };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(String(ev.data));
       if (msg.id && pending.has(msg.id)) {
@@ -882,22 +912,29 @@ async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
 
     const cdp = (method, params = {}) =>
       new Promise((resolve, reject) => {
+        if (aborted) {
+          reject(new Error(`CDP session already aborted before ${method}`));
+          return;
+        }
         const id = ++msgId;
         pending.set(id, { resolve, reject });
         ws.send(JSON.stringify({ id, method, params }));
       });
 
     await cdp("Page.enable");
-    const loaded = new Promise((resolve) => {
+    const loaded = new Promise((resolve, reject) => {
+      const onAbort = (err) => reject(err);
+      abortCallbacks.add(onAbort);
       listeners.push((m) => {
-        if (m.method === "Page.loadEventFired") resolve();
+        if (m.method === "Page.loadEventFired") {
+          abortCallbacks.delete(onAbort);
+          resolve();
+        }
       });
     });
     await cdp("Page.navigate", { url: pathToFileURL(htmlAbsPath).href });
     await loaded;
     await cdp("Emulation.setEmulatedMedia", { media: "print" });
-
-    // Wait for fonts to settle before printing
     await cdp("Runtime.evaluate", {
       expression: "document.fonts ? document.fonts.ready : Promise.resolve()",
       awaitPromise: true,
@@ -911,6 +948,7 @@ async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
     });
     writeFileSync(pdfAbsPath, Buffer.from(result.data, "base64"));
   } finally {
+    clearTimeout(deadlineTimer);
     try {
       ws?.close();
     } catch {
@@ -947,8 +985,9 @@ async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
 }
 
 /**
- * Extracts exact 1-based start page numbers for every book section using `pdftotext`
- * so Page 2 Table of Contents can display accurate right-aligned printed page numbers.
+ * Extracts exact 1-based start page numbers for every book section using `pdftotext`.
+ * Matches against the leading heading lines of each page (after stripping running headers
+ * and optional part-kicker) so mentioning another chapter's title inside prose never mis-matches!
  */
 function extractSectionPageNumbers(pdfAbsPath, sections) {
   let rawText;
@@ -959,29 +998,52 @@ function extractSectionPageNumbers(pdfAbsPath, sections) {
       stdio: ["ignore", "pipe", "ignore"],
     });
   } catch {
+    console.warn(
+      "[build-book] WARNING: `pdftotext` not found in PATH — TOC printed page numbers skipped."
+    );
     return null;
   }
 
   const pages = rawText.split("\x0c");
   if (pages.length > 0 && pages[pages.length - 1] === "") pages.pop();
 
-  const normalize = (s) => s.replace(/\s+/g, "").toLowerCase();
+  const normalize = (s) => s.replace(/[\s\u00ad\-–—]+/g, "").toLowerCase();
+  const runningHeaders = new Set([
+    normalize("AI Agent 工程（第 2 版 / 2026）"),
+    normalize("Keith 著"),
+  ]);
+
   const pageMap = new Map();
   let searchFromIdx = 2; // 0-based page index 2 = printed Page 3 (after Cover & TOC)
 
   for (const sec of sections) {
-    const needle = normalize(sec.title).slice(0, 16);
+    const targetFull = normalize(sec.title);
+    const partNorm = sec.part ? normalize(sec.part) : null;
     for (let p = searchFromIdx; p < pages.length; p++) {
-      // Check top portion of each page (skip running header line by checking first 280 chars)
-      const head = normalize(pages[p].slice(0, 320));
-      if (head.includes(needle)) {
+      // Strip running header lines and part kicker, then concatenate the first few heading lines
+      const lines = pages[p]
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !runningHeaders.has(normalize(l)));
+      if (partNorm && lines.length > 0 && normalize(lines[0]) === partNorm) {
+        lines.shift();
+      }
+      const leadingHeading = normalize(lines.slice(0, 3).join(""));
+      if (leadingHeading.startsWith(targetFull)) {
         pageMap.set(sec.anchor, p + 1);
         searchFromIdx = p + 1;
         break;
       }
     }
   }
-  return pageMap.size === sections.length ? { pageMap, totalPages: pages.length } : null;
+
+  if (pageMap.size !== sections.length) {
+    console.warn(
+      `[build-book] WARNING: Matched ${pageMap.size}/${sections.length} section start pages; skipping TOC page numbers.`
+    );
+    return null;
+  }
+  return { pageMap, totalPages: pages.length };
 }
 
 // Parse CLI args
@@ -997,7 +1059,7 @@ const pdfPath = path.join(outDir, "ai-agent-engineering-v2.pdf");
 const chromeBin = htmlOnly ? null : findChromeBinary();
 
 if (htmlOnly || !chromeBin) {
-  const { html, svgCount } = buildHtmlDocument({ preferPrintCidFonts: false });
+  const { html, svgCount } = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: false });
   writeFileSync(htmlPath, html, "utf8");
   const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
   console.log(`Built standalone HTML (${svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`);
@@ -1011,21 +1073,38 @@ if (htmlOnly || !chromeBin) {
   const pass2HtmlPath = path.join(tmpDir, "pass2.html");
 
   try {
-    // Pass 1: Print with CID CJK fonts to measure exact printed page number of every chapter
-    const pass1 = buildHtmlDocument({ preferPrintCidFonts: true });
+    // Pass 1: Print with CID CJK fonts & vector-only SVGs to measure exact printed page numbers
+    const pass1 = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: true });
     writeFileSync(pass1HtmlPath, pass1.html, "utf8");
     await printPdfWithOutline(chromeBin, pass1HtmlPath, pass1PdfPath);
 
     const extracted = extractSectionPageNumbers(pass1PdfPath, pass1.sections);
     const pageNumbers = extracted?.pageMap ?? null;
 
-    // Pass 2: Build final PDF (CID TrueType fonts + exact TOC page numbers + /Outlines bookmarks)
+    // Pass 2: Build final PDF (CID fonts + pure vector SVGs + exact TOC page numbers + /Outlines)
     const finalPdfDoc = buildHtmlDocument({ pageNumbers, preferPrintCidFonts: true });
     writeFileSync(pass2HtmlPath, finalPdfDoc.html, "utf8");
     await printPdfWithOutline(chromeBin, pass2HtmlPath, pdfPath);
 
-    // Also write the standalone screen-friendly offline HTML (with TOC page numbers included!)
-    const finalHtmlDoc = buildHtmlDocument({ pageNumbers, preferPrintCidFonts: false });
+    // Re-verify Pass 2 page numbers match TOC (guards against TOC spilling onto Page 3!)
+    if (pageNumbers) {
+      const verified = extractSectionPageNumbers(pdfPath, finalPdfDoc.sections);
+      if (!verified) {
+        throw new Error("Pass-2 PDF page-number verification failed unexpectedly");
+      }
+      for (const sec of finalPdfDoc.sections) {
+        const expected = pageNumbers.get(sec.anchor);
+        const actual = verified.pageMap.get(sec.anchor);
+        if (expected !== actual) {
+          throw new Error(
+            `TOC page-number drift detected for "${sec.title}": TOC=${expected}, actual=${actual} (did TOC overflow Page 2?)`
+          );
+        }
+      }
+    }
+
+    // Standalone screen offline HTML omits printed page numbers for clean screen reading
+    const finalHtmlDoc = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: false });
     writeFileSync(htmlPath, finalHtmlDoc.html, "utf8");
 
     const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
@@ -1034,7 +1113,7 @@ if (htmlOnly || !chromeBin) {
       `Built standalone HTML (${finalHtmlDoc.svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`
     );
     console.log(
-      `Built vector PDF (${extracted ? `${extracted.totalPages} pages, exact TOC page numbers + /Outlines bookmarks` : "/Outlines bookmarks"}): ${pdfPath} (${pdfMb} MB)`
+      `Built vector PDF (${extracted ? `${extracted.totalPages} pages, verified TOC page numbers + /Outlines bookmarks` : "/Outlines bookmarks"}): ${pdfPath} (${pdfMb} MB)`
     );
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

@@ -2,19 +2,30 @@
 /**
  * Zero-dependency publication QA verifier for 《AI Agent 工程（第 2 版 / 2026）》.
  *
- * Enforces five invariants in both local development and GitHub Actions CI:
- * 1. Every verbatim TypeScript excerpt (`// ... (Lxx–Lyy)`) matches its source file byte-for-byte.
+ * Enforces eight invariants in both local development and GitHub Actions CI:
+ * 1. Exactly 29 verbatim TypeScript excerpts (`// ... (Lxx–Lyy)`) match source files byte-for-byte.
  * 2. Every relative Markdown link and image link resolves to an existing file on disk.
  * 3. Every inline prose line-range reference (`[file.ts](...) Lxx–Lyy`) stays within file bounds.
- * 4. All 42 bespoke SVG diagrams exist, are non-empty, and pass structural XML sanity checks.
+ * 4. All 42 bespoke SVG diagrams pass strict XML tag-stack well-formedness & >=10px legibility checks.
  * 5. Every chapter end-of-chapter reference URL is mirrored 1:1 in Appendix B.
+ * 6. Rendered prose across all 20 book sections contains zero stray raw `**` emphasis artifacts.
+ * 7. Cross-file test count metrics stay synchronized with live `code-examples/tests/*.test.ts`.
+ * 8. Full-text search indexing preserves underscored technical identifiers (`allowed_principals`, etc.).
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  computeBookStats,
+  createRenderContext,
+  extractSectionSearchChunks,
+  loadBookSections,
+  renderMarkdown,
+} from "./book-core.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EXPECTED_EXCERPT_COUNT = 29;
 
 function walkFiles(dir, predicate, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -27,6 +38,64 @@ function walkFiles(dir, predicate, out = []) {
     }
   }
   return out;
+}
+
+/**
+ * Strict XML well-formedness tag-stack verifier for SVG files (zero external dependencies).
+ * Catches mismatched closing tags, unclosed elements, stray `<` in text, or broken root envelopes.
+ */
+function validateSvgXml(raw, relPath) {
+  const cleaned = raw
+    .replace(/<\?xml[\s\S]*?\?>/g, "")
+    .replace(/<!DOCTYPE[\s\S]*?>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+
+  const stack = [];
+  const tagRe = /<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
+  let rootSeen = false;
+  let lastEnd = 0;
+
+  for (const m of cleaned.matchAll(tagRe)) {
+    const between = cleaned.slice(lastEnd, m.index);
+    if (between.includes("<") || between.includes(">")) {
+      return `Unescaped angle bracket outside tag in ${relPath}`;
+    }
+    lastEnd = m.index + m[0].length;
+
+    const isClose = m[1] === "/";
+    const tagName = m[2];
+    const attrs = m[3] ?? "";
+    const isSelfClose = m[4] === "/";
+
+    if (isClose && isSelfClose) {
+      return `Malformed tag </${tagName}/> in ${relPath}`;
+    }
+    if (!isClose) {
+      if (stack.length === 0) {
+        if (rootSeen) return `Multiple root elements in ${relPath}`;
+        if (tagName !== "svg") return `Root element must be <svg>, found <${tagName}> in ${relPath}`;
+        rootSeen = true;
+      }
+      // Verify attribute quotes are balanced
+      const dq = (attrs.match(/"/g) ?? []).length;
+      if (dq % 2 !== 0) return `Unbalanced double-quotes in <${tagName}> in ${relPath}`;
+      if (!isSelfClose) stack.push(tagName);
+    } else {
+      const top = stack.pop();
+      if (top !== tagName) {
+        return `Mismatched XML closing tag </${tagName}> (expected </${top ?? "EOF"}>) in ${relPath}`;
+      }
+    }
+  }
+
+  const trailing = cleaned.slice(lastEnd);
+  if (trailing.includes("<") || trailing.includes(">")) {
+    return `Unescaped trailing angle bracket in ${relPath}`;
+  }
+  if (!rootSeen) return `Missing <svg> root element in ${relPath}`;
+  if (stack.length > 0) return `Unclosed XML tag(s) [${stack.join(", ")}] in ${relPath}`;
+  return null;
 }
 
 const chapterFiles = walkFiles(path.join(ROOT, "chapters"), (p) => p.endsWith(".md")).sort();
@@ -43,7 +112,7 @@ const docFiles = [
 
 const errors = [];
 
-// 1. Verbatim TypeScript excerpts (exact lines + byte-for-byte body)
+// 1. Verbatim TypeScript excerpts (exact count + exact lines + byte-for-byte body)
 let excerptsTotal = 0;
 let excerptsPassed = 0;
 const tsFenceRe = /```ts\r?\n([\s\S]*?)\r?\n```/g;
@@ -78,8 +147,10 @@ for (const mdPath of docFiles) {
   }
 }
 
-if (excerptsTotal < 28) {
-  errors.push(`[EXCERPT] Expected at least 28 verbatim TS excerpts, found ${excerptsTotal}`);
+if (excerptsTotal !== EXPECTED_EXCERPT_COUNT) {
+  errors.push(
+    `[EXCERPT] Expected exactly ${EXPECTED_EXCERPT_COUNT} verbatim TS excerpts, found ${excerptsTotal}`
+  );
 }
 
 // 2. Relative Markdown links & images
@@ -126,7 +197,7 @@ for (const mdPath of docFiles) {
   }
 }
 
-// 4. SVG diagram integrity & legibility floor (all 42 bespoke SVGs)
+// 4. SVG diagram strict XML well-formedness & legibility floor (all 42 bespoke SVGs)
 const svgDir = path.join(ROOT, "assets/diagrams");
 const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
 if (svgFiles.length !== 42) {
@@ -134,15 +205,20 @@ if (svgFiles.length !== 42) {
 }
 let svgMinFontObserved = Infinity;
 for (const svgPath of svgFiles) {
+  const relPath = path.relative(ROOT, svgPath);
   const raw = readFileSync(svgPath, "utf8").trim();
-  if (!raw.includes("<svg") || !raw.endsWith("</svg>") || !/viewBox="[^"]+"/.test(raw)) {
-    errors.push(`[SVG] Invalid SVG envelope or missing viewBox in ${path.relative(ROOT, svgPath)}`);
+  if (!/viewBox="[^"]+"/.test(raw)) {
+    errors.push(`[SVG] Missing viewBox in ${relPath}`);
+  }
+  const xmlErr = validateSvgXml(raw, relPath);
+  if (xmlErr) {
+    errors.push(`[SVG] ${xmlErr}`);
   }
   for (const m of raw.matchAll(/font-size="([\d.]+)"/g)) {
     const px = Number(m[1]);
     if (px < svgMinFontObserved) svgMinFontObserved = px;
     if (px < 10) {
-      errors.push(`[SVG] Font size ${px}px below 10px readability floor in ${path.relative(ROOT, svgPath)}`);
+      errors.push(`[SVG] Font size ${px}px below 10px readability floor in ${relPath}`);
     }
   }
 }
@@ -180,6 +256,45 @@ for (const chPath of chapterFiles) {
   }
 }
 
+// 6. Rendered prose emphasis integrity (zero stray `**` outside code/svg) & search identifier check
+const sections = loadBookSections();
+const allSearchChunks = [];
+for (const sec of sections) {
+  const ctx = createRenderContext({ preferPrintCidFonts: false });
+  const rendered = renderMarkdown(sec.md, sec.absPath, ctx);
+  const proseOnly = rendered
+    .replace(/<pre\b[\s\S]*?<\/pre>/g, "")
+    .replace(/<code\b[\s\S]*?<\/code>/g, "")
+    .replace(/<svg\b[\s\S]*?<\/svg>/g, "");
+  if (proseOnly.includes("**")) {
+    errors.push(`[RENDER] Stray raw '**' emphasis artifact found in rendered ${sec.file}`);
+  }
+  allSearchChunks.push(...extractSectionSearchChunks(sec));
+}
+
+const searchCorpus = allSearchChunks.map((c) => c.body).join(" ").toLowerCase();
+for (const ident of ["allowedprincipals", "lease_epoch", "read_file", "openai_api_key"]) {
+  if (!searchCorpus.includes(ident)) {
+    errors.push(`[SEARCH] Expected technical identifier "${ident}" missing from search index`);
+  }
+}
+
+// 7. Cross-file metric consistency against live repository stats
+const stats = computeBookStats();
+const metricDocs = [
+  "README.md",
+  "PREFACE.md",
+  "SUMMARY.md",
+  "code-examples/README.md",
+  "appendix/appendix-a-reference-harness.md",
+];
+for (const rel of metricDocs) {
+  const text = readFileSync(path.join(ROOT, rel), "utf8");
+  if (!text.includes(`${stats.testCount} 项`)) {
+    errors.push(`[METRICS] ${rel} does not match live test count (${stats.testCount} 项)`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`Book QA verification FAILED with ${errors.length} error(s):`);
   for (const e of errors) console.error(`  - ${e}`);
@@ -192,7 +307,9 @@ console.log(
     `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
     `  - Relative links: ${linksChecked} checked (0 broken)`,
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
-    `  - Bespoke SVG diagrams: ${svgFiles.length}/42 valid (min font-size ${svgMinFontObserved}px >= 10px floor)`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/42 valid strict XML (min font-size ${svgMinFontObserved}px >= 10px floor)`,
     `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1 (${appBNums.length} sequential entries)`,
+    `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} searchable subsections`,
+    `  - Live book metrics synced: ${stats.chapterCount} chapters (${stats.hanziWanLabel}), ${stats.testCount} tests, ${stats.tsLines} TS LOC, ${stats.refCount} refs`,
   ].join("\n")
 );

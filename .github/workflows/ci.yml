@@ -33,7 +33,7 @@ jobs:
         working-directory: code-examples
         run: npm run typecheck
 
-      - name: Run full unit & integration test suite (48 tests)
+      - name: Run full unit & integration test suite (51 tests)
         working-directory: code-examples
         run: npm test
 
@@ -45,8 +45,18 @@ jobs:
           npm run demo:enterprise
           npm run demo:mcp-lab
 
-      - name: Verify book excerpts, links, line anchors, SVGs & Appendix B parity
+      - name: Verify book excerpts, links, line anchors, strict SVG XML, metrics & Appendix B parity
         run: node scripts/verify-book.mjs
+
+      - name: Verify standalone offline HTML & multi-page static reading site builds
+        run: |
+          node scripts/build-book.mjs --html-only --out-dir /tmp/aae-ci-book
+          node scripts/build-site.mjs --out-dir /tmp/aae-ci-site
+          test -f /tmp/aae-ci-book/ai-agent-engineering-v2.html
+          test -f /tmp/aae-ci-site/index.html
+          test -f /tmp/aae-ci-site/404.html
+          test -f /tmp/aae-ci-site/sitemap.xml
+          test -f /tmp/aae-ci-site/search-index.json
 
       - name: Check whitespace hygiene
         run: git diff --check

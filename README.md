@@ -20,7 +20,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 - **体系精炼**：共 **6 大部分 15 章 + 4 篇附录**，覆盖单会话 Harness 与运行中引导、上下文与工具、隔离与持久执行、安全评测、模型网关与 Agent 上云平台，以及开放协议栈与端到端案例；穿插作者「一线手记」与章末动手练习。
 - **图解优先**：全书配齐 **42 张原生矢量 SVG 图**（存放于 `assets/diagrams/`，静态加载并兼顾 GitHub 亮/暗主题），正文只保留最核心的接口与契约摘录。
 - **严守出处**：所有论文结论、协议版本与基准数据均附一手公开链接（汇总于[附录 B](appendix/appendix-b-references.md)），时效性参数统一收拢在各章「2026 生态版本快照」；开篇故障场景为教学合成案例，工程经验与架构推断均在正文显式标注。
-- **代码可实测**：[code-examples/](code-examples/README.md) 提供 15,000+ 行零第三方运行时依赖的 TypeScript 参考 Harness、**48 项自动化测试**（含运行中引导双队列、跨进程文件锁事件溯源与跨会话幂等账本、真实 loopback HTTP MCP Server、双上游 SSE 原生透传模型网关、4 个离线端到端案例与一键接真实模型的 `demo:live`）、`local-first-assistant/` 个人助理模板及可选 PostgreSQL 17 持久执行建表脚本。（离线测试与演示默认使用确定性 `ScriptedModelProvider` 保证可复现；填入 `OPENAI_API_KEY` 即可通过 `npm run demo:live` 接入真实兼容接口，远端 MicroVM 与分布式集群需按接口对接外部基础设施。）
+- **代码可实测**：[code-examples/](code-examples/README.md) 提供 15,000+ 行零第三方运行时依赖的 TypeScript 参考 Harness、**51 项自动化测试**（含文档级 ACL 预过滤与 IDF 隔离、运行中引导双队列、跨进程文件锁事件溯源与跨会话幂等账本、真实 loopback HTTP MCP Server、双上游 SSE 原生透传模型网关、4 个离线端到端案例与一键接真实模型的 `demo:live`）、`local-first-assistant/` 个人助理模板及可选 PostgreSQL 17 持久执行建表脚本。（离线测试与演示默认使用确定性 `ScriptedModelProvider` 保证可复现；填入 `OPENAI_API_KEY` 即可通过 `npm run demo:live` 接入真实兼容接口，远端 MicroVM 与分布式集群需按接口对接外部基础设施。）
 
 ---
 
@@ -53,10 +53,10 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 - **配套代码与本地构建**（仅需 **Node.js `>= 22`** 与 `git`，模块映射见[附录 A](appendix/appendix-a-reference-harness.md)）：
 
 ```bash
-# 运行配套 TypeScript 参考工程与 48 项测试
+# 运行配套 TypeScript 参考工程与 51 项测试
 cd code-examples && npm install
 npm run typecheck       # 严格 TypeScript 类型检查
-npm test                # 编译并运行全部 48 项单元、引导、安全加固、SSE 网关、HTTP MCP 与端到端测试
+npm test                # 编译并运行全部 51 项单元、ACL、引导、安全加固、SSE 网关、HTTP MCP 与端到端测试
 npm run demo:minimal    # 第 2 章零抽象 ~55 行最小 Agent 入门循环
 npm run demo:coding     # 第 14 章 Coding Agent 闭环修复示例
 npm run demo:enterprise # 第 15 章企业退款 HITL + 幂等恢复示例

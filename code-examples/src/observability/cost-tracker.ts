@@ -32,6 +32,18 @@ export interface CostSummary {
   readonly cacheWriteTokens: number;
   readonly outputTokens: number;
   readonly cacheHitRatio: number;
+  readonly unknownUsageTurns: number;
+}
+
+const PICODOLLARS_PER_USD = 1_000_000_000_000;
+
+function usdToPicodollars(usd: number): bigint {
+  return BigInt(Math.round(usd * PICODOLLARS_PER_USD));
+}
+
+function tokenRatePicodollars(usdPerMillion: number, multiplier: number): bigint {
+  // ($usdPerMillion / 1e6 tokens) * 1e12 picodollars/$ = usdPerMillion * 1e6 picodollars/token
+  return BigInt(Math.round(usdPerMillion * multiplier * 1_000_000));
 }
 
 function finiteNonNeg(n: number | undefined): number {
@@ -80,37 +92,54 @@ export function normalizeAnthropicUsage(raw: {
 export class SessionCostTracker {
   private readonly pricing: ModelPricingPerMillion;
   private readonly maxBudgetUsd: number;
+  private readonly maxBudgetPicodollars: bigint;
   private readonly sessionFilter?: string;
   private uncachedInput = 0;
   private cacheRead = 0;
   private cacheWrite = 0;
   private output = 0;
-  private totalCostUsd = 0;
+  private totalCostPicodollars = 0n;
+  private unknownUsageTurns = 0;
 
   constructor(pricing: ModelPricingPerMillion, maxBudgetUsd: number, sessionFilter?: string) {
+    if (!Number.isFinite(pricing.inputUsd) || pricing.inputUsd < 0) {
+      throw new RangeError(`Invalid pricing.inputUsd: ${pricing.inputUsd}`);
+    }
+    if (!Number.isFinite(pricing.outputUsd) || pricing.outputUsd < 0) {
+      throw new RangeError(`Invalid pricing.outputUsd: ${pricing.outputUsd}`);
+    }
+    if (!Number.isFinite(maxBudgetUsd) || maxBudgetUsd <= 0) {
+      throw new RangeError(`maxBudgetUsd must be a finite positive number, got: ${maxBudgetUsd}`);
+    }
     this.pricing = pricing;
     this.maxBudgetUsd = maxBudgetUsd;
+    this.maxBudgetPicodollars = usdToPicodollars(maxBudgetUsd);
     this.sessionFilter = sessionFilter;
   }
 
   record(usage: TokenUsage): number {
-    const totalInput = finiteNonNeg(usage.inputTokens);
-    const outputTokens = finiteNonNeg(usage.outputTokens);
-    const readTokens = finiteNonNeg(usage.cacheReadTokens);
-    const declaredWrite = finiteNonNeg(usage.cacheWriteTokens);
+    if (usage.missing) {
+      this.unknownUsageTurns += 1;
+      return 0;
+    }
+
+    const totalInput = Math.round(finiteNonNeg(usage.inputTokens));
+    const outputTokens = Math.round(finiteNonNeg(usage.outputTokens));
+    const readTokens = Math.round(finiteNonNeg(usage.cacheReadTokens));
+    const declaredWrite = Math.round(finiteNonNeg(usage.cacheWriteTokens));
 
     const opt5m = optionalFiniteNonNeg(usage.cacheWrite5mTokens);
     const opt1h = optionalFiniteNonNeg(usage.cacheWrite1hTokens);
     let write5mTokens: number;
     let write1hTokens: number;
     if (opt5m !== undefined && opt1h !== undefined) {
-      write5mTokens = opt5m;
-      write1hTokens = opt1h;
+      write5mTokens = Math.round(opt5m);
+      write1hTokens = Math.round(opt1h);
     } else if (opt5m !== undefined) {
-      write5mTokens = opt5m;
+      write5mTokens = Math.round(opt5m);
       write1hTokens = Math.max(0, declaredWrite - write5mTokens);
     } else if (opt1h !== undefined) {
-      write1hTokens = opt1h;
+      write1hTokens = Math.round(opt1h);
       write5mTokens = Math.max(0, declaredWrite - write1hTokens);
     } else {
       write5mTokens = declaredWrite;
@@ -124,19 +153,20 @@ export class SessionCostTracker {
     const write5mMult = this.pricing.cacheWriteMultiplier ?? 1.25;
     const write1hMult = this.pricing.cacheWrite1hMultiplier ?? 2.0;
 
-    const turnCost =
-      (uncached / 1_000_000) * this.pricing.inputUsd +
-      (readTokens / 1_000_000) * this.pricing.inputUsd * readMult +
-      (write5mTokens / 1_000_000) * this.pricing.inputUsd * write5mMult +
-      (write1hTokens / 1_000_000) * this.pricing.inputUsd * write1hMult +
-      (outputTokens / 1_000_000) * this.pricing.outputUsd;
+    // Accumulate in exact integer picodollars (1e-12 USD) to eliminate IEEE-754 drift at budget boundaries.
+    const turnPicodollars =
+      BigInt(uncached) * tokenRatePicodollars(this.pricing.inputUsd, 1) +
+      BigInt(readTokens) * tokenRatePicodollars(this.pricing.inputUsd, readMult) +
+      BigInt(write5mTokens) * tokenRatePicodollars(this.pricing.inputUsd, write5mMult) +
+      BigInt(write1hTokens) * tokenRatePicodollars(this.pricing.inputUsd, write1hMult) +
+      BigInt(outputTokens) * tokenRatePicodollars(this.pricing.outputUsd, 1);
 
     this.uncachedInput += uncached;
     this.cacheRead += readTokens;
     this.cacheWrite += totalWriteTokens;
     this.output += outputTokens;
-    this.totalCostUsd += turnCost;
-    return turnCost;
+    this.totalCostPicodollars += turnPicodollars;
+    return Number(turnPicodollars) / PICODOLLARS_PER_USD;
   }
 
   attach(bus: EventBus): () => void {
@@ -150,16 +180,22 @@ export class SessionCostTracker {
 
   /**
    * Post-turn budget guard hook: stops the loop before issuing a NEW turn once cumulative
-   * settled spend reaches `maxBudgetUsd`. (To cap single-turn worst-case spend pre-flight,
-   * add a pre-reservation estimate based on `maxTokens` + prompt tokens.)
+   * settled spend reaches `maxBudgetUsd`, OR fail-closes if upstream omitted usage telemetry.
    */
   asBudgetGuardHook(): HarnessHooks {
     return {
       beforeModelCall: () => {
-        if (this.totalCostUsd >= this.maxBudgetUsd) {
+        if (this.unknownUsageTurns > 0) {
           return {
             stopReason: "budget_exceeded",
-            abortReason: `Session cost $${this.totalCostUsd.toFixed(4)} reached budget cap $${this.maxBudgetUsd.toFixed(4)}`,
+            abortReason: `Upstream omitted usage telemetry on ${this.unknownUsageTurns} turn(s); halting fail-closed under active budget cap $${this.maxBudgetUsd.toFixed(4)}`,
+          };
+        }
+        if (this.totalCostPicodollars >= this.maxBudgetPicodollars) {
+          const settledUsd = Number(this.totalCostPicodollars) / PICODOLLARS_PER_USD;
+          return {
+            stopReason: "budget_exceeded",
+            abortReason: `Session cost $${settledUsd.toFixed(4)} reached budget cap $${this.maxBudgetUsd.toFixed(4)}`,
           };
         }
         return {};
@@ -170,12 +206,13 @@ export class SessionCostTracker {
   summary(): CostSummary {
     const totalIn = this.uncachedInput + this.cacheRead + this.cacheWrite;
     return {
-      totalCostUsd: Number(this.totalCostUsd.toFixed(6)),
+      totalCostUsd: Number((Number(this.totalCostPicodollars) / PICODOLLARS_PER_USD).toFixed(6)),
       uncachedInputTokens: this.uncachedInput,
       cacheReadTokens: this.cacheRead,
       cacheWriteTokens: this.cacheWrite,
       outputTokens: this.output,
       cacheHitRatio: totalIn > 0 ? this.cacheRead / totalIn : 0,
+      unknownUsageTurns: this.unknownUsageTurns,
     };
   }
 }

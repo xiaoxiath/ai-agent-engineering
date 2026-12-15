@@ -1,14 +1,16 @@
 /**
  * Live LLM Quickstart Demo — Connect Real OpenAI-Compatible Models (Appendix A).
  *
- * Uses `OpenAICompatibleProvider` + `runAgentLoop` + `CostTracker` + safe read-only
+ * Uses `OpenAICompatibleProvider` + `runAgentLoop` + `SessionCostTracker` + safe read-only
  * repository inspection tools so readers can test the reference harness against any
  * real OpenAI-compatible API (OpenAI, OpenRouter, DeepSeek, local vLLM/Ollama, etc.).
  *
  * Usage:
  *   OPENAI_API_KEY="sk-..." npm run demo:live
  *   OPENAI_API_KEY="sk-..." OPENAI_BASE_URL="https://openrouter.ai/api/v1" \
- *     OPENAI_MODEL="openai/gpt-4o-mini" npm run demo:live -- "总结本书第 12 章的核心主题"
+ *     OPENAI_MODEL="openai/gpt-4o-mini" MAX_BUDGET_USD="0.10" \
+ *     OPENAI_INPUT_USD_PER_M="0.15" OPENAI_OUTPUT_USD_PER_M="0.60" \
+ *     npm run demo:live -- "总结本书第 12 章的核心主题"
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -16,11 +18,15 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runAgentLoop } from "../core/agent-loop.js";
 import { EventBus } from "../core/events.js";
+import { composeHooks } from "../core/hooks.js";
 import { OpenAICompatibleProvider } from "../core/mock-provider.js";
 import type { AgentRunResult, RegisteredTool } from "../core/types.js";
-import { SessionCostTracker, type CostSummary } from "../observability/cost-tracker.js";
+import {
+  SessionCostTracker,
+  type CostSummary,
+  type ModelPricingPerMillion,
+} from "../observability/cost-tracker.js";
 import { createPolicyHook } from "../security/policy-engine.js";
-import { composeHooks } from "../core/hooks.js";
 
 export interface LiveDemoOptions {
   readonly apiKey: string;
@@ -29,15 +35,47 @@ export interface LiveDemoOptions {
   readonly prompt?: string;
   readonly repoRoot?: string;
   readonly maxBudgetUsd?: number;
+  readonly pricing?: ModelPricingPerMillion;
   readonly maxSteps?: number;
 }
 
 export interface LiveDemoReport {
   readonly model: string;
   readonly baseUrl: string;
+  readonly pricing: ModelPricingPerMillion;
   readonly result: AgentRunResult;
   readonly cost: CostSummary;
   readonly toolCallsObserved: readonly string[];
+}
+
+const DEFAULT_REFERENCE_PRICING: ModelPricingPerMillion = {
+  inputUsd: 0.15,
+  outputUsd: 0.6,
+  cacheReadMultiplier: 0.5,
+};
+
+export function parseStrictPositiveNumber(raw: string, label: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid ${label} "${raw}": expected a finite positive decimal number (e.g., 0.25)`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`Invalid ${label} "${raw}": must be > 0`);
+  }
+  return value;
+}
+
+export function parseStrictNonNegNumber(raw: string, label: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid ${label} "${raw}": expected a finite non-negative decimal number`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`Invalid ${label} "${raw}": must be >= 0`);
+  }
+  return value;
 }
 
 function defaultRepoRoot(): string {
@@ -87,13 +125,15 @@ function buildReadOnlyBookTools(repoRoot: string): RegisteredTool[] {
   const readChapterOutlineTool: RegisteredTool = {
     definition: {
       name: "read_chapter_outline",
-      description: "Reads the H1/H2/H3 section headings and first paragraph of a specific chapter path returned by list_book_chapters.",
+      description:
+        "Reads the H1/H2/H3 section headings of a specific chapter path returned by list_book_chapters.",
       parameters: {
         type: "object",
         properties: {
           chapterPath: {
             type: "string",
-            description: "Exact relative path from list_book_chapters (e.g., chapters/part-05-eval-observability/ch12-production-platform.md).",
+            description:
+              "Exact relative path from list_book_chapters (e.g., chapters/part-05-eval-observability/ch12-production-platform.md).",
           },
         },
         required: ["chapterPath"],
@@ -123,6 +163,11 @@ function buildReadOnlyBookTools(repoRoot: string): RegisteredTool[] {
   return [listChaptersTool, readChapterOutlineTool];
 }
 
+function redactSecrets(text: string, apiKey: string): string {
+  if (!apiKey) return text;
+  return text.replaceAll(apiKey, "[REDACTED_API_KEY]");
+}
+
 export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDemoReport> {
   const apiKey = options.apiKey.trim();
   if (!apiKey) {
@@ -134,6 +179,12 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
     );
   }
 
+  const maxBudgetUsd = options.maxBudgetUsd ?? 0.25;
+  if (!Number.isFinite(maxBudgetUsd) || maxBudgetUsd <= 0) {
+    throw new RangeError(`maxBudgetUsd must be a finite positive number, got: ${maxBudgetUsd}`);
+  }
+
+  const pricing = options.pricing ?? DEFAULT_REFERENCE_PRICING;
   const baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "");
   const model = options.model ?? "gpt-4o-mini";
   const repoRoot = options.repoRoot ?? defaultRepoRoot();
@@ -151,10 +202,7 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
     }
   });
 
-  const costTracker = new SessionCostTracker(
-    { inputUsd: 0.15, outputUsd: 0.6, cacheReadMultiplier: 0.5 },
-    options.maxBudgetUsd ?? 0.25
-  );
+  const costTracker = new SessionCostTracker(pricing, maxBudgetUsd);
   const detachCost = costTracker.attach(eventBus);
 
   const policyHook = createPolicyHook({
@@ -180,6 +228,7 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
     return {
       model,
       baseUrl,
+      pricing,
       result,
       cost: costTracker.summary(),
       toolCallsObserved,
@@ -189,33 +238,76 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
   }
 }
 
+function resolveCliPricing(env: NodeJS.ProcessEnv): ModelPricingPerMillion {
+  const inputUsd =
+    env.OPENAI_INPUT_USD_PER_M !== undefined && env.OPENAI_INPUT_USD_PER_M.trim() !== ""
+      ? parseStrictNonNegNumber(env.OPENAI_INPUT_USD_PER_M, "OPENAI_INPUT_USD_PER_M")
+      : DEFAULT_REFERENCE_PRICING.inputUsd;
+  const outputUsd =
+    env.OPENAI_OUTPUT_USD_PER_M !== undefined && env.OPENAI_OUTPUT_USD_PER_M.trim() !== ""
+      ? parseStrictNonNegNumber(env.OPENAI_OUTPUT_USD_PER_M, "OPENAI_OUTPUT_USD_PER_M")
+      : DEFAULT_REFERENCE_PRICING.outputUsd;
+  const cacheReadMultiplier =
+    env.OPENAI_CACHE_READ_MULT !== undefined && env.OPENAI_CACHE_READ_MULT.trim() !== ""
+      ? parseStrictNonNegNumber(env.OPENAI_CACHE_READ_MULT, "OPENAI_CACHE_READ_MULT")
+      : (DEFAULT_REFERENCE_PRICING.cacheReadMultiplier ?? 0.5);
+  return { inputUsd, outputUsd, cacheReadMultiplier };
+}
+
 const isDirectEntry =
   process.argv[1] !== undefined &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isDirectEntry) {
+  const apiKey = process.env.OPENAI_API_KEY ?? "";
   const customPrompt = process.argv.slice(2).join(" ").trim() || undefined;
-  runLiveAgentDemo({
-    apiKey: process.env.OPENAI_API_KEY ?? "",
-    baseUrl: process.env.OPENAI_BASE_URL,
-    model: process.env.OPENAI_MODEL,
-    prompt: customPrompt,
-    maxBudgetUsd: process.env.MAX_BUDGET_USD ? Number(process.env.MAX_BUDGET_USD) : 0.25,
-  })
+  Promise.resolve()
+    .then(() => {
+      const maxBudgetUsd =
+        process.env.MAX_BUDGET_USD !== undefined && process.env.MAX_BUDGET_USD.trim() !== ""
+          ? parseStrictPositiveNumber(process.env.MAX_BUDGET_USD, "MAX_BUDGET_USD")
+          : 0.25;
+      const pricing = resolveCliPricing(process.env);
+      return runLiveAgentDemo({
+        apiKey,
+        baseUrl: process.env.OPENAI_BASE_URL,
+        model: process.env.OPENAI_MODEL,
+        prompt: customPrompt,
+        maxBudgetUsd,
+        pricing,
+      });
+    })
     .then((report) => {
       console.log("=== Live Agent Harness Demo ===");
       console.log(`Model:      ${report.model}`);
       console.log(`Base URL:   ${report.baseUrl}`);
+      console.log(
+        `Pricing:    $${report.pricing.inputUsd}/M in, $${report.pricing.outputUsd}/M out, cacheRead=${report.pricing.cacheReadMultiplier ?? 0.1}x`
+      );
       console.log(`StopReason: ${report.result.stopReason} (${report.result.steps} steps)`);
       console.log(`Tools Used: ${report.toolCallsObserved.join(" -> ") || "(none)"}`);
       console.log(
         `Usage:      input=${report.result.totalUsage.inputTokens} (cacheRead=${report.result.totalUsage.cacheReadTokens ?? 0}), output=${report.result.totalUsage.outputTokens}`
       );
-      console.log(`Est. Cost:  $${report.cost.totalCostUsd.toFixed(6)}`);
+      console.log(
+        `Est. Cost:  $${report.cost.totalCostUsd.toFixed(6)}${report.cost.unknownUsageTurns > 0 ? ` (incomplete: ${report.cost.unknownUsageTurns} turn(s) missing usage)` : ""}`
+      );
+
+      if (report.result.stopReason !== "completed") {
+        const detail = redactSecrets(
+          report.result.errorMessage ?? `Run terminated with stopReason="${report.result.stopReason}"`,
+          apiKey
+        );
+        console.error(`[demo:live failed] stopReason=${report.result.stopReason}: ${detail}`);
+        process.exitCode = 1;
+        return;
+      }
+
       console.log("\n--- Final Answer ---\n" + report.result.finalOutput);
     })
     .catch((err: unknown) => {
-      console.error(err instanceof Error ? err.message : String(err));
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err), apiKey);
+      console.error(msg);
       process.exitCode = 1;
     });
 }

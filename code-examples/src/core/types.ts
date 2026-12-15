@@ -26,9 +26,9 @@ export interface TokenUsage {
   readonly outputTokens: number;
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
-  /** Optional TTL-split cache writes (Anthropic 5m = 1.25x, 1h = 2.0x). */
-  readonly cacheWrite5mTokens?: number;
-  readonly cacheWrite1hTokens?: number;
+  readonly cacheWrite5mTokens?: number; // Anthropic 5m = 1.25x
+  readonly cacheWrite1hTokens?: number; // Anthropic 1h = 2.0x
+  readonly missing?: boolean; // true when upstream omitted usage telemetry
 }
 
 /**

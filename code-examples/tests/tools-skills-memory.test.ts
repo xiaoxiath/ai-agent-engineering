@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { EventBus, type AgentEvent } from "../src/core/events.js";
-import { hybridSearchRRF } from "../src/memory/hybrid-search.js";
+import { bm25Rank, hybridSearchRRF } from "../src/memory/hybrid-search.js";
 import { MarkdownMemoryStore } from "../src/memory/memory-store.js";
 import { createPolicyHook } from "../src/security/policy-engine.js";
 import {
@@ -369,4 +369,37 @@ test("ProgrammaticToolBridge enforces allowedCallers, host policy hooks, EventBu
   if (settledResults[1]?.status === "rejected") {
     assert.match(String(settledResults[1].reason), /PTC_QUOTA_EXCEEDED/);
   }
+});
+
+test("hybridSearchRRF enforces document-level ACL pre-filtering and isolates BM25 IDF from unauthorized docs", () => {
+  // 5 high-scoring HR-only docs + 1 engineering-readable doc (6th in unconstrained ranking)
+  const docs = [
+    { id: "hr-1", text: "executive bonus compensation policy 2026", embedding: [1, 0], allowedPrincipals: ["role:hr"] },
+    { id: "hr-2", text: "executive bonus compensation policy q4", embedding: [1, 0], allowedPrincipals: ["role:hr"] },
+    { id: "hr-3", text: "executive bonus compensation policy draft", embedding: [1, 0], allowedPrincipals: ["role:hr"] },
+    { id: "hr-4", text: "executive bonus compensation policy board", embedding: [1, 0], allowedPrincipals: ["role:hr"] },
+    { id: "hr-5", text: "executive bonus compensation policy final", embedding: [1, 0], allowedPrincipals: ["role:hr"] },
+    {
+      id: "eng-public-policy",
+      text: "engineering compensation policy band overview",
+      embedding: [0.9, 0.1],
+      allowedPrincipals: ["role:eng", "role:hr"],
+    },
+  ];
+
+  // 1. Pre-filter MUST return doc 6 for role:eng even when topK=5 (post-filter would return empty!)
+  const engHits = hybridSearchRRF(docs, "compensation policy", [1, 0], 5, 60, "role:eng");
+  assert.deepEqual(
+    engHits.map((h) => h.id),
+    ["eng-public-policy"]
+  );
+
+  // 2. Missing principal MUST fail-closed for ACL-protected documents
+  const anonHits = hybridSearchRRF(docs, "compensation policy", [1, 0], 5, 60);
+  assert.deepEqual(anonHits, []);
+
+  // 3. BM25 IDF MUST NOT leak existence of unauthorized docs (score matches authorized-only corpus identically)
+  const scoreWithSecrets = bm25Rank(docs, "compensation", 1.5, 0.75, "role:eng")[0]?.score;
+  const scoreWithoutSecrets = bm25Rank([docs[5]!], "compensation", 1.5, 0.75, "role:eng")[0]?.score;
+  assert.equal(scoreWithSecrets, scoreWithoutSecrets);
 });

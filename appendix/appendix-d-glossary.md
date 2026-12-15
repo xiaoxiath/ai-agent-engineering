@@ -1,45 +1,55 @@
 # 附录 D：中英文核心术语表
 
-为保持全书概念精确无歧义，本书对关键工程术语统一采用以下中英文对照与定义边界。
+为保持全书概念精确无歧义，本表按英文术语字母顺序收录全书核心工程词汇、统一中文译法、首次主讲章节与工程边界。
 
-| 英文术语 | 本书中文译法 | 核心含义与工程边界 |
-|---|---|---|
-| **Agent Harness** | Agent 约束框架 / Harness | 包裹在模型外部的确定性软件外壳（循环、工具、上下文管理、验证回路与 Hook 约束），决定 `Agent = Model + Harness` 的可靠性上限。 |
-| **Control Plane** | 控制面 | 位于单会话 Harness 之上的调度与运维中枢，负责多会话并发、事件溯源、持久执行、Worktree 隔离、多端实时流与远程接入。 |
-| **Context Engineering** | 上下文工程 | 动态编排模型每一步推理所见 Token 集合的工程实践（静态前缀保护、按需加载、压缩、外部卸载与上下文隔离）。 |
-| **Context Rot** | 上下文腐化 | 随着输入上下文增长，即使远未触及模型标称窗口上限，检索与推理准确率仍持续非均匀退化的现象（Chroma Research, 2025）。 |
-| **KV Cache / Prompt Caching** | KV 缓存 / 提示词前缀缓存 | 推理引擎复用相同请求前缀的注意力键值计算结果，显著降低首 Token 延迟与输入成本（要求前缀字节级稳定）。 |
-| **Compaction** | 上下文压缩 | 接近窗口预算时，将冗长历史工具输出裁剪或把早期对话折叠为结构化交接摘要的过程。 |
-| **ACI (Agent-Computer Interface)** | 面向 Agent 的计算接口 | 专为 LLM 设计的窄而防错的工具接口、返回格式与错误反馈契约（Yang et al., SWE-agent, 2024）。 |
-| **PTC (Programmatic Tool Calling, Anthropic)** | 编程式工具调用（Anthropic） | Anthropic 提出的容器内脚本编排模式：模型在代码执行容器中编写脚本并发调用经 `allowed_callers` 开放的工具，原始中间结果旁路上下文、仅回传浓缩摘要；注意：`allowed_callers` 为 Anthropic 平台特定执行路由声明，**不构成独立安全授权边界**，宿主机仍须强制策略鉴权。 |
-| **Code Mode (Cloudflare)** | 代码模式（Cloudflare） | Cloudflare 提出的工具编排范式：不在上下文中展开大量工具 Schema，而是在隔离沙箱（如 V8 Isolate）中执行模型生成的 JavaScript 直接调用类型化 API/MCP 规范接口，以代码组合替代逐轮工具往返。 |
-| **`ProgrammaticToolBridge`** | 编程式工具桥接（本书参考实现） | 本书 `code-examples/src/tools/ptc-runner.ts` 对上述模式的零依赖本地参考抽象，演示 `allowedCallers` 闸门、调用配额、宿主机 `HarnessHooks` 策略校验、`EventBus` 审计与中间结果旁路上下文（生产多租户须把脚本放入隔离沙箱经 RPC 通信）。 |
-| **PAI / LifeOS** | 个人 AI 基础设施 | 以本地纯文本 Markdown 与 Git 仓库承载长期目标、记忆与技能的 Text-First 个人 Agent 组织范式（Daniel Miessler）。 |
-| **Agent Skills (`SKILL.md`)** | Agent 技能标准 | 以 YAML Frontmatter + Markdown 指令 + 随附脚本构成的三级渐进披露能力包开放标准（2026-10 捐赠至 Linux Foundation AAIF）。 |
-| **`AGENTS.md`** | 仓库级 Agent 契约 | 放置在代码库中、面向编码 Agent 说明构建/测试规范与约束的开放标准文件（AAIF 托管）。 |
-| **AAIF** | Agentic AI Foundation | Linux 基金会下设的厂商中立开放治理组织，截至 2026-10-22 共托管 10 个核心项目：MCP、A2A、`AGENTS.md`、Agent Skills、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router。 |
-| **MCP (Model Context Protocol)** | 模型上下文协议 | 连接 Agent 与外部工具、数据源的 JSON-RPC 2.0 开放协议；`2026-07-28` 版转向无状态 Streamable HTTP 与扩展插件模型。 |
-| **A2A (Agent2Agent Protocol)** | Agent 间互操作协议 | 面向异构、跨系统 Agent 间能力发现（Agent Card）与任务委派的开放协议（原 IBM ACP 已并入此体系）。 |
-| **ACP (Agent Client Protocol)** | Agent 客户端协议（Zed / JetBrains） | 解耦代码编辑器/IDE 与编码 Agent 进程的开放标准（常被称为 AI 编程 Agent 界的 LSP），注意与已并入 A2A 的旧版 IBM ACP 区分。 |
-| **AG-UI** | Agent-用户交互协议 | 由 CopilotKit 发起的传输层无关（常见默认 HTTP SSE，亦支持 WebSocket/Webhook）交互层协议：推送工具状态与增量状态补丁（`STATE_SNAPSHOT` / `STATE_DELTA`），配合帧级复合游标断线续传与客户端 HTTP 请求输入实现人工审批与中途纠偏。 |
-| **A2UI (Agent to User Interface)** | 声明式生成式 UI 协议（Google） | 坚持 "Data, not code" 的声明式界面载荷规范（v1.0，Apache 2.0）：Agent 流式输出 `createSurface` / `updateComponents` / `updateDataModel` 纯 JSON 与 `@path` 绑定，由客户端信任目录渲染原生组件，大幅降低模型生成 JS/HTML 带来的任意脚本注入风险。 |
-| **MCP Elicitation** | MCP 结构化人机追问 | MCP `2026-07-28` 客户端原语，允许工具服务端在活跃请求内按 Form Mode（JSON Schema 表单）或 URL Mode（外带 OAuth/支付页）暂停收集用户输入，与不可逆高危操作的强绑定审批凭证严格解耦。 |
-| **Steering / Follow-Up** | 运行中抢占引导 / 回合尾续接 | 在长周期 Agent 循环中向 `SteeringQueue` 投递用户新指令的两种语义：`steer` 在当前工具批安全闭合后插入纠偏，`followUp` 待当前主任务收束后再延续执行。 |
-| **Native Passthrough** | 原生协议透传（模型网关） | 模型网关「只观测不篡改」的核心原则：直通厂商原生端点、版本头、推理加密签名与缓存断点，避免强转统一格式导致的协议降级与签名失效。 |
-| **Cache-Affinity Routing** | 缓存亲和粘滞路由 | 在合规与能力硬过滤之后，按会话或稳定前缀指纹（如 HRW 哈希 + 租约 TTL）将同一多轮对话稳定路由到同一上游部署/账号，保住 Prompt Caching 90% 读折扣。 |
-| **SSE Commit Point** | 流式响应提交点 | 模型网关区分 `PRE_COMMIT`（尚未向客户端吐出正文，可安全切换备用上游）与 `COMMITTED`（已发帧，严禁静默重放造成双写或内容拼接）的故障处理边界。 |
-| **Turn-End Checkpoint** | 回合末检查点 | 云端 Agent 在每回合工具批收束后同步落盘「事件流/对话状态 + 工作区增量快照」的策略，兼顾断线/Spot 抢占恢复能力与快照写入开销。 |
-| **Warm Pool** | 预热沙箱池 | 云端沙箱平台预先启动好基础镜像、仓库增量快照与依赖缓存的同质 MicroVM / 容器池；结合外部零凭证 Egress Proxy 使池内实例不带租户密钥，实现秒级认领。 |
-| **Harness Bundle** | 不可变 Harness 发布包 | 将系统提示词、工具 Schema、压缩阈值、缓存 TTL 与模型版本打包为单一不可变版本标识，配合灰度评测与在途会话钉住（Session Pinning）实现可回滚发布。 |
-| **MicroVM** | 微虚拟机 | 基于硬件虚拟化（如 KVM）且为每个沙箱提供独立 Linux 内核的轻量虚拟机（代表实现 AWS Firecracker）。 |
-| **Git Worktree** | Git 工作树隔离 | Git 原生支持从同一仓库检出多个独立工作目录与分支的机制，用于防止多写 Worker 并发修改同一代码库时产生文件覆盖冲突。 |
-| **Durable Execution** | 持久执行 | 通过事件溯源、日志化检查点与幂等副作用记录，使长程任务在进程崩溃或跨天等待人工审批后可无损恢复的执行模型。 |
-| **Lethal Trifecta** | 致命三要素 | 私有数据访问、不可信外部内容暴露、外部通信出口三者同处一个 Agent 上下文时引发的静默数据外泄结构性风险（Simon Willison, 2025）。 |
-| **Least Agency** | 最小代理权 | 最小权限原则在 Agent 领域的延伸：仅授予完成当前任务必需的最小工具集、数据域与自治幅度。 |
-| **MCP Tool Poisoning / Rug Pull** | MCP 工具投毒 / 定义拉地毯 | 恶意或被劫持的 MCP Server 在工具描述元数据或返回值中嵌入注入指令，或在初次审核通过后静默篡改工具定义。 |
-| **HITL (Human-in-the-Loop)** | 人在回路 | 在不可逆、高风险或策略受限动作前暂停执行并交由人类审阅批准的人机协作机制。 |
-| **`pass@k` vs `pass^k`** | 能力上限 vs 连续一致性 | `pass@k` 衡量独立尝试 $k$ 次至少成功一次的概率；`pass^k` 衡量独立尝试 $k$ 次全部成功的概率（Yao et al., τ-bench, 2024），更贴近生产可靠性。 |
-| **Trajectory** | 执行轨迹 | Agent 从收到任务到结束期间产生的可观测的消息序列、工具调用、环境观测与状态迁移记录。 |
-| **Benchmark Gaming / Reward Hacking** | 评测作弊 / 奖励黑客 | Agent 绕过任务本意，通过偷看 Git 历史、修改测试脚本或利用隔离缺陷骗取评测通过的行为。 |
-| **OTel GenAI SemConv** | OpenTelemetry GenAI 语义规范 | CNCF 制定的厂商中立 LLM/Agent 遥测属性与指标命名规范（`gen_ai.*` 命名空间）。 |
-| **ACL / ReBAC (Pre-filter)** | 文档级权限过滤 / 关系型访问控制 | 企业检索与记忆系统的防越权底线：在向量/BM25 召回阶段强制执行检索前权限过滤（Pre-filter），并结合 Zanzibar/ReBAC 关系鉴权或运行时委派身份（OBO）确保高敏文档不被召回给无权用户。 |
+| 英文术语 | 本书中文译法 | 首次出现 | 核心含义与工程边界 |
+|---|---|---|---|
+| **A2A (Agent2Agent Protocol)** | Agent 间互操作协议 | 第 13 章 | 面向异构、跨系统 Agent 间能力发现（Agent Card）与任务委派的开放协议（原 IBM ACP 已并入此体系）。 |
+| **A2UI (Agent to User Interface)** | 声明式生成式 UI 协议（Google） | 第 13 章 | 坚持 "Data, not code" 的声明式界面载荷规范（v1.0，Apache 2.0）：Agent 流式输出 `createSurface` / `updateComponents` / `updateDataModel` 纯 JSON 与 `@path` 绑定，由客户端信任目录渲染原生组件，大幅降低任意脚本注入风险。 |
+| **AAIF** | Agentic AI Foundation | 第 4 章 | Linux 基金会下设的厂商中立开放治理组织，截至 2026-10-22 共托管 10 个核心项目：MCP、A2A、`AGENTS.md`、Agent Skills、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router。 |
+| **ACI (Agent-Computer Interface)** | 面向 Agent 的计算接口 | 第 4 章 | 专为 LLM 设计的窄而防错的工具接口、返回格式与错误反馈契约（Yang et al., SWE-agent, 2024）。 |
+| **ACL / ReBAC (Pre-filter)** | 文档级权限过滤 / 关系型访问控制 | 第 5 章 | 企业检索与记忆系统的防越权底线：在向量与 BM25 召回前强制执行主体权限预过滤（Pre-filter）与已授权子集 IDF 计算，高敏场景叠加 Zanzibar/ReBAC 批量复核（配补召回循环）或运行时委派身份（OBO）直查源系统。 |
+| **ACP (Agent Client Protocol)** | Agent 客户端协议（Zed / JetBrains） | 第 13 章 | 解耦代码编辑器/IDE 与编码 Agent 进程的开放标准（常被称为 AI 编程 Agent 界的 LSP），注意与已并入 A2A 的旧版 IBM ACP 区分。 |
+| **Agent Harness** | Agent 约束框架 / Harness | 第 1 章 | 包裹在模型外部的确定性软件外壳（循环、工具、上下文管理、验证回路与 Hook 约束），决定 `Agent = Model + Harness` 的可靠性上限。 |
+| **Agent Skills (`SKILL.md`)** | Agent 技能标准 | 第 4 章 | 以 YAML Frontmatter + Markdown 指令 + 随附脚本构成的三级渐进披露能力包开放标准（2026-10 捐赠至 Linux Foundation AAIF）。 |
+| **`AGENTS.md`** | 仓库级 Agent 契约 | 第 1 章 | 放置在代码库中、面向编码 Agent 说明构建/测试规范与约束的开放标准文件（AAIF 托管）。 |
+| **AG-UI** | Agent-用户交互协议 | 第 13 章 | 由 CopilotKit 发起的传输层无关（常见默认 HTTP SSE，亦支持 WebSocket/Webhook）交互层协议：推送工具状态与增量状态补丁（`STATE_SNAPSHOT` / `STATE_DELTA`），配合帧级复合游标断线续传与客户端 HTTP 请求输入实现人工审批与中途纠偏。 |
+| **Benchmark Gaming / Reward Hacking** | 评测作弊 / 奖励黑客 | 第 10 章 | Agent 绕过任务本意，通过偷看 Git 历史、修改测试脚本或利用隔离缺陷骗取评测通过的行为。 |
+| **Cache-Affinity Routing** | 缓存亲和粘滞路由 | 第 12 章 | 在合规与能力硬过滤之后，按会话或稳定前缀指纹（如 HRW 哈希 + 租约 TTL）将同一多轮对话稳定路由到同一上游部署/账号，保住 Prompt Caching 90% 读折扣。 |
+| **CaMeL (Capabilities for Machine Learning)** | 控制流与数据流分离防注入架构 | 第 9 章 | Google DeepMind（`arXiv:2503.18813v2`）提出的双模型安全架构：特权规划模型仅看可信输入并生成受限程序，隔离模型处理不可信外部数据，通过字段级数据血缘与能力策略在确定性解释器层阻断提示注入提权。 |
+| **Code Mode (Cloudflare)** | 代码模式（Cloudflare） | 第 4 章 | Cloudflare 提出的工具编排范式：不在上下文中展开大量工具 Schema，而是在隔离沙箱（如 V8 Isolate）中执行模型生成的 JavaScript 直接调用类型化 API/MCP 规范接口，以代码组合替代逐轮工具往返。 |
+| **Compaction** | 上下文压缩 | 第 3 章 | 接近窗口预算时，将冗长历史工具输出裁剪或把早期对话折叠为结构化交接摘要的过程（须单调保留污点与工具配对）。 |
+| **Context Engineering** | 上下文工程 | 第 3 章 | 动态编排模型每一步推理所见 Token 集合的工程实践（静态前缀保护、按需加载、压缩、外部卸载与上下文隔离）。 |
+| **Context Rot** | 上下文腐化 | 第 3 章 | 随着输入上下文增长，即使远未触及模型标称窗口上限，检索与推理准确率仍持续非均匀退化的现象（Chroma Research, 2025）。 |
+| **Control Plane** | 控制面 | 第 1 章 | 位于单会话 Harness 与数据/执行面之上的编排与治理中枢，负责多会话并发、事件溯源、持久执行、租约围栏、策略/预算下发、Worktree 隔离与多端协议状态同步。 |
+| **Doom-Loop Guard** | 死循环熔断守卫 | 第 2 章 | 对每轮工具调用批次做规范化哈希指纹追踪，连续重复相同 `(tool, args)` 达到阈值时强制终止循环并返回显式 `doom_loop` 终态，避免静默空烧预算。 |
+| **Durable Execution** | 持久执行 | 第 8 章 | 通过事件溯源、日志化检查点与幂等副作用记录，使长程任务在进程崩溃或跨天等待人工审批后可无损恢复的执行模型。 |
+| **Event Sourcing** | 事件溯源 | 第 8 章 | 将 Agent 会话的每一次模型响应、工具调用、审批裁决与状态变迁按单调递增序号仅追加落盘（Append-Only），通过重放事件重建投影状态并支撑审计与回放。 |
+| **Generator-Verifier** | 生成器-验证器模式 | 第 7 章 | 将产出改动（Generator）与独立校验/盲审（Verifier）解耦到独立上下文甚至异构模型家族，避免同上下文自审的迎合偏见与盲区共振。 |
+| **Git Worktree** | Git 工作树隔离 | 第 7 章 | Git 原生支持从同一仓库检出多个独立工作目录与分支的机制，用于防止多写 Worker 并发修改同一代码库时产生文件覆盖冲突（注意并非 OS 安全沙箱）。 |
+| **Harness Bundle** | 不可变 Harness 发布包 | 第 12 章 | 将系统提示词、工具 Schema、压缩阈值、缓存 TTL 与模型版本打包为单一不可变版本标识，配合灰度评测与在途会话钉住（Session Pinning）实现可回滚发布。 |
+| **HITL (Human-in-the-Loop)** | 人在回路 | 第 9 章 | 在不可逆、高风险或策略受限动作前暂停执行并交由人类审阅结构化原始参数后签发强绑定凭证恢复的人机协作机制。 |
+| **KV Cache / Prompt Caching** | KV 缓存 / 提示词前缀缓存 | 第 3 章 | 推理引擎复用相同请求前缀的注意力键值计算结果，显著降低首 Token 延迟与输入成本（要求前缀字节级稳定）。 |
+| **Least Agency** | 最小代理权 | 第 9 章 | 最小权限原则在 Agent 领域的延伸：仅授予完成当前任务必需的最小工具集、数据域与自治幅度。 |
+| **Lethal Trifecta** | 致命三要素 | 第 9 章 | 私有数据访问、不可信外部内容暴露、外部通信出口三者同处一个 Agent 上下文时引发的静默数据外泄结构性风险（Simon Willison, 2025）。 |
+| **MCP (Model Context Protocol)** | 模型上下文协议 | 第 13 章 | 连接 Agent 与外部工具、数据源的 JSON-RPC 2.0 开放协议；`2026-07-28` 版转向无状态 Streamable HTTP 与扩展插件模型。 |
+| **MCP Elicitation** | MCP 结构化人机追问 | 第 13 章 | MCP `2026-07-28` 客户端原语，允许工具服务端在活跃请求内按 Form Mode（JSON Schema 表单）或 URL Mode（外带 OAuth/支付页）暂停收集用户输入，与不可逆高危操作的强绑定审批凭证严格解耦。 |
+| **MCP Tool Poisoning / Rug Pull** | MCP 工具投毒 / 定义拉地毯 | 第 9 章 | 恶意或被劫持的 MCP Server 在工具描述元数据或返回值中嵌入注入指令，或在初次审核通过后静默篡改工具定义。 |
+| **MicroVM** | 微虚拟机 | 第 6 章 | 基于硬件虚拟化（如 KVM）且为每个沙箱提供独立 Linux 内核的轻量虚拟机（代表实现 AWS Firecracker）。 |
+| **Native Passthrough** | 原生协议透传（模型网关） | 第 12 章 | 模型网关「只观测不篡改」的核心原则：直通厂商原生端点、版本头、推理加密签名与缓存断点，避免强转统一格式导致的协议降级与签名失效。 |
+| **OTel GenAI SemConv** | OpenTelemetry GenAI 语义规范 | 第 11 章 | CNCF 制定的厂商中立 LLM/Agent 遥测属性与指标命名规范（`gen_ai.*` 命名空间）。 |
+| **PAI / LifeOS** | 个人 AI 基础设施 | 第 5 章 | 以本地纯文本 Markdown 与 Git 仓库承载长期目标、记忆与技能的 Text-First 个人 Agent 组织范式（Daniel Miessler）。 |
+| **`pass@k` vs `pass^k`** | 能力上限 vs 连续一致性 | 第 10 章 | `pass@k` 衡量独立尝试 $k$ 次至少成功一次的概率；`pass^k` 衡量独立尝试 $k$ 次全部成功的概率（Yao et al., τ-bench, 2024），更贴近生产可靠性。 |
+| **`ProgrammaticToolBridge`** | 编程式工具桥接（本书参考实现） | 第 4 章 | 本书 `code-examples/src/tools/ptc-runner.ts` 对 PTC/Code Mode 的零依赖本地参考抽象，演示 `allowedCallers` 闸门、调用配额、宿主机 `HarnessHooks` 策略校验、`EventBus` 审计与中间结果旁路上下文（生产多租户须把脚本放入隔离沙箱经 RPC 通信）。 |
+| **Prompt Injection (Indirect)** | 间接提示注入 | 第 9 章 | 攻击者将恶意指令埋入网页、邮件、工单或工具输出等外部数据中，利用大模型无法从机制上区分指令与数据的弱点劫持 Agent 后续工具调用。 |
+| **PTC (Programmatic Tool Calling, Anthropic)** | 编程式工具调用（Anthropic） | 第 4 章 | Anthropic 提出的容器内脚本编排模式：模型在代码执行容器中编写脚本并发调用经 `allowed_callers` 开放的工具，原始中间结果旁路上下文、仅回传浓缩摘要；注意 `allowed_callers` 为平台路由声明，**不构成独立安全授权边界**，宿主机仍须强制策略鉴权。 |
+| **RRF (Reciprocal Rank Fusion)** | 倒数名次融合 | 第 5 章 | Cormack 等人（SIGIR 2009）提出的多路排序融合算法 $\sum 1/(k + \text{rank}_r(d))$（常取 $k=60$），摒弃不可比原始分值、仅按正分有效榜单名次融合 BM25 与向量召回。 |
+| **SSE Commit Point** | 流式响应提交点 | 第 12 章 | 模型网关划分故障切换边界的状态机节点：**尚未提交且上游错误可重试**（`PRE_COMMIT`，受 64 KiB 有界缓冲上限约束，超限或遇不可重试 4xx 将提前提交）时可安全切换备用上游；进入 `COMMITTED` 态后严禁静默重放造成双写或内容撕裂。 |
+| **Steering / Follow-Up** | 运行中抢占引导 / 回合尾续接 | 第 2 章 | 在长周期 Agent 循环中向 `SteeringQueue` 投递用户新指令的两种语义：`steer` 在当前工具批安全闭合后插入纠偏，`followUp` 待当前主任务收束后再延续执行。 |
+| **Subagent** | 上下文隔离只读子智能体 | 第 7 章 | 由主循环派生、在独立干净上下文中执行只读调研/检索并仅回传精炼结论的子会话单元（须继承父会话安全污点，不得成为洗白通道）。 |
+| **Trajectory** | 执行轨迹 | 第 10 章 | Agent 从收到任务到结束期间产生的可观测的消息序列、工具调用、环境观测与状态迁移记录。 |
+| **Transactional Outbox** | 事务性发件箱模式 | 第 8 章 | 在同一数据库事务内原子提交状态事件与待执行的外部副作用任务，由后台消费器配合幂等键异步派发，避免“记账成功但发外部请求崩溃”造成状态撕裂。 |
+| **Turn-End Checkpoint** | 回合末检查点 | 第 12 章 | 云端 Agent 在每回合工具批收束后同步落盘「事件流/对话状态 + 工作区增量快照」的策略，兼顾断线/Spot 抢占恢复能力与快照写入开销。 |
+| **Warm Pool** | 预热沙箱池 | 第 12 章 | 云端沙箱平台预先启动好基础镜像、仓库增量快照与依赖缓存的同质 MicroVM / 容器池；结合外部零凭证 Egress Proxy 使池内实例不带租户密钥，实现秒级认领。 |
+| **Write Gate** | 记忆写门禁 | 第 5 章 | 在向长期记忆落盘前校验数据来源信任级别（`provenance`）与时效元数据的确定性闸门，阻断 `untrusted_external` 文本借长期记忆实现跨会话持久化投毒（OWASP ASI06）。 |
+| **ZDR (Zero Data Retention)** | 零数据留存合规边界 | 第 12 章 | 模型供应商承诺不留存或训练请求/响应载荷的合规契约；在模型网关路由中属于硬过滤条件，故障切换宁可返回 `503` 也绝不降级到非 ZDR 上游。 |

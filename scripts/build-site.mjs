@@ -2,33 +2,52 @@
 /**
  * Zero-dependency static multi-page online book builder for GitHub Pages.
  *
- * Outputs `site-dist/` with:
- *   - Landing page (`index.html`) with 3-layer SVG visual & role-based reading paths
- *   - 20 clean routes (`preface/`, `ch01/`..`ch15/`, `appendix-a/`..`appendix-d/`)
- *   - Left sticky chapter navigation + mobile drawer
- *   - Right sticky "On This Page" scroll-spy outline
- *   - Client-side full-text instant search (`Cmd/Ctrl + K` or `/`) via `search-index.json`
- *   - Light / Dark mode toggle + 1-click code copy + 42 inline vector SVGs
+ * Outputs `site-dist/` (guarded by `.aae-site-build` marker and atomic staging swap) with:
+ *   - Landing page (`index.html`) with live build-time stats & 3-layer SVG visual
+ *   - 20 clean routes (`preface/`, `ch01/`..`ch15/`, `appendix-a/`..`appendix-d/`) + `404.html`
+ *   - Zero-FOUC Light / Dark mode toggle (head-initialized)
+ *   - Responsive mobile topbar + drawer + right sticky scroll-spy outline
+ *   - Section-level full-text search (`Cmd/Ctrl + K` or `/`) preserving `_` identifiers,
+ *     entity-safe `<mark>` highlighting, race-safe query sequencing, and keyboard navigation
+ *   - SEO & social sharing: inline SVG favicon, OpenGraph/Twitter meta, `robots.txt`, `sitemap.xml`
  *
  * Usage:
  *   node scripts/build-site.mjs
  *   node scripts/build-site.mjs --out-dir site-dist
  */
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
+  computeBookStats,
   createRenderContext,
   escapeHtml,
+  extractSectionSearchChunks,
   GITHUB_BASE,
   loadBookSections,
   renderMarkdown,
   ROOT,
-  stripMarkdownForSearch,
 } from "./book-core.mjs";
 
+const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
 const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2-2026-12";
+const BUILD_MARKER = ".aae-site-build";
+
+const FAVICON_DATA_URI =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+      '<rect width="64" height="64" rx="14" fill="#0B1220"/>' +
+      '<rect x="0" y="0" width="8" height="64" rx="4" fill="#2563EB"/>' +
+      '<polygon points="34,12 52,22 52,42 34,52 16,42 16,22" fill="#13264A" stroke="#38BDF8" stroke-width="3"/>' +
+      '<circle cx="34" cy="32" r="5" fill="#F59E0B"/>' +
+      "</svg>"
+  );
+
+// Synchronous head theme initializer — prevents white flash (FOUC) on dark-mode page transitions
+const THEME_INIT_HEAD_SCRIPT = `<script>(function(){try{var s=localStorage.getItem("aae-theme");var d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",s||(d?"dark":"light"));}catch(e){}})();</script>`;
 
 const SITE_CSS = `
 :root {
@@ -49,6 +68,8 @@ const SITE_CSS = `
   --keith-border: #1e3a8a;
   --snap-bg: #f0fdfa;
   --snap-border: #0f766e;
+  --diagram-bg: #ffffff;
+  --diagram-cap: #475569;
   --tok-kw: #1d4ed8;
   --tok-str: #0f766e;
   --tok-com: #64748b;
@@ -77,6 +98,8 @@ const SITE_CSS = `
   --keith-border: #38bdf8;
   --snap-bg: rgba(20, 184, 166, 0.12);
   --snap-border: #2dd4bf;
+  --diagram-bg: #f1f5f9;
+  --diagram-cap: #334155;
   --tok-kw: #60a5fa;
   --tok-str: #34d399;
   --tok-com: #94a3b8;
@@ -112,17 +135,19 @@ a:hover { text-decoration: underline; }
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  gap: 14px;
+  gap: 10px;
 }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   font-weight: 700;
   font-size: 15px;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .brand:hover { text-decoration: none; color: var(--accent); }
 .brand-badge {
@@ -134,7 +159,7 @@ a:hover { text-decoration: underline; }
   color: var(--accent);
   border: 1px solid var(--accent-border);
 }
-.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .btn-icon, .search-trigger {
   height: 34px;
   border-radius: 8px;
@@ -144,10 +169,11 @@ a:hover { text-decoration: underline; }
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-size: 13px;
   padding: 0 11px;
   font-family: inherit;
+  white-space: nowrap;
   transition: border-color 0.15s, color 0.15s;
 }
 .btn-icon:hover, .search-trigger:hover { border-color: var(--accent); color: var(--text); text-decoration: none; }
@@ -203,6 +229,14 @@ a:hover { text-decoration: underline; }
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+.sidebar-ext {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+  padding-left: 8px;
 }
 
 .content-wrap {
@@ -305,17 +339,18 @@ th { background: var(--bg-soft); font-weight: 700; border-bottom: 1px solid var(
 td { border-top: 1px solid var(--border); padding: 8px 11px; vertical-align: top; }
 tbody tr:nth-child(even) { background: rgba(148, 163, 184, 0.04); }
 
-/* Diagrams */
+/* Diagrams (soft paper surface in dark mode avoids harsh glare while preserving full diagram readability) */
 figure.diagram {
   margin: 20px 0 24px 0;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--diagram-bg);
   text-align: center;
 }
+[data-theme="dark"] figure.diagram svg.diagram-svg { filter: brightness(0.95) contrast(1.02); }
 svg.diagram-svg { width: 100%; height: auto; display: block; margin: 0 auto; }
-figure.diagram figcaption { margin-top: 9px; font-size: 13px; color: #475569; font-weight: 600; }
+figure.diagram figcaption { margin-top: 9px; font-size: 13px; color: var(--diagram-cap); font-weight: 600; }
 
 /* References & Math */
 p.ref-item { font-size: 13.8px; line-height: 1.6; padding-left: 28px; text-indent: -28px; margin: 0 0 8px 0; word-break: break-word; }
@@ -518,7 +553,8 @@ p.ref-item { font-size: 13.8px; line-height: 1.6; padding-left: 28px; text-inden
   border-radius: 8px;
   color: var(--text);
 }
-.search-hit:hover { background: var(--accent-soft); text-decoration: none; }
+.search-hit:hover, .search-hit.selected { background: var(--accent-soft); text-decoration: none; }
+.search-hit-chapter { font-size: 11.5px; color: var(--text-subtle); margin-bottom: 2px; }
 .search-hit-title { font-weight: 600; font-size: 14px; color: var(--accent); }
 .search-hit-snippet { font-size: 12.8px; color: var(--text-muted); margin-top: 3px; line-height: 1.5; }
 .search-hit mark { background: rgba(245, 158, 11, 0.28); color: inherit; border-radius: 2px; padding: 0 2px; }
@@ -548,15 +584,16 @@ p.ref-item { font-size: 13.8px; line-height: 1.6; padding-left: 28px; text-inden
   .home-toc-grid { grid-template-columns: 1fr; }
   .pager { grid-template-columns: 1fr; }
 }
+@media (max-width: 640px) {
+  .topbar { padding: 0 12px; gap: 6px; }
+  .brand-badge, .hide-mobile, .search-trigger kbd { display: none; }
+  .btn-icon, .search-trigger { padding: 0 9px; font-size: 12.5px; height: 32px; }
+}
 `;
 
 const SITE_JS = `
 (function () {
   var root = document.documentElement;
-  var saved = localStorage.getItem("aae-theme");
-  var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  root.setAttribute("data-theme", saved || (prefersDark ? "dark" : "light"));
-
   var themeBtn = document.getElementById("theme-toggle");
   function syncThemeLabel() {
     if (!themeBtn) return;
@@ -567,7 +604,7 @@ const SITE_JS = `
     themeBtn.addEventListener("click", function () {
       var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
       root.setAttribute("data-theme", next);
-      localStorage.setItem("aae-theme", next);
+      try { localStorage.setItem("aae-theme", next); } catch (e) {}
       syncThemeLabel();
     });
   }
@@ -584,7 +621,7 @@ const SITE_JS = `
     });
   }
 
-  // Add copy buttons to all code blocks
+  // Add 1-click copy buttons to all code blocks
   document.querySelectorAll("pre.code-block").forEach(function (pre) {
     var wrap = document.createElement("div");
     wrap.className = "code-wrap";
@@ -622,64 +659,106 @@ const SITE_JS = `
     });
   }
 
-  // Full-text Search Modal
+  // Section-level Full-Text Search (entity-safe highlight, cached Promise, querySeq race guard, keyboard nav)
   var basePath = document.body.getAttribute("data-base") || "./";
   var backdrop = document.getElementById("search-backdrop");
   var input = document.getElementById("search-input");
   var results = document.getElementById("search-results");
   var searchBtn = document.getElementById("search-open");
-  var indexCache = null;
+  var indexPromise = null;
+  var querySeq = 0;
+  var selectedIdx = -1;
 
   function loadIndex() {
-    if (indexCache) return Promise.resolve(indexCache);
-    return fetch(basePath + "search-index.json")
-      .then(function (r) { return r.json(); })
-      .then(function (data) { indexCache = data; return data; });
+    if (!indexPromise) {
+      indexPromise = fetch(basePath + "search-index.json").then(function (r) {
+        if (!r.ok) throw new Error("Failed to load search index");
+        return r.json();
+      });
+    }
+    return indexPromise;
   }
 
   function escapeRe(s) { return s.replace(/[.*+?^$()|[\\]\\\\]/g, "\\\\$&"); }
   function escapeText(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  // Highlight raw text BEFORE escaping each segment so HTML entities (&amp;, &lt;, &gt;) are NEVER corrupted!
+  function highlightPlain(raw, terms) {
+    if (!terms.length) return escapeText(raw);
+    var re = new RegExp("(" + terms.map(escapeRe).join("|") + ")", "gi");
+    var parts = String(raw).split(re);
+    var out = "";
+    for (var i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) out += "<mark>" + escapeText(parts[i]) + "</mark>";
+      else out += escapeText(parts[i]);
+    }
+    return out;
+  }
+
+  function updateSelection(nextIdx) {
+    var items = results ? results.querySelectorAll(".search-hit") : [];
+    if (!items.length) { selectedIdx = -1; return; }
+    selectedIdx = ((nextIdx % items.length) + items.length) % items.length;
+    items.forEach(function (el, idx) {
+      el.classList.toggle("selected", idx === selectedIdx);
+    });
+    items[selectedIdx].scrollIntoView({ block: "nearest" });
   }
 
   function runSearch(q) {
+    var seq = ++querySeq;
+    selectedIdx = -1;
     var trimmed = q.trim();
     if (!trimmed) {
-      results.innerHTML = '<div class="search-empty">输入关键词搜索全书 15 章与 4 篇附录（如 KV Cache、Worktree、MCP、模型网关、ACL）</div>';
+      results.innerHTML = '<div class="search-empty">输入关键词搜索全书小节（支持 <code>lease_epoch</code>、<code>allowedPrincipals</code>、<code>KV Cache</code>、<code>MCP</code> 等，支持 ↑↓ 回车跳转）</div>';
       return;
     }
     loadIndex().then(function (docs) {
+      if (seq !== querySeq) return; // drop stale out-of-order response
       var terms = trimmed.toLowerCase().split(/\\s+/).filter(Boolean);
       var hits = [];
-      docs.forEach(function (doc) {
-        var hay = (doc.title + " " + doc.headings + " " + doc.body).toLowerCase();
+      for (var d = 0; d < docs.length; d++) {
+        var doc = docs[d];
+        var hayTitle = doc.sectionTitle.toLowerCase();
+        var hayChap = doc.chapterTitle.toLowerCase();
+        var hayBody = doc.body.toLowerCase();
+        var hay = hayChap + " " + hayTitle + " " + hayBody;
+        var ok = true;
         var score = 0;
         for (var i = 0; i < terms.length; i++) {
           var t = terms[i];
-          if (hay.indexOf(t) === -1) return;
-          if (doc.title.toLowerCase().indexOf(t) !== -1) score += 8;
-          if (doc.headings.toLowerCase().indexOf(t) !== -1) score += 4;
+          if (hay.indexOf(t) === -1) { ok = false; break; }
+          if (hayTitle.indexOf(t) !== -1) score += 10;
+          if (hayChap.indexOf(t) !== -1) score += 4;
           score += 1;
         }
-        var firstIdx = doc.body.toLowerCase().indexOf(terms[0]);
-        var start = Math.max(0, firstIdx - 36);
-        var snippet = doc.body.slice(start, start + 140);
+        if (!ok) continue;
+        var firstIdx = hayBody.indexOf(terms[0]);
+        var start = firstIdx >= 0 ? Math.max(0, firstIdx - 34) : 0;
+        var snippet = doc.body.slice(start, start + 145);
         if (start > 0) snippet = "…" + snippet;
-        if (start + 140 < doc.body.length) snippet += "…";
+        if (start + 145 < doc.body.length) snippet += "…";
         hits.push({ doc: doc, score: score, snippet: snippet });
-      });
+      }
       hits.sort(function (a, b) { return b.score - a.score; });
       if (hits.length === 0) {
         results.innerHTML = '<div class="search-empty">未找到匹配内容</div>';
         return;
       }
-      var re = new RegExp("(" + terms.map(escapeRe).join("|") + ")", "gi");
-      results.innerHTML = hits.slice(0, 12).map(function (h) {
-        var safeTitle = escapeText(h.doc.title).replace(re, "<mark>$1</mark>");
-        var safeSnip = escapeText(h.snippet).replace(re, "<mark>$1</mark>");
-        return '<a class="search-hit" href="' + basePath + h.doc.slug + '/"><div class="search-hit-title">' +
-          safeTitle + '</div><div class="search-hit-snippet">' + safeSnip + '</div></a>';
+      results.innerHTML = hits.slice(0, 14).map(function (h) {
+        var href = basePath + h.doc.slug + "/" + (h.doc.hash || "");
+        return '<a class="search-hit" href="' + escapeText(href) + '">' +
+          '<div class="search-hit-chapter">' + highlightPlain(h.doc.chapterTitle, terms) + '</div>' +
+          '<div class="search-hit-title">' + highlightPlain(h.doc.sectionTitle, terms) + '</div>' +
+          '<div class="search-hit-snippet">' + highlightPlain(h.snippet, terms) + '</div></a>';
       }).join("");
+      updateSelection(0);
+    }).catch(function () {
+      if (seq === querySeq) {
+        results.innerHTML = '<div class="search-empty">搜索索引加载失败，请刷新页面重试</div>';
+      }
     });
   }
 
@@ -700,6 +779,18 @@ const SITE_JS = `
   }
   if (input) {
     input.addEventListener("input", function () { runSearch(input.value); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") { e.preventDefault(); updateSelection(selectedIdx + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); updateSelection(selectedIdx - 1); }
+      else if (e.key === "Enter" && selectedIdx >= 0) {
+        var items = results.querySelectorAll(".search-hit");
+        if (items[selectedIdx]) {
+          e.preventDefault();
+          closeSearch();
+          window.location.href = items[selectedIdx].getAttribute("href");
+        }
+      }
+    });
   }
   document.addEventListener("keydown", function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -715,6 +806,25 @@ const SITE_JS = `
 })();
 `;
 
+function renderHeadMeta({ title, description, canonicalPath, base }) {
+  const canonicalUrl = `${SITE_ORIGIN}${canonicalPath}`;
+  return `<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<meta name="description" content="${escapeHtml(description)}" />
+<link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
+<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escapeHtml(title)}" />
+<meta property="og:description" content="${escapeHtml(description)}" />
+<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="${escapeHtml(title)}" />
+<meta name="twitter:description" content="${escapeHtml(description)}" />
+${THEME_INIT_HEAD_SCRIPT}
+<link rel="stylesheet" href="${base}assets/style.css" />`;
+}
+
 function renderTopbar(base, showMenuBtn) {
   return `<header class="topbar">
   <div class="topbar-left">
@@ -725,12 +835,12 @@ function renderTopbar(base, showMenuBtn) {
     </a>
   </div>
   <div class="topbar-actions">
-    <button id="search-open" class="search-trigger" type="button">
-      <span>搜索全书</span>
+    <button id="search-open" class="search-trigger" type="button" aria-label="搜索全书">
+      <span>搜索</span>
       <kbd>⌘K</kbd>
     </button>
-    <a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a>
-    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a class="btn-icon hide-mobile" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a>
+    <a class="btn-icon hide-mobile" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
     <button id="theme-toggle" class="btn-icon" type="button" aria-label="切换主题">深色</button>
   </div>
 </header>`;
@@ -740,7 +850,7 @@ function renderSearchModal() {
   return `<div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="全书搜索">
   <div class="search-modal">
     <div class="search-input-row">
-      <input id="search-input" type="search" placeholder="搜索章节、概念、协议或源码模块（Esc 关闭）…" autocomplete="off" />
+      <input id="search-input" type="search" placeholder="搜索小节、概念、协议或标识符（↑↓ 选择，Enter 跳转，Esc 关闭）…" autocomplete="off" />
     </div>
     <div id="search-results" class="search-results"></div>
   </div>
@@ -761,6 +871,9 @@ function renderSidebar(sections, activeSlug, base) {
     const cls = sec.slug === activeSlug ? "nav-link active" : "nav-link";
     chunks.push(`<a class="${cls}" href="${base}${sec.slug}/">${escapeHtml(sec.title)}</a>`);
   }
+  chunks.push(
+    `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF 下载</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
+  );
   return `<aside id="sidebar" class="sidebar" aria-label="全书目录">${chunks.join("\n")}</aside>`;
 }
 
@@ -819,71 +932,104 @@ function renderHomeEmblemSvg() {
 </svg>`;
 }
 
+/**
+ * Prevents `--out-dir` from wiping repository root, ancestor directories, home directory,
+ * or any non-empty directory that lacks the `.aae-site-build` ownership marker.
+ */
+function assertSafeOutputDir(outDir) {
+  const resolved = path.resolve(outDir);
+  const parsed = path.parse(resolved);
+  const home = path.resolve(os.homedir());
+
+  if (resolved === parsed.root || resolved === home) {
+    throw new Error(`Refusing unsafe --out-dir "${resolved}" (filesystem root or home directory).`);
+  }
+  const relFromTargetToRoot = path.relative(resolved, ROOT);
+  if (relFromTargetToRoot === "" || (!relFromTargetToRoot.startsWith("..") && !path.isAbsolute(relFromTargetToRoot))) {
+    throw new Error(`Refusing unsafe --out-dir "${resolved}" (equals or contains repository root "${ROOT}").`);
+  }
+  if (existsSync(resolved)) {
+    const entries = readdirSync(resolved);
+    const hasMarker = existsSync(path.join(resolved, BUILD_MARKER));
+    if (entries.length > 0 && !hasMarker) {
+      throw new Error(
+        `Refusing to overwrite non-empty unmanaged directory "${resolved}" (missing "${BUILD_MARKER}" marker). ` +
+          `Choose an empty/new directory or remove existing files manually.`
+      );
+    }
+  }
+}
+
 function buildSite(outDir) {
-  rmSync(outDir, { recursive: true, force: true });
-  mkdirSync(path.join(outDir, "assets"), { recursive: true });
-  writeFileSync(path.join(outDir, ".nojekyll"), "", "utf8");
-  writeFileSync(path.join(outDir, "assets", "style.css"), SITE_CSS.trim() + "\n", "utf8");
-  writeFileSync(path.join(outDir, "assets", "app.js"), SITE_JS.trim() + "\n", "utf8");
+  const resolvedOutDir = path.resolve(outDir);
+  assertSafeOutputDir(resolvedOutDir);
 
-  const sections = loadBookSections();
-  const slugByRelPath = new Map(sections.map((s) => [s.file, s.slug]));
-  const searchDocs = [];
+  const parentDir = path.dirname(resolvedOutDir);
+  mkdirSync(parentDir, { recursive: true });
+  const stageDir = mkdtempSync(path.join(parentDir, ".aae-site-stage-"));
 
-  // Render each section page (`<outDir>/<slug>/index.html`)
-  let totalSvgs = 0;
-  for (let i = 0; i < sections.length; i++) {
-    const sec = sections[i];
-    const base = "../";
-    const ctx = createRenderContext({
-      preferPrintCidFonts: false,
-      sectionPrefix: sec.slug,
-      resolveHref: (mdAbsPath, href) => {
-        if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
-        const [filePart, hashPart] = href.split("#");
-        if (!filePart) return `#${hashPart ?? ""}`;
-        const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
-        const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
-        if (slugByRelPath.has(relToRoot)) {
-          return `${base}${slugByRelPath.get(relToRoot)}/${hashPart ? `#${hashPart}` : ""}`;
-        }
-        return `${GITHUB_BASE}${relToRoot}${hashPart ? `#${hashPart}` : ""}`;
-      },
-    });
+  try {
+    mkdirSync(path.join(stageDir, "assets"), { recursive: true });
+    writeFileSync(path.join(stageDir, ".nojekyll"), "", "utf8");
+    writeFileSync(path.join(stageDir, BUILD_MARKER), "ai-agent-engineering-site\n", "utf8");
+    writeFileSync(path.join(stageDir, "assets", "style.css"), SITE_CSS.trim() + "\n", "utf8");
+    writeFileSync(path.join(stageDir, "assets", "app.js"), SITE_JS.trim() + "\n", "utf8");
 
-    const articleHtml = renderMarkdown(sec.md, sec.absPath, ctx);
-    totalSvgs += ctx.svgCounter;
+    const stats = computeBookStats();
+    const sections = loadBookSections();
+    const slugByRelPath = new Map(sections.map((s) => [s.file, s.slug]));
+    const searchChunks = [];
 
-    searchDocs.push({
-      slug: sec.slug,
-      part: sec.part ?? "序言",
-      title: sec.title,
-      headings: ctx.headings.map((h) => h.text).join(" · "),
-      body: stripMarkdownForSearch(sec.md),
-    });
+    let totalSvgs = 0;
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      const base = "../";
+      const ctx = createRenderContext({
+        preferPrintCidFonts: false,
+        stripSvgFiltersForPrint: false,
+        headingIdPrefix: "",
+        resolveHref: (mdAbsPath, href) => {
+          if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
+          const [filePart, hashPart] = href.split("#");
+          if (!filePart) return `#${hashPart ?? ""}`;
+          const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
+          const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
+          if (slugByRelPath.has(relToRoot)) {
+            return `${base}${slugByRelPath.get(relToRoot)}/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          return `${GITHUB_BASE}${relToRoot}${hashPart ? `#${hashPart}` : ""}`;
+        },
+      });
 
-    const prev = i > 0 ? sections[i - 1] : null;
-    const next = i + 1 < sections.length ? sections[i + 1] : null;
-    const pagerHtml = `<nav class="pager" aria-label="章节导航">
-      ${prev ? `<a class="pager-card prev" href="${base}${prev.slug}/"><div class="pager-label">← 上一节</div><div class="pager-title">${escapeHtml(prev.title)}</div></a>` : "<div></div>"}
-      ${next ? `<a class="pager-card next" href="${base}${next.slug}/"><div class="pager-label">下一节 →</div><div class="pager-title">${escapeHtml(next.title)}</div></a>` : "<div></div>"}
-    </nav>`;
+      const articleHtml = renderMarkdown(sec.md, sec.absPath, ctx);
+      totalSvgs += ctx.svgCounter;
 
-    const tocRailHtml =
-      ctx.headings.length > 0
-        ? `<aside class="toc-rail" aria-label="本页目录">
-            <div class="toc-rail-title">本页目录</div>
-            ${ctx.headings.map((h) => `<a class="lvl-${h.level}" href="#${h.id}">${escapeHtml(h.text)}</a>`).join("\n")}
-          </aside>`
-        : `<aside class="toc-rail"></aside>`;
+      searchChunks.push(...extractSectionSearchChunks(sec));
 
-    const pageHtml = `<!DOCTYPE html>
+      const prev = i > 0 ? sections[i - 1] : null;
+      const next = i + 1 < sections.length ? sections[i + 1] : null;
+      const pagerHtml = `<nav class="pager" aria-label="章节导航">
+        ${prev ? `<a class="pager-card prev" href="${base}${prev.slug}/"><div class="pager-label">← 上一节</div><div class="pager-title">${escapeHtml(prev.title)}</div></a>` : "<div></div>"}
+        ${next ? `<a class="pager-card next" href="${base}${next.slug}/"><div class="pager-label">下一节 →</div><div class="pager-title">${escapeHtml(next.title)}</div></a>` : "<div></div>"}
+      </nav>`;
+
+      const tocRailHtml =
+        ctx.headings.length > 0
+          ? `<aside class="toc-rail" aria-label="本页目录">
+              <div class="toc-rail-title">本页目录</div>
+              ${ctx.headings.map((h) => `<a class="lvl-${h.level}" href="#${h.id}">${escapeHtml(h.text)}</a>`).join("\n")}
+            </aside>`
+          : `<aside class="toc-rail"></aside>`;
+
+      const pageHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(sec.title)} — AI Agent 工程（第 2 版 / 2026）</title>
-<link rel="stylesheet" href="${base}assets/style.css" />
+${renderHeadMeta({
+  title: `${sec.title} — AI Agent 工程（第 2 版 / 2026）`,
+  description: `《AI Agent 工程（第 2 版 / 2026）》${sec.part ? `${sec.part} · ` : ""}${sec.title}`,
+  canonicalPath: `/${sec.slug}/`,
+  base,
+})}
 </head>
 <body data-base="${base}">
 ${renderTopbar(base, true)}
@@ -903,33 +1049,34 @@ ${renderSearchModal()}
 </body>
 </html>
 `;
-    const secDir = path.join(outDir, sec.slug);
-    mkdirSync(secDir, { recursive: true });
-    writeFileSync(path.join(secDir, "index.html"), pageHtml, "utf8");
-  }
-
-  writeFileSync(path.join(outDir, "search-index.json"), JSON.stringify(searchDocs), "utf8");
-
-  // Group sections by part for Landing Page cards
-  const partGroups = [];
-  for (const sec of sections) {
-    const groupName = sec.part ?? "序言与导读";
-    let group = partGroups.find((g) => g.name === groupName);
-    if (!group) {
-      group = { name: groupName, items: [] };
-      partGroups.push(group);
+      const secDir = path.join(stageDir, sec.slug);
+      mkdirSync(secDir, { recursive: true });
+      writeFileSync(path.join(secDir, "index.html"), pageHtml, "utf8");
     }
-    group.items.push(sec);
-  }
 
-  const homeHtml = `<!DOCTYPE html>
+    writeFileSync(path.join(stageDir, "search-index.json"), JSON.stringify(searchChunks), "utf8");
+
+    const partGroups = [];
+    for (const sec of sections) {
+      const groupName = sec.part ?? "序言与导读";
+      let group = partGroups.find((g) => g.name === groupName);
+      if (!group) {
+        group = { name: groupName, items: [] };
+        partGroups.push(group);
+      }
+      group.items.push(sec);
+    }
+
+    const homeDesc = `开源中文 AI Agent 生产工程技术书：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程与 ${stats.testCount} 项自动化测试。`;
+    const homeHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面 — Keith</title>
-<meta name="description" content="开源中文 AI Agent 生产工程技术书：15 章、42 张原生矢量架构图、15,000+ 行零依赖 TypeScript 参考工程与 48 项自动化测试。" />
-<link rel="stylesheet" href="./assets/style.css" />
+${renderHeadMeta({
+  title: "AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面 — Keith",
+  description: homeDesc,
+  canonicalPath: "/",
+  base: "./",
+})}
 </head>
 <body data-base="./">
 ${renderTopbar("./", false)}
@@ -954,26 +1101,26 @@ ${renderTopbar("./", false)}
 
   <section class="metrics-grid" aria-label="本书核心指标">
     <div class="metric-box">
-      <div class="metric-num">15<span>章</span></div>
-      <div class="metric-desc">6 大部分 + 4 篇附录 · 约 38 万字全栈生产架构</div>
+      <div class="metric-num">${stats.chapterCount}<span>章</span></div>
+      <div class="metric-desc">6 大部分 + ${stats.appendixCount} 篇附录 · ${escapeHtml(stats.hanziWanLabel)}全栈架构</div>
     </div>
     <div class="metric-box">
-      <div class="metric-num">48<span>测试</span></div>
-      <div class="metric-desc">15,000+ 行零依赖 TS 参考工程 · 4 套实战 + Live 接入</div>
+      <div class="metric-num">${stats.testCount}<span>测试</span></div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS 参考工程 · 4 套实战 + Live 接入</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${totalSvgs}<span>矢量图</span></div>
       <div class="metric-desc">全书定制原生 SVG 架构图 · 亮/暗主题清晰可读</div>
     </div>
     <div class="metric-box">
-      <div class="metric-num">145<span>出处</span></div>
+      <div class="metric-num">${stats.refCount}<span>出处</span></div>
       <div class="metric-desc">一手论文、协议规范与开源源码 1:1 自动化溯源</div>
     </div>
   </section>
 
   <section>
     <h2 style="margin:0 0 6px 0;font-size:22px;">全书章节导航</h2>
-    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">支持随时按 <code>⌘K</code> / <code>Ctrl+K</code> 或 <code>/</code> 全文检索，正文采用 CC BY-NC-SA 4.0，配套代码采用 MIT 协议开源。</p>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">支持随时按 <code>⌘K</code> / <code>Ctrl+K</code> 或 <code>/</code> 搜索全书小节与代码标识符，正文采用 CC BY-NC-SA 4.0，配套代码采用 MIT 协议开源。</p>
     <div class="home-toc-grid">
       ${partGroups
         .map(
@@ -993,10 +1140,59 @@ ${renderSearchModal()}
 </body>
 </html>
 `;
-  writeFileSync(path.join(outDir, "index.html"), homeHtml, "utf8");
-  console.log(
-    `Built multi-page online reading site (${sections.length} pages, ${totalSvgs} inline SVGs, search index): ${outDir}`
-  );
+    writeFileSync(path.join(stageDir, "index.html"), homeHtml, "utf8");
+
+    // 404.html (uses absolute site paths so nested missing URLs render cleanly on GitHub Pages)
+    const notFoundHtml = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+${renderHeadMeta({
+  title: "页面未找到 (404) — AI Agent 工程（第 2 版 / 2026）",
+  description: "请求的页面不存在，请返回《AI Agent 工程》目录页。",
+  canonicalPath: "/404.html",
+  base: `${SITE_ORIGIN}/`,
+})}
+</head>
+<body data-base="${SITE_ORIGIN}/">
+${renderTopbar(`${SITE_ORIGIN}/`, false)}
+<main class="home-wrap" style="text-align:center;padding-top:72px;">
+  <h1 style="font-size:36px;margin-bottom:12px;">404 · 页面未找到</h1>
+  <p style="color:var(--text-muted);margin-bottom:24px;">该链接可能已移动，请返回目录页或按 <code>⌘K</code> 搜索目标章节。</p>
+  <a class="cta-primary" href="${SITE_ORIGIN}/">返回首页目录 →</a>
+</main>
+${renderSearchModal()}
+<script src="${SITE_ORIGIN}/assets/app.js"></script>
+</body>
+</html>
+`;
+    writeFileSync(path.join(stageDir, "404.html"), notFoundHtml, "utf8");
+
+    // robots.txt & sitemap.xml for search engine indexing
+    writeFileSync(
+      path.join(stageDir, "robots.txt"),
+      `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
+      "utf8"
+    );
+    const urls = [`${SITE_ORIGIN}/`, ...sections.map((s) => `${SITE_ORIGIN}/${s.slug}/`)];
+    const sitemapXml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      urls.map((u) => `  <url><loc>${escapeHtml(u)}</loc></url>`).join("\n") +
+      `\n</urlset>\n`;
+    writeFileSync(path.join(stageDir, "sitemap.xml"), sitemapXml, "utf8");
+
+    // Atomic swap into final destination after staging succeeds completely
+    if (existsSync(resolvedOutDir)) {
+      rmSync(resolvedOutDir, { recursive: true, force: true });
+    }
+    renameSync(stageDir, resolvedOutDir);
+    console.log(
+      `Built multi-page online reading site (${sections.length} pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
+    );
+  } catch (err) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 const args = process.argv.slice(2);

@@ -1,5 +1,5 @@
 /**
- * Real Workspace Tools following ACI Principles (Ch04 & Ch14).
+ * Real Workspace Tools following ACI Principles (Ch04 & Ch15).
  *
  * Notice how each tool enforces:
  * - Realpath-verified workspace confinement (blocks both `../` traversal and symlinks

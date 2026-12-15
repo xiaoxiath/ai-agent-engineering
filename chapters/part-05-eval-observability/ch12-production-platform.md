@@ -63,7 +63,9 @@
 
 ### 2. 缓存亲和与推理亲和路由：为什么轮询等于主动加价
 
-主流云厂商的 Prompt Cache 严格绑定账号/组织（及部署区域），OpenAI 还会按前缀哈希路由到具体后端机器槽位 [6][9]。当 $N$ 路轮询把同一条 20 轮 Agent 会话打散到 $N$ 个独立缓存域上时，每轮命中上次缓存的概率显著滑落，且每个部署都要各自付一次 `1.25×` 缓存写入费。套用第 3 章的 20 轮算例：单池粘滞仅消耗 **75,500** 计费单位；即便只是最常见的 **2 池交替轮询**（在 5 分钟 TTL 内两池各热起一次，但每轮增量仍需冷读），也会涨到 **108,850** 单位（**1.44×**）；而在大号池轮询或每轮前缀被改写导致逐轮击穿的最坏场景下，会直接飙升至 **512,500** 单位（**相差 6.8 倍**）。更关键的一条反直觉红利：Anthropic 的每分钟输入 Token 限流（ITPM）**不计缓存命中的输入 Token** [10]——做好缓存亲和不仅省钱，还等于**免费扩大了上游限流配额**。
+主流云厂商的 Prompt Cache 严格绑定账号/组织（甚至部署区域），OpenAI 还会按前缀哈希路由到具体后端槽位 [6][9]。如果你图省事，用 $N$ 路轮询把同一条 20 轮会话打散到 $N$ 个账号上，等于每轮都在给新机器重新交 `1.25×` 的冷写学费。
+
+套用第 3 章的 20 轮算例看实账：单池粘滞只要 **75,500** 计费单位；哪怕只是最常见的 **2 池交替轮询**（5 分钟 TTL 内两池各热起一次，但每轮增量仍要冷读），账单也会涨到 **108,850** 单位（**1.44×**）；大池轮询或前缀被改写导致逐轮击穿的最坏情况，更会飙到 **512,500** 单位（整整贵出 **6.8 倍**）。顺带还有一个反直觉的白捡红利：Anthropic 的每分钟输入限流（ITPM）**不计缓存命中的输入 Token** [10]——把缓存亲和做好，不只省钱，还等于**免费给限流配额扩容**。
 
 工程落地要点如下：
 - **三级亲和键优先级**：优先取显式会话标识（如 `x-session-id`、`x-claude-code-session-id`、`prompt_cache_key` [9]），其次取稳定前缀指纹 `sha256(system + tools + 首条 user)`，最后退回租户 ID。
@@ -78,11 +80,12 @@
 ![图 12-2：长推理 SSE 代理的提交点状态机与断流止损](../../assets/diagrams/ch12-sse-commit-point-state-machine.svg)
 
 1. **防空闲断连与零缓冲**：关闭下游代理缓冲（`X-Accel-Buffering: no`、`Cache-Control: no-cache, no-transform`）并禁用 gzip；在已提交的静默期间每隔约 15 秒向下游发送一行标准 SSE 注释 `: keepalive\n\n` 保活。
-2. **以「提交点」划分能否切换上游**：在向客户端写出第一个语义 Delta 之前（`PRE_COMMIT`），网关在有界缓冲区（例如上限 64 KiB）内暂存 `message_start` 与 `ping`；若此时**尚未提交且上游返回可重试错误**（如 `503`/`529`、建连失败或首包前推送 `overloaded_error` 等可重试流错误），网关可安全取消旧请求并无缝切换至健康上游。注意两条硬例外：① 遇到 `invalid_request_error` 等不可重试客户端错误时直接提交并原样透传报错，**绝不切换上游**；② 若首包前注释/`ping` 累加超过 64 KiB 缓冲上限，网关须提前提交冲刷以防内存耗尽。**一旦进入 `COMMITTED` 态，严禁静默重试**——否则会把两段非确定性输出拼成撕裂文本、触发重复 `tool_use` 副作用并造成双重扣费；此时只能透传结构化 `event: error`，交由第 8 章的检查点恢复机制处理。
+2. **以「提交点」划清能不能静默切上游**：在向客户端写出第一口语义正文之前（`PRE_COMMIT`），网关先在有界缓冲区（如 64 KiB 上限）里暂存 `message_start` 和 `ping`。只要还没提交、且上游吐出的是可重试错误（`503`/`529`、建连失败或首包前的 `overloaded_error`），网关就能干脆掐掉旧请求、无缝切去健康上游。
+   这里有两条硬例外：① 撞上 `invalid_request_error` 这种参数错，换十家上游也还是错，直接原样透传绝不瞎切；② 首包前的注释/`ping` 堆满 64 KiB 必须提前冲刷防爆内存。**而一旦跨过提交点进入 `COMMITTED` 态，严禁静默重试**——把两个模型的半截回答硬缝在一起，轻则文字人格分裂，重则触发两次 `tool_use` 顺便扣两份钱；此时只能老老实实透传结构化 `event: error`，交给第 8 章的检查点恢复接手。
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（`StickyAffinityRouter` 与 `NativeModelGateway` 提交点状态机，内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别与缺失 usage 标记 `usageSource: "missing"`，回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts) 直接把这套状态机落成了零外部依赖的本地 HTTP 网关（含 `StickyAffinityRouter` 与 `NativeModelGateway`）。它顺手封死了几个极易翻车的暗角：`redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别，以及缺失用量时诚实打标 `usageSource: "missing"`（回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）。核心的 `PRE_COMMIT` / `COMMITTED` 分界判断不到 40 行：
 
 ```ts
 // code-examples/src/gateway/model-gateway.ts (L811–L846)
@@ -129,7 +132,7 @@
 网关把错误分为可路由故障与不可路由故障（配套分类函数见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `classifyModelError`）：
 - **`400 invalid_request`**：绝不重试；若是签名或 `thought_signature` 报错，立刻告警排查网关自身是否误改了请求体。
 - **`401 / 403 / 404`**：摘除对应 `(Key, 模型)` 组合，不在同一把 Key 上重试。
-- **硬预算/额度耗尽（HTTP `400` 或 `429`，视供应商与计费层而定）**：例如部分供应商在余额不足或触发个人/组织月度消费上限时会返回 HTTP `400`（如 Anthropic 文档中的余额/限额类 `invalid_request_error`），也有上游或代理返回不带 `retry-after` 的 `429 enforced_spend_limit_reached` / `insufficient_quota`。网关绝不能只盯 HTTP 状态码，必须**先解析错误体 `code` 与 `message` 再看 `retry-after`**——一旦识别为硬额度耗尽，**立刻停止重试并摘除该 Key 至周期重置**，防止 SDK 默认退避死循环；普通速率型 429 则按 `retry-after` 与限流余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
+- **硬预算/额度耗尽（可能是 HTTP `400` 或 `429`，别光看状态码）**：余额不足或撞上月度消费上限时，有的厂商直接返 `400`（如 Anthropic 文档中的余额类 `invalid_request_error`），有的返不带 `retry-after` 的 `429 enforced_spend_limit_reached` / `insufficient_quota`。网关必须**先读错误体 `code` 和 `message`，再看 `retry-after`**——确认是钱包见底，立刻摘掉这把 Key 直到周期重置，别让 SDK 傻傻地指数退避撞墙；普通的速率型 `429` 才按 `retry-after` 和余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
 - **模型拒答 / 内容过滤**：属于安全策略结果而非网络故障，**禁止借容灾自动切去别家模型绕过安全边界**。
 - **负载隔离与优先级准入**：将交互主会话（P0）、Subagent（P1）、后台任务（P2）与批量评测（P3）隔离开——尤其是评测流量突发极易触发厂商的 Ramp Limit 限流，绝不能与线上主业务共用同一个 Key 池。
 
@@ -148,9 +151,16 @@
 | **3 档：高可用集群网关** | **LiteLLM** [8]（Python）、**Bifrost** [15]（Go）、**New API**（集群模式）、**Portkey** [16]（TS）、**Agent Router**（原 Envoy AI Gateway，AAIF）[17]、**agentgateway**（Rust，AAIF）[18] | 对外多租户高并发生产：外置 Redis 共享亲和与限流、多副本无状态扩缩、财务级幂等账本与 OTel 追踪 | 按真实多轮 Agent 流量做同机压测，逐项校验原生透传保真度（例如核对亲和 TTL 是否对齐 1h 缓存、非标准头是否透传） |
 | **4 档：云边托管网关** | **Cloudflare AI Gateway** [19]、**OpenRouter** [20]、**Amazon Bedrock Gateway**（2026-12 受限预览）[21] | 零运维快速接入、边缘聚合与多厂商统一采购 | 核查第三方数据链路与 ZDR 严格度（如 OpenRouter 需在账号层设为 ZDR-only [20]），并留意部分动态路由仅支持 Chat Completions 导致原生 Messages 报错 [19] |
 
-> **稀缺一线视角：为什么 `yetone/magpie` 这类轻量单机代理的设计值得中小团队拆解**
+> **稀缺一线视角：为什么 `yetone/magpie` 这类轻量单机代理值得中小团队拆解**
 >
-> 绝大多数架构教材要么只讲「直连官方 SDK」，要么一上来就画「Envoy + Redis + K8s + Kafka」大厂集群，唯独漏掉了 90% 开发者和中小团队每天面对的中间地带。`yetone/magpie` [1] 的工程价值恰恰在于把四件接地气的痛点压进了单个 Go 二进制/无头容器里：① **零外置基础设施的 `gateway-key` 虚拟 Key 限额**，让 5–30 人小队无需部署整套计费微服务就能按人封顶月预算；② **客户端配置自动接管与出网前 PII 隐私脱敏**，在请求离开内网前把内网 IP、邮箱与密钥模式替换掉；③ **Pace 流量平滑与退避节奏控制**（个人自用或官方 API 限流池下，把突发并发拉平到平稳速率，减少无谓 429 抖动）；④ **Intent 轻量意图分流**的正面与反面教训——它非常适合“单轮问答/摘要”降本，但在长程 Coding 会话中途切模会直接击穿前缀缓存与推理态。把「软件层面的轻量代理设计」与「凭证层面的官方 Key / 团队计划合规红线」严格拆开，中小团队既能拿走这些稀缺的工程巧思，又能稳稳守住合规与数据安全底线。
+> 市面上的架构书大多两极分化：要么教你「直接 `npm install` 官方 SDK」，要么一上来就画「Envoy + Redis + K8s + Kafka」大厂全家桶，偏偏漏掉了九成中小团队和重度开发者每天身处的中间地带。`yetone/magpie` [1] 的巧思，是把四件很接地气的痛点压进了单个 Go 二进制 / 无头容器里：
+>
+> - **零外置数据库的 `gateway-key` 限额**：5–30 人的小团队不用先搭一套计费微服务，直接按人封顶月度预算；
+> - **配置自动接管与出网前 PII 脱敏**：请求离开内网前，先把内网 IP、邮箱和密钥模式洗一遍；
+> - **Pace 流量平滑**：在个人自用或官方 API 限流池下把尖峰并发拉平，少吃无谓的 `429` 抖动；
+> - **Intent 轻量意图分流的双面镜**：单轮问答/摘要用它降本很香，但在长程 Coding 会话半路切模型会直接击穿前缀缓存和推理态。
+>
+> 把「软件层的轻量代理设计」和「凭证层的官方 Key / 团队计划合规红线」切清楚，中小团队就能把巧思拿走、把风险挡在门外。
 
 > **给中小团队算一笔“伪省钱”实账（供应链红线）**：市面上不少非官方超低价“黑盒中转站”或灰色拼车号池牌面单价看似打五折，但实战中常因强转格式丢掉 `cache_control`、暗中偷换弱模型导致 Agent 返工多跑数轮、或半夜封号触发 403 打断任务——按**每成功任务总成本（TCO）**算下来往往更贵，同时把全部企业源码与密钥明文交给不可信第三方（呼应第 9 章供应链威胁模型）。本书所有网关方案均严格建立在**官方 API、云厂商授权端点（Bedrock / Vertex / Azure）与自托管合规推理**之上。
 

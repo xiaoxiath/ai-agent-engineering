@@ -3,7 +3,7 @@
   "version": "2.2.0",
   "private": true,
   "type": "module",
-  "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (v2.1).",
+  "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (v2.2).",
   "engines": {
     "node": ">=22.0.0"
   },

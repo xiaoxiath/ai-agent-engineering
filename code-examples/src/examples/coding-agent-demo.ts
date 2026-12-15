@@ -1,5 +1,5 @@
 /**
- * End-to-End Case Study 1: Minimal Coding Agent with Integrated Policy, Persistence & Eval (Ch14).
+ * End-to-End Case Study 1: Minimal Coding Agent with Integrated Policy, Persistence & Eval (Ch15).
  *
  * Demonstrates how Chapters 1–13 compose as ONE cohesive harness:
  * 1. Builds a KV-cache-stable prefix incorporating repository `AGENTS.md` (Ch03/Ch04).

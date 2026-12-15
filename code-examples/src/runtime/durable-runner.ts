@@ -1,5 +1,5 @@
 /**
- * Durable Execution Primitives: Atomic Checkpoint Store & Cross-Session Idempotency Ledger (Ch08 & Ch15).
+ * Durable Execution Primitives: Atomic Checkpoint Store & Cross-Session Idempotency Ledger (Ch08 & Ch16).
  *
  * Delivery semantics (precise distributed-systems contract):
  * - Deduplicates across sessions and concurrent instances within an injective `(tenantId, idempotencyKey)`

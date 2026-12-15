@@ -2,7 +2,11 @@
 
 刚在代码仓库里尝到甜头的团队，往往会信心十足地把同一套 Agent 架构直接搬进网页采购或售后客服系统——结果第一周就撞上两堵南墙：一边是 Browser Agent 打开外部供应商页面时，被藏在商品评论区的一段隐蔽指令拐跑，顺手把公司内网草稿粘贴进了第三方表单；另一边是退款 Agent 遇到支付网关超时重试，因为缺少审批拦截与幂等保护，对着同一笔 `$180` 订单连退了两次款。
 
-走出 IDE 之后，现实世界不再有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能撤回已经划出的真金白银或已经泄出的客户隐私。浏览器页面充满异步动态 DOM、弹窗劫持与不可信第三方内容，企业交易系统面对的是严苛的业务合规与不可逆资金副作用。先明确本章的工程边界：**§16.1（Browser 与 Computer-Use Agent）为架构与安全防御蓝图**（重点剖析视觉接地、DOM 快照陈旧性、人机交接与浏览器网络出口隔离，共享浏览器共驾的 `epoch`/`draining` 状态机已在[第 14 章](ch14-agent-interaction-engineering.md)实现并验证，本章不单独附带真实浏览器驱动代码）；**§16.2–§16.3 及配套代码 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 则完整实现企业级交易型退款工作流的端到端闭环**——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等副作用日志与 AG-UI 流式协议装配到一起，并在 §16.4 给出四阶段渐进上线路线图。
+走出 IDE 之后，现实世界既没有 `tsc` 和单元测试替你兜底，也没有 `git revert` 能把划出去的真金白银和漏出去的客户隐私撤回来。浏览器里满是异步跳动的 DOM 和不可信第三方内容，企业交易系统更容不得半点合规差池。
+
+先划清本章的工程范围：
+- **§16.1（Browser 与 Computer-Use Agent）**：架构与安全防御蓝图——重点拆解视觉接地、DOM 快照过期、人机交接与浏览器出口隔离（共享浏览器共驾的 `epoch`/`draining` 状态机已在[第 14 章](ch14-agent-interaction-engineering.md)实现并验证，本章不另附真实浏览器驱动代码）。
+- **§16.2–§16.4 及配套 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts)**：端到端企业级退款 Agent 完整闭环——把策略引擎、原子检查点、强绑定一次性审批、跨实例幂等账本与 AG-UI 流式协议真正拧成一股绳，并给出四阶段渐进上线路径。
 
 ---
 
@@ -14,8 +18,9 @@
 
 工程上，让 Agent 看懂并操作界面分化出两条核心技术路径，以及两者的混合形态：
 
-1. **路径 A：结构化无障碍树 / DOM 快照（MCP 与 CLI 落盘双形态）**（代表方案：Microsoft `playwright-mcp` [1]、Vercel Labs `agent-browser` [25]、Microsoft `playwright-cli` [26]）
-   浏览器为了支持读屏软件，本身就维护着一棵语义清晰的**无障碍树（Accessibility Tree）**——它天然剔除了绝大多数装饰性样式和冗余 `<div>` 嵌套，只暴露交互元素的角色（如 `button`、`textbox`、`link`）、可访问名称、当前状态与节点引用（ref）。`playwright-mcp` 通过 MCP 工具直接向模型返回结构化无障碍树快照，无需在每一步发送高清像素截屏，也不依赖容易随分辨率或缩放漂移的屏幕坐标 [1]；而在编码 Agent 场景下，2026 年迅速走红的 **CLI + 落盘快照**路线（如 Vercel `agent-browser` [25] 与微软推出的 `playwright-cli` [26]）更进一步——通过轻量 Bash 命令操作浏览器并将无障碍快照和页面元数据落盘，避免把几十个 MCP 工具 Schema 与多轮整页 DOM 灌进对话历史（呼应第 4 章 §4.2 对比）。更前瞻的方向则是 **Chrome WebMCP** [27]：由网页自身通过浏览器原生接口声明结构化工具，让页面内 Agent 直接调用标准动作而非反复解析易变的 DOM。无论走 MCP 还是 CLI，只要依赖快照就必须警惕**快照陈旧性（Snapshot Staleness）**：现代单页应用随时可能因异步请求、弹窗弹出或列表重排触发 DOM Reflow，导致上一轮快照里的元素 ref 失效甚至静默错位到另一个按钮；生产架构在执行高风险 `click` / `submit` 前必须重新抓取快照并核验元素角色与文本语义，且凡涉及下单、支付或不可逆提交，一律先暂停交由人类确认后再执行（架构推断）。
+1. **路径 A：结构化无障碍树 / DOM 快照（MCP 与 CLI 落盘双形态）**（代表：Microsoft `playwright-mcp` [1]、Vercel Labs `agent-browser` [25]、Microsoft `playwright-cli` [26]）
+   浏览器为了服务读屏软件，天然维护着一棵干净的**无障碍树（Accessibility Tree）**——它自动滤掉满屏装饰样式和套娃 `<div>`，只留下控件角色（`button`、`textbox`、`link`）、名称、状态和引用 ID。`playwright-mcp` 通过 MCP 直接喂给模型这份语义快照，省去了每步发高清截图的开销，也不怕窗口缩放把坐标弄偏 [1]；2026 年在编码场景走红的 **CLI + 落盘快照**路线（Vercel `agent-browser` [25]、微软 `playwright-cli` [26]）更狠——直接用轻量 Bash 命令操刀、把快照写到磁盘按需查阅，免得把几十个 MCP Schema 和整页 DOM 全灌进对话历史（呼应第 4 章 §4.2）；更前瞻的 **Chrome WebMCP** [27] 则干脆让网页自己声明标准动作，不再逼 Agent 猜 DOM。
+   不过只要吃快照，就得防住头号杀手——**快照陈旧性（Snapshot Staleness）**：单页应用随时会因为异步弹窗或列表重排触发 DOM Reflow，上一秒还是「取消」的按钮 ID，下一秒可能悄悄漂成了「确认付款」。高风险 `click` / `submit` 前必须重新抓快照复核控件语义，涉及下单和支付一律停下来交人拍板（架构推断）。
 2. **路径 B：纯像素视觉截屏 + 坐标操作（Computer-Use）**
    直接把当前桌面或窗口画面喂给多模态模型，由模型预测 `(x, y)` 点击坐标与键盘输入序列。它不挑底层技术栈，能跨浏览器、本地电子表格、老旧 ERP 桌面客户端与远程虚拟桌面完成端到端交互。但代价同样明显：多轮高分辨率图像迅速推高输入 Token 成本与推理延迟，密集表单或滚动页面上的坐标回归容易点偏，而且页面上伪装成系统弹窗的视觉文本也会直接污染模型判断。
 3. **混合接地与结构化视觉增强（研究证据 + 架构推断）**
@@ -60,7 +65,11 @@ AgentDojo（Debenedetti et al., 2024）通过 97 个真实工具交互任务与�
 
 ![图 16-1：Browser / Computer-Use Agent 双通道感知与出口代理隔离蓝图](../../assets/diagrams/ch16-browser-agent-blueprint.svg)
 
-控制面的工具级防线由与企业业务 Agent 共享的 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（第 9 章已逐行剖析）实现。其 `preToolUse` 钩子按固定优先级执行四层确定性裁决：① **硬拒名单（`deniedTools`）最高优先**且不可被任何审批覆盖；② **未注册工具默认 Fail-Closed 拒绝**；③ **致命三要素外发阻断排在普通审批放行之前**，对 `sideEffect: "external_network"` 工具调用 `detectLethalTrifectaExposure` 同时核查实时消息与压缩摘要中的 `compactedToolNames` / `taintedPrivateData`（防止上下文压缩「洗白」污点），除非凭证显式携带 `allowTaintedOutbound: true`；④ **所有 `irreversible` 或未声明 `sideEffect` 的工具默认进入 `ask_human`**，仅凭绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的一次性 `ApprovalGrant`（且只在执行阶段 `phase !== "precheck"` 原子消费，避免多工具批次预检误消耗）才可放行。
+控制面的工具级防线直接复用第 9 章逐行剖析过的 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)，由 `preToolUse` 按固定顺序落下四道铁闸：
+- **第一闸：硬拒名单（`deniedTools`）最高优先**，哪怕拿着审批凭证也绝不放行；
+- **第二闸：未注册工具默认 Fail-Closed 拒绝**，不认识的一律免谈；
+- **第三闸：致命三要素外发阻断（排在普通审批放行之前）**，遇到 `sideEffect: "external_network"` 工具时，调用 `detectLethalTrifectaExposure` 同时扫描实时消息与压缩摘要的 `compactedToolNames` / `taintedPrivateData`（防止上下文压缩把污点「洗白」），除非凭证显式写了 `allowTaintedOutbound: true`；
+- **第四闸：高危必批 + 单次原子核销**，凡是 `irreversible` 或未声明 `sideEffect` 的工具默认进 `ask_human`，只认绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的一次性 `ApprovalGrant`，而且只在真正执行阶段（`phase !== "precheck"`）原子核销，绝不在多工具预检时误消费。
 
 ---
 

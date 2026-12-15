@@ -4,7 +4,7 @@
  *
  * Outputs `site-dist/` (guarded by `.aae-site-build` marker and atomic staging swap) with:
  *   - Landing page (`index.html`) with live build-time stats & 3-layer SVG visual
- *   - 20 clean routes (`preface/`, `ch01/`..`ch15/`, `appendix-a/`..`appendix-d/`) + `404.html`
+ *   - 21 clean routes (`preface/`, `ch01/`..`ch16/`, `appendix-a/`..`appendix-d/`) + `en/` + `labs/` + `404.html`
  *   - Zero-FOUC Light / Dark mode toggle (head-initialized)
  *   - Responsive mobile topbar + drawer + right sticky scroll-spy outline
  *   - Section-level full-text search (`Cmd/Ctrl + K` or `/`) preserving `_` identifiers,
@@ -711,7 +711,7 @@ const SITE_JS = `
     });
   }
 
-  // Click-to-zoom SVG Lightbox for all 42 inline vector diagrams
+  // Click-to-zoom SVG Lightbox for all 45 inline vector diagrams
   var lightbox = null;
   function closeLightbox() {
     if (lightbox) lightbox.classList.remove("open");

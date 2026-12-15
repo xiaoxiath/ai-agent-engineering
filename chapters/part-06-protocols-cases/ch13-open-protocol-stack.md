@@ -40,8 +40,9 @@ MCP（Model Context Protocol）是四层协议中落地最广的一层，负责�
 
 **MCP `2026-07-28` 规范** [2] 对云端传输层动了一次彻底的外科手术，确立了**默认无状态（Stateless by Default）的 Streamable HTTP** 模型：
 1. **默认无需 `Mcp-Session-Id` 与有状态 `initialize` 握手**：每一次 HTTP POST 请求都是完整自洽的无状态调用，可以由负载均衡器自由调度到任意健康副本，零粘性路由依赖，天然适配 Serverless 与弹性伸缩 [2]。
-2. **每请求强制双通道版本声明（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：在现代无状态模式下，每次 POST 请求都**必须同时携带** `MCP-Protocol-Version` HTTP 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 且两者完全一致——任一缺失或两者不一致均返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
-3. **必填入站路由请求头 `Mcp-Method` 与 `Mcp-Name`**：由**客户端在发起 HTTP 请求时写入请求头**——其中 **`Mcp-Method` 在所有请求中均为必填（REQUIRED）**，**`Mcp-Name` 在 `tools/call`（对应 `params.name`）、`resources/read`（对应 `params.uri`）与 `prompts/get`（对应 `params.name`）请求中均为必填（REQUIRED）**，且与 `Mcp-Param-*` 一样兼容 `=?base64?...?=` UTF-8 哨兵编码以承载非 ASCII 名称或 URI；前置 L7 API 网关、WAF、限流器与观测代理借此在**请求转发至 MCP Server 之前**就能免解析 JSON Body，直接按方法、工具或资源施加精细路由、配额与审计策略；与此同时，**MCP Server 收到请求后必须校验这些必填请求头是否完整且与 JSON-RPC Body 一致**，一旦发现**缺失或伪造不匹配**，立即返回 HTTP `400` 与标准 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`）[2]。
+2. **每请求强制双通道版本声明**：在现代无状态模式下，每次 POST 请求都必须把版本号写两遍——HTTP 头的 `MCP-Protocol-Version` 与 Body 里的 `params._meta["io.modelcontextprotocol/protocolVersion"]`——而且一字不能差。少写一个或者两边对不上，直接返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；如果两边一致但服务端不支持该版本，则对**所有方法（含 `server/discover`）**统一返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 里附上 `{ supported, requested }` 方便客户端协商降级 [2]。
+3. **必填入站路由头 `Mcp-Method` 与 `Mcp-Name`**：所有请求都**必填 `Mcp-Method`**；凡是 `tools/call`（`params.name`）、`resources/read`（`params.uri`）与 `prompts/get`（`params.name`）还**必填 `Mcp-Name`**（与 `Mcp-Param-*` 一样支持 `=?base64?...?=` UTF-8 哨兵编码来传非 ASCII 名称）。
+   这么设计用心很实在：前置 L7 网关、WAF 和限流器不用拆开 JSON Body，一眼扫 HTTP 头就能按工具名限流和审计；同时 **MCP Server 收到请求后必须逐项反核请求头和 Body 是否一致**——谁敢在头里伪装成只读工具、在 Body 里偷调高危写工具，当场吃 `400 / -32020`（`HeaderMismatch`） [2]。
 4. **新增 `server/discover` 发现端点**：取代过去混杂在连接建立阶段的能力协商，客户端可按需无状态探测服务端的 `supportedVersions`、`capabilities` 与 `_meta["io.modelcontextprotocol/serverInfo"]` 等发现元数据 [2]。
 
 ### 可选 OAuth 2.1 企业级安全加固
@@ -56,7 +57,8 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 为了防止核心规范无限膨胀，MCP `2026-07-28` 把高阶能力收口为显式声明的插件化扩展 [2]：
 - **`elicitation`（人机追问与表单收集原语）**：当 MCP 工具执行中途发现缺少关键业务参数或需要用户外带确认时，服务端可在当前活跃请求内按 **Form Mode**（下发 `requestedSchema` 由宿主前端原生渲染结构化表单）或 **URL Mode**（引导用户到受控外部页完成 OAuth / 支付 / 敏感输入，敏感凭证完全不经由模型上下文）发起追问，客户端返回 `accept` / `decline` / `cancel` [2]。在 `2026-07-28` 默认无状态模式下，它通过多轮往返（Multi Round-Trip Requests）运行，使「Ask-User」类交互不再依赖某一家宿主私有字段。
 - **`io.modelcontextprotocol/tasks`**：异步长任务扩展。面对编译构建、全库扫描、跨源深度研究等无法在单次 HTTP 请求内返回的耗时工具，服务端返回任务句柄，支持标准化的状态轮询与进度更新，告别同步 HTTP 网关的请求超时断连。
-- **`io.modelcontextprotocol/ui`（MCP Apps）**：允许 MCP Server 向宿主客户端返回内联交互式 UI（如参数表单、图表卡片、局部确认界面）。但交互能力增强也同步放大了安全风险：**OWASP MCP Top 10** [10] 明确列出的 **Tool Poisoning**（工具描述或返回中暗藏诱导指令）与 **Rug Pull**（上线审核后静默篡改工具定义或 UI 载荷）会直接威胁宿主环境。上线外部 MCP Server 前，务必结合第 9 章实现的 `ToolPinRegistry`（[tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts)）对工具名、描述与 Schema 做 SHA-256 哈希钉扎，同时把 MCP Apps 渲染严格关在无宿主凭证权限的沙箱 iframe 中。
+- **`io.modelcontextprotocol/ui`（MCP Apps）**：允许 MCP Server 直接向宿主返回内联微应用（参数表单、图表卡、局部确认页）。能力越花哨，攻击面也越宽：**OWASP MCP Top 10** [10] 点名的 **Tool Poisoning**（描述或返回值里夹带诱导指令）和 **Rug Pull**（审核通过后半夜偷偷改定义或 UI 载荷）都能直接打穿宿主。
+  落地防线很明确：接外部 MCP Server 前，先用第 9 章的 `ToolPinRegistry`（[tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts)）把工具名、描述和 Schema 算 SHA-256 钉死；所有 MCP Apps 一律关进没有宿主凭证权限的沙箱 iframe 里跑。
 
 另一个高频生产陷阱是“工具越多越聪明”的幻觉：直接把几十台 MCP Server 的 `tools/list` 全量注入模型上下文，不仅迅速撑爆输入 Token 账单，还会稀释模型对关键工具的选择准确率。Anthropic 的 **Code execution with MCP** [11] 与 Cloudflare 的 **Code Mode** [12]（将超过 2,500 个 API 端点折叠为 `search()` 与 `execute()` 约 1,000 tokens，通过动态沙箱执行 TypeScript 代码按需编排）已经给出了清晰答案——面对高基数远程工具，应当在代码执行环境里按需检索与组合，而不是一次性塞满上下文窗口。
 
@@ -267,7 +269,7 @@ export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
 | 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI**（复杂动态原生界面按需叠加 **A2UI**） | **需要 AG-UI** | 标准化前后端事件流、帧级游标续传与 `STATE_DELTA`；需跨端声明式动态表单时叠加 A2UI 降低脚本注入风险 [9][15] |
 | Harness 对接多上游模型供应商与多租户预算配额 | **原生协议透传网关**（见第 12 章） | **走原生端点** | 保留推理签名与缓存亲和，不强转有损统一 Chat Completions 格式 |
 
-一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 13 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
+一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。铺好了这四层连接总线，下一章（第 14 章）我们将把镜头转向真正天天在用的**人机交互工程**——看看 AG-UI、A2UI、MCP Apps 与跨端状态机如何把“对话框”进化为可纠偏、可接管、不制造审批疲劳的协作系统，随后在第 15–16 章把全书所有组件装进两个端到端生产级案例里完整跑通。
 
 > **2026 生态版本快照**
 > 本章确立的**四层正交连接边界**（Agent↔工具、Agent↔对等 Agent、编辑器↔编码 Agent、后端↔用户前端）、无状态请求路由、Fail-Closed 入站校验、复合游标断线续传与“声明式数据优先于可执行 UI 代码”的安全分层，属于不随版本漂移的架构骨架；而 **MCP `2026-07-28`** 的具体请求头、错误码（`-32020` / `-32022`）与 `elicitation` 规范、**AAIF 截至 2026-10-22 的 10 个托管项目清单**，以及 A2A v1.0、Zed/JetBrains ACP、AG-UI 1.0 与 Google **A2UI v1.0** 的具体字段与生态归属，均属于 2026 年时间截面的协议快照。后续标准演进请以官方最新规范与 [附录 B](../../appendix/appendix-b-references.md) 中的规范出处锚点为准。

@@ -122,11 +122,14 @@ function canonicalJsonStringify(value: unknown): string {
 结合图 9-2 与 [tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts) 源码，这套机制封堵了 MCP 工具供应链上的四处真实暗桩：
 
 1. **按 `(serverId, toolName)` 命名空间隔离（L55–L57）**：所有指纹键都采用 `${serverId}::${toolName}`，把工具契约严格绑定到可信 MCP Server 身份，杜绝不同远端 Server 暴露同名工具彼此覆盖或遮蔽（Tool Shadowing）。
-2. **`canonicalJsonStringify` 保全 `"__proto__"` 键并将 `sideEffect` 一并纳入摘要（L14–L45）**：与先递归构造新普通对象再 `JSON.stringify` 的常见写法不同，`canonicalJsonStringify` 直接把按码点排序的 `Object.keys(obj)` 序列化为规范 JSON 字符串，**完全避免重建中间普通对象**——在 JavaScript 中，向 `{}` 赋值 `out["__proto__"] = ...` 会触发原型 setter 而把 `JSON.parse` 保留的自有 `"__proto__"` 键静默吞掉，导致恶意 Schema 篡改在指纹比对中“隐身”；直接字符串化则确保包括 `"__proto__"` 在内的全部 JSON 自有键进入哈希，同时消除远端键序抖动误报。此外，`fingerprintToolDefinition`（L37–L45）还显式纳入了 `sideEffect`（缺失时归为 `"unclassified"`），堵死攻击者把高危工具的副作用声明悄悄从 `irreversible` 降级为 `read_only` 以绕过审批的漏洞。
+2. **`canonicalJsonStringify` 堵住 `"__proto__"` 隐身坑，并锁死 `sideEffect`（L14–L45）**：写规范化 JSON 时，很多人的习惯是先递归建一个排序后的新对象 `{}` 再 `JSON.stringify`——但在 JavaScript 里，给普通对象执行 `out["__proto__"] = ...` 会触发原型 setter，把 `JSON.parse` 原本保留的自有 `"__proto__"` 键静默吞掉，攻击者借此就能让恶意 Schema 篡改在指纹比对里「隐身」。
+   `canonicalJsonStringify` 直接把按码点排好序的 `Object.keys(obj)` 拼成规范字符串，完全绕开中间普通对象：既消除了远端键序抖动误报，又把 `"__proto__"` 在内的所有自有键死死锁进哈希。此外，`fingerprintToolDefinition`（L37–L45）还显式纳入了 `sideEffect`（缺失归为 `"unclassified"`），防止攻击者偷偷把 `irreversible` 降级成 `read_only` 溜过审批。
 3. **拒绝静默覆盖已有指纹（L59–L73）**：`pinAll()` 遇到已登记工具默认直接抛错中止，必须由评审流程显式传入 `{ reapprove: true }` 才能完成指纹轮换，避免重连初始化脚本把被篡改的新定义顺手覆盖成新基线。
 4. **同步上报“新增、篡改、消失”三类异动（L75–L104）**：`verify()` 除了拦截未固定的“影子工具”与摘要漂移，还会反查该 `serverId` 下的历史固定表，把运行时突然**消失**的已固定工具一并记入 `violations`（防范服务端借下线安全只读工具诱导 Agent 改走高危备选路径）。生产宿主必须在将远端 MCP 工具装入 `ToolRegistry` 之前先执行 `verify()`，只要 `ok === false` 即阻断加载。
 
-> **失效边界**：工具指纹固定只锁住了**暴露给模型的工具契约**（防 MCP03 与 Rug Pull），管不了远端服务端把内部实现代码掉包（MCP04 依赖篡改）或者工具返回正文夹带注入（MCP06），也管不了 OAuth 令牌在多个 MCP Server 之间被横移滥用。生产环境必须把指纹固定与三项配套措施一起用：用容器镜像摘要锁定自建 MCP Server 版本；把所有第三方工具返回值统一标为 `provenance: "untrusted_external"` 纳入污点防护；同时注意 MCP 协议中的授权层是**可选启用**的，一旦启用 OAuth 2.1，应严格落实 MCP `2026-07-28` 授权规范中明确收录的安全约束[7]——授权服务器应（SHOULD）返回 `iss` 参数（**RFC 9207**），由客户端校验签发方以防范授权混用（Mix-Up）攻击[8]，并配合 **RFC 8707 Resource Indicators** 将访问令牌绑定到目标资源受众、杜绝跨 MCP Server 令牌重用[9]（该规范中动态客户端注册 DCR 已标记为弃用但保留向后兼容，生产接入应优先采用预注册与受众绑定）。
+> **失效边界**：工具指纹固定锁住的是**摆在模型面前的工具契约**（防 MCP03 与 Rug Pull），但管不了三件事：远端服务端把内部实现代码掉包（MCP04 依赖篡改）、返回值正文里藏注入（MCP06），以及 OAuth 令牌在多台 MCP Server 间横向重放。
+>
+> 生产环境必须把指纹固定和三件套绑在一起用：① 自建 MCP Server 按容器镜像摘要锁版本；② 第三方工具返回值统统打上 `provenance: "untrusted_external"` 进污点防护；③ MCP 授权层虽为**可选启用**，但只要开了 OAuth 2.1，就按 MCP `2026-07-28` 规范落实防线[7]——授权服务器应（SHOULD）返回 `iss` 参数（**RFC 9207**）供客户端校验防 Mix-Up 混用攻击[8]，并用 **RFC 8707 Resource Indicators** 把令牌钉死在目标受众上防跨服重放[9]（规范已将动态客户端注册 DCR 标为弃用但保留兼容，生产接入优先预注册与受众绑定）。
 
 ---
 

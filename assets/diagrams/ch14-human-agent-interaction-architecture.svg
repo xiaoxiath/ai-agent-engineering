@@ -63,31 +63,31 @@
 <text x="56" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 注意力收件箱分诊</text>
 <text x="56" y="361" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 通知去重/前台静音</text>
 <text x="56" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 标题隐私白名单</text>
-<text x="56" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#6366F1">attention-and-artifact</text>
+<text x="56" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.2" fill="#6366F1">projectRunStatus / Inbox</text>
 
 <rect x="206" y="284" width="156" height="126" rx="9" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.2" filter="url(#card-shadow)" />
 <text x="218" y="305" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#3730A3">2. Request 实体</text>
 <text x="218" y="325" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 严分 4 类阻塞请求</text>
-<text x="218" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• responseCapability</text>
-<text x="218" y="361" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 跨端单胜者原子裁决</text>
-<text x="218" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 区分已答/已投/已执</text>
-<text x="218" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#6366F1">interaction-controller</text>
+<text x="218" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 单胜者原子裁决/四态</text>
+<text x="218" y="361" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• revokeCapability 撤权</text>
+<text x="218" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 执行 Hook 硬拦截</text>
+<text x="218" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#6366F1">InteractionRequestStore</text>
 
 <rect x="374" y="284" width="150" height="126" rx="9" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.2" filter="url(#card-shadow)" />
 <text x="386" y="305" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#3730A3">3. Artifact 产物</text>
 <text x="386" y="325" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• Turn Diff / Plan</text>
 <text x="386" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 行级/选区评论锚点</text>
 <text x="386" y="361" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• baseRevision 防覆盖</text>
-<text x="386" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 截断诚实提示/Undo</text>
+<text x="386" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 单调版本防 ABA Undo</text>
 <text x="386" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#6366F1">VersionedArtifactStore</text>
 
 <rect x="536" y="284" width="150" height="126" rx="9" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.2" filter="url(#card-shadow)" />
 <text x="548" y="305" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#3730A3">4. Steering 队列</text>
-<text x="548" y="325" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• steer vs interrupt</text>
-<text x="548" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• revokeCapability</text>
+<text x="548" y="325" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• steer vs follow_up</text>
+<text x="548" y="343" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• commandId 指纹去重</text>
 <text x="548" y="361" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 消费前可看可编辑</text>
 <text x="548" y="379" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#334155">• 冲突时保留用户草稿</text>
-<text x="548" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.5" fill="#6366F1">InteractionCommandQueue</text>
+<text x="548" y="397" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="10.2" fill="#6366F1">InteractionCommandQueue</text>
 
 <rect x="698" y="284" width="146" height="126" rx="9" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.2" filter="url(#card-shadow)" />
 <text x="710" y="305" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="12" font-weight="700" fill="#3730A3">5. Control Lease</text>
@@ -108,7 +108,7 @@
 <rect x="28" y="466" width="832" height="82" rx="12" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4" />
 <text x="46" y="489" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="13" font-weight="700" fill="#064E3B">Deterministic Harness（单会话确定性执行壳 · 不感知前端像素，严守协议与安全不变量）</text>
 <text x="46" y="513" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11.2" fill="#065F46">• 批边界注入 Steer + 零孤儿配对  • 校验 Policy/撤权/Epoch  • App 回写打 untrusted 污点  • 无 UI 强制 Fail-Closed</text>
-<text x="46" y="534" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#047857">复用模块：agent-loop.ts · steering-queue.ts · policy-engine.ts · ui-intent.ts（TUI / RPC / Headless 统一语义）</text>
+<text x="46" y="534" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="11" fill="#047857">复用模块：agent-loop.ts · policy-engine.ts · createInteractionExecutionHook · ui-intent.ts（TUI / RPC / Headless）</text>
 
 <!-- Layer 4: Model Core -->
 <rect x="28" y="566" width="832" height="66" rx="12" fill="#F8FAFC" stroke="#64748B" stroke-width="1.3" />

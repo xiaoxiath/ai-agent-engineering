@@ -166,11 +166,11 @@ export function renderInteractiveLabsBody() {
       <svg id="svg-pass" class="lab-chart" viewBox="0 0 300 170" aria-label="pass@k 与 pass^k 衰减曲线"></svg>
     </div>
     <div class="lab-card">
-      <h3>Harness 结构化轨迹回放器（Ch02 / Ch14 / Ch15）</h3>
+      <h3>Harness 结构化轨迹回放器（Ch02 / Ch15 / Ch16）</h3>
       <div class="trace-controls">
         <select id="trace-scenario" style="max-width:260px">
-          <option value="coding">Ch14：Coding Agent 修 Bug + 循环外独立验真</option>
-          <option value="refund">Ch15：企业退款 HITL 暂停 + 强绑定审批恢复</option>
+          <option value="coding">Ch15：Coding Agent 修 Bug + 循环外独立验真</option>
+          <option value="refund">Ch16：企业退款 HITL 暂停 + 强绑定审批恢复</option>
           <option value="guard">Ch02：截断写工具拒执行 + 死循环配对熔断</option>
         </select>
         <button id="btn-prev" class="trace-btn" type="button">← 上一步</button>

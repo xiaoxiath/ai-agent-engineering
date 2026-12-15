@@ -1,10 +1,13 @@
 import { pathToFileURL } from "node:url";
+import { composeHooks } from "../core/hooks.js";
+import { createPolicyHook } from "../security/policy-engine.js";
 import {
   AttentionInbox,
   evaluateAttention,
   VersionedArtifactStore,
 } from "../interaction/attention-and-artifact.js";
 import {
+  createInteractionExecutionHook,
   InteractionCommandQueue,
   InteractionRequestStore,
 } from "../interaction/interaction-controller.js";
@@ -19,8 +22,9 @@ export interface InteractionDemoSummary {
   readonly mobileApprovalAccepted: boolean;
   readonly desktopStaleApprovalReason: string;
   readonly irreversibleAlwaysBlocked: boolean;
-  readonly questionMintedGrant: boolean;
-  readonly staleBrowserClickBlocked: boolean;
+  readonly questionExecutableAsGrant: boolean;
+  readonly revokedToolBlockedAtExecution: boolean;
+  readonly staleEpochAgentClickBlocked: boolean;
   readonly postReleaseDomRefVersion: number;
   readonly secretLeakedInEvents: boolean;
   readonly canvasConflictDetected: boolean;
@@ -108,17 +112,68 @@ export async function runInteractionEngineeringDemo(): Promise<InteractionDemoSu
   store.recordDeliveryOutcome(approval.id, true, now + 500);
   const finalApproval = store.markExecuted(approval.id, now + 600, "TX-9042");
 
-  // 3. Shared browser control lease: human takeover invalidates stale queued click
+  // 2b. Immediate capability revocation wired directly into preToolUse execution path
+  const revocableApproval = store.createApproval({
+    id: "req-ap-revoke",
+    sessionId,
+    runId,
+    title: "Write production config",
+    callId: "call-cfg-1",
+    toolName: "write_config",
+    arguments: { key: "timeout_ms", value: 3000 },
+    expectedStateHash: "cfg-v1",
+    irreversible: false,
+    responseCapability: "live",
+    now: now + 610,
+    ttlMs: 600_000,
+  });
+  const revocableRes = store.approve({
+    commandId: "cmd-ap-cfg",
+    requestId: revocableApproval.id,
+    scope: "once",
+    expectedArgsHash: revocableApproval.argsHash,
+    liveStateHash: "cfg-v1",
+    trustedActorId: "keith@desktop",
+    now: now + 620,
+  });
+  store.recordDeliveryOutcome(revocableApproval.id, true, now + 630);
+  store.revokeCapability(sessionId, "write_config", "stop editing prod config", now + 640);
+  const executionHook = composeHooks(
+    createInteractionExecutionHook(store, { now: () => now + 650 }),
+    createPolicyHook({
+      toolDefinitions: [
+        {
+          name: "write_config",
+          description: "Write config",
+          sideEffect: "write_local",
+          parameters: { type: "object", properties: {} },
+        },
+      ],
+      approvalGrants: revocableRes.grant ? [revocableRes.grant] : [],
+      now: () => now + 650,
+    })
+  );
+  const revokeDecision = await executionHook.preToolUse!({
+    sessionId,
+    step: 1,
+    toolCall: { id: "call-cfg-1", name: "write_config", arguments: { key: "timeout_ms", value: 3000 } },
+    messages: [],
+    phase: "execute",
+  });
+  const revokedToolBlockedAtExecution = revokeDecision.action === "deny";
+
+  // 3. Shared browser control lease: release back to agent bumps epoch & domRefVersion;
+  //    test stale epoch WITH matching actor ("agent") & current domRefVersion so epoch itself blocks it.
   const browser = new SharedResourceControl("preview-tab-1");
   const agentLease = browser.captureAgentLease();
   await browser.take("human");
-  let staleBrowserClickBlocked = false;
-  try {
-    await browser.runGuarded("agent", agentLease.epoch, async () => "clicked", agentLease.domRefVersion);
-  } catch (err) {
-    staleBrowserClickBlocked = err instanceof StaleControlEpochError;
-  }
   const afterRelease = await browser.releaseToAgent();
+  let staleEpochAgentClickBlocked = false;
+  try {
+    await browser.runGuarded("agent", agentLease.epoch, async () => "clicked", afterRelease.domRefVersion);
+  } catch (err) {
+    staleEpochAgentClickBlocked = err instanceof StaleControlEpochError;
+  }
 
   // 4. Out-of-band SecretRef: secret never leaks into fact events
   const secretValue = "SUPER_SECRET_2FA_TOKEN_9981";
@@ -140,7 +195,7 @@ export async function runInteractionEngineeringDemo(): Promise<InteractionDemoSu
     now: now + 750,
   });
   if (secRes.secretRef) {
-    store.consumeSecretRef(secRes.secretRef, sessionId, now + 800);
+    store.consumeSecretRef(secRes.secretRef, sessionId, "req-sec-1", now + 800);
   }
   const serializedEvents = JSON.stringify(store.getEvents());
   const secretLeakedInEvents = serializedEvents.includes(secretValue);
@@ -194,8 +249,9 @@ export async function runInteractionEngineeringDemo(): Promise<InteractionDemoSu
     mobileApprovalAccepted: mobileRes.receipt.accepted && mobileRes.grant !== undefined,
     desktopStaleApprovalReason: desktopRace.receipt.reason ?? "",
     irreversibleAlwaysBlocked: !alwaysAttempt.receipt.accepted,
-    questionMintedGrant: qRes.grant !== undefined,
-    staleBrowserClickBlocked,
+    questionExecutableAsGrant: store.canExecuteApprovedGrant(qRes.request?.id ?? "req-q1", now + 150),
+    revokedToolBlockedAtExecution,
+    staleEpochAgentClickBlocked,
     postReleaseDomRefVersion: afterRelease.domRefVersion,
     secretLeakedInEvents,
     canvasConflictDetected: !staleProposal.ok && staleProposal.reason === "revision_conflict",

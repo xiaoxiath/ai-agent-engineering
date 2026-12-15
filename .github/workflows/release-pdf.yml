@@ -24,10 +24,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install Noto CJK fonts, poppler-utils & Ghostscript (reuse preinstalled Chrome if available)
+      - name: Install Noto CJK fonts, poppler-utils & libxml2-utils (reuse preinstalled Chrome if available)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-cjk poppler-utils ghostscript libxml2-utils >/dev/null
+          sudo apt-get install -y -qq fonts-noto-cjk poppler-utils libxml2-utils >/dev/null
           if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
             sudo apt-get install -y -qq chromium >/dev/null || sudo apt-get install -y -qq chromium-browser >/dev/null
           fi
@@ -48,12 +48,6 @@ jobs:
           BITMAPS=$(pdfimages -list dist/ai-agent-engineering-v2.pdf | tail -n +3 | wc -l | tr -d ' ')
           echo "Embedded bitmap count: $BITMAPS"
           test "$BITMAPS" -eq 0
-          # Deduplicate embedded CID font subsets via Ghostscript while preserving pure vector paths & bookmarks
-          gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.5 -dPDFSETTINGS=/prepress \
-            -dEmbedAllFonts=true -dSubsetFonts=true -dCompressFonts=true \
-            -dNOPAUSE -dQUIET -dBATCH \
-            -sOutputFile=dist/ai-agent-engineering-v2-opt.pdf dist/ai-agent-engineering-v2.pdf
-          mv dist/ai-agent-engineering-v2-opt.pdf dist/ai-agent-engineering-v2.pdf
           ls -lh dist/ai-agent-engineering-v2.pdf dist/ai-agent-engineering-v2.html
           sha256sum dist/ai-agent-engineering-v2.pdf dist/ai-agent-engineering-v2.html > dist/SHA256SUMS.txt
 

@@ -2,9 +2,9 @@ import type { ResourceControlState, ResourceOwner } from "./contracts.js";
 
 export class StaleControlEpochError extends Error {
   readonly code = "STALE_EPOCH";
-  constructor(resourceId: string, expectedEpoch: number, currentEpoch: number, owner: ResourceOwner) {
+  constructor(resourceId: string, expectedEpoch: number, currentEpoch: number, owner: ResourceOwner, detail?: string) {
     super(
-      `Action on "${resourceId}" rejected: stale epoch ${expectedEpoch} (current epoch ${currentEpoch}, owner=${owner})`
+      `Action on "${resourceId}" rejected: stale epoch ${expectedEpoch} (current epoch ${currentEpoch}, owner=${owner}${detail ? `, ${detail}` : ""})`
     );
     this.name = "StaleControlEpochError";
   }
@@ -12,17 +12,26 @@ export class StaleControlEpochError extends Error {
 
 /**
  * Shared human-agent resource lease (e.g., live browser tab or desktop viewport).
- * Mirrors T3 Code's SessionControl pattern:
- *   1. Ownership transfer immediately increments monotonic `epoch` and invalidates queued stale actions.
- *   2. In-flight actions are drained (`phase: "draining"`) before the new owner runs.
- *   3. Releasing control increments `domRefVersion` so the agent MUST re-observe before clicking again.
+ * Inspired by T3 Code's `SessionControl` (`owner` + monotonic `generation`), extended by this
+ * book with an explicit `phase: "draining"` barrier and `domRefVersion` invalidation:
+ *   1. Handoffs enter `draining` and bump `epoch` synchronously on invocation, serializing
+ *      overlapping handoffs in strict FIFO order without allowing races.
+ *   2. While `draining` is true, NO new action (old OR new owner) can start until `inFlight === 0`.
+ *   3. Every transition back to `"agent"` increments `domRefVersion`, and agent actions MUST pass
+ *      a matching integer `expectedDomRefVersion` so pre-takeover DOM references can never execute.
  */
 export class SharedResourceControl {
   private owner: ResourceOwner = "agent";
   private epoch = 1;
   private domRefVersion = 1;
   private inFlight = 0;
-  private drainWaiters: Array<() => void> = [];
+  private draining = false;
+  private activeDrainTarget: Exclude<ResourceOwner, "unclaimed"> | null = null;
+  private activeDrainResolve: ((state: ResourceControlState) => void) | null = null;
+  private readonly queuedHandoffs: Array<{
+    readonly newOwner: Exclude<ResourceOwner, "unclaimed">;
+    readonly resolve: (state: ResourceControlState) => void;
+  }> = [];
 
   constructor(private readonly resourceId: string) {}
 
@@ -31,7 +40,7 @@ export class SharedResourceControl {
       resourceId: this.resourceId,
       owner: this.owner,
       epoch: this.epoch,
-      phase: this.inFlight > 0 ? "draining" : "active",
+      phase: this.draining ? "draining" : "active",
       inFlightCount: this.inFlight,
       domRefVersion: this.domRefVersion,
     };
@@ -44,40 +53,74 @@ export class SharedResourceControl {
     return { epoch: this.epoch, domRefVersion: this.domRefVersion };
   }
 
-  /**
-   * Transfers control immediately by incrementing `epoch`, then waits for any in-flight
-   * operations from the prior owner to finish draining before resolving.
-   */
-  async take(newOwner: Exclude<ResourceOwner, "unclaimed">): Promise<ResourceControlState> {
+  private commitOwnerTransition(newOwner: Exclude<ResourceOwner, "unclaimed">): ResourceControlState {
     this.owner = newOwner;
-    this.epoch += 1;
-    if (this.inFlight > 0) {
-      await new Promise<void>((resolve) => {
-        this.drainWaiters.push(resolve);
-      });
+    if (newOwner === "agent") {
+      this.domRefVersion += 1;
     }
-    return this.snapshot();
+    return {
+      resourceId: this.resourceId,
+      owner: this.owner,
+      epoch: this.epoch,
+      phase: "active",
+      inFlightCount: 0,
+      domRefVersion: this.domRefVersion,
+    };
+  }
+
+  private completePendingHandoffs(): void {
+    if (!this.draining || this.inFlight > 0) return;
+    if (this.activeDrainTarget !== null && this.activeDrainResolve !== null) {
+      const target = this.activeDrainTarget;
+      const resolve = this.activeDrainResolve;
+      this.activeDrainTarget = null;
+      this.activeDrainResolve = null;
+      const snap = this.commitOwnerTransition(target);
+      resolve(snap);
+    }
+    while (this.queuedHandoffs.length > 0) {
+      const next = this.queuedHandoffs.shift()!;
+      this.epoch += 1;
+      const snap = this.commitOwnerTransition(next.newOwner);
+      next.resolve(snap);
+    }
+    this.draining = false;
   }
 
   /**
-   * Releases human control back to the agent, incrementing `epoch` AND `domRefVersion`
-   * so any DOM element references captured before takeover are invalidated.
+   * Transfers control with a synchronous draining barrier and strict FIFO serialization across
+   * overlapping handoffs. Every transition to `"agent"` invalidates prior DOM references.
    */
-  async releaseToAgent(): Promise<ResourceControlState> {
-    this.owner = "agent";
-    this.epoch += 1;
-    this.domRefVersion += 1;
-    if (this.inFlight > 0) {
-      await new Promise<void>((resolve) => {
-        this.drainWaiters.push(resolve);
+  take(newOwner: Exclude<ResourceOwner, "unclaimed">): Promise<ResourceControlState> {
+    if (this.draining) {
+      return new Promise<ResourceControlState>((resolve) => {
+        this.queuedHandoffs.push({ newOwner, resolve });
       });
     }
-    return this.snapshot();
+    this.draining = true;
+    this.epoch += 1;
+    if (this.inFlight === 0) {
+      const snap = this.commitOwnerTransition(newOwner);
+      this.draining = false;
+      return Promise.resolve(snap);
+    }
+    return new Promise<ResourceControlState>((resolve) => {
+      this.activeDrainTarget = newOwner;
+      this.activeDrainResolve = resolve;
+    });
   }
 
   /**
-   * Runs an action only if both owner and `epoch` still match at execution start.
-   * For agents, also validates `domRefVersion` so post-takeover stale selectors cannot fire.
+   * Releases human control back to the agent through the unified `take("agent")` barrier,
+   * guaranteeing both monotonic `epoch` and `domRefVersion` invalidation.
+   */
+  releaseToAgent(): Promise<ResourceControlState> {
+    return this.take("agent");
+  }
+
+  /**
+   * Runs an action only when no handoff is draining AND owner + epoch match.
+   * For `"agent"`, `expectedDomRefVersion` is MANDATORY and must match the live `domRefVersion`.
    */
   async runGuarded<T>(
     actor: Exclude<ResourceOwner, "unclaimed">,
@@ -85,20 +128,33 @@ export class SharedResourceControl {
     fn: () => Promise<T>,
     expectedDomRefVersion?: number
   ): Promise<T> {
+    if (this.draining) {
+      throw new StaleControlEpochError(this.resourceId, expectedEpoch, this.epoch, this.owner, "handoff draining");
+    }
     if (this.owner !== actor || this.epoch !== expectedEpoch) {
       throw new StaleControlEpochError(this.resourceId, expectedEpoch, this.epoch, this.owner);
     }
-    if (actor === "agent" && expectedDomRefVersion !== undefined && expectedDomRefVersion !== this.domRefVersion) {
-      throw new StaleControlEpochError(this.resourceId, expectedEpoch, this.epoch, this.owner);
+    if (
+      actor === "agent" &&
+      (expectedDomRefVersion === undefined ||
+        !Number.isInteger(expectedDomRefVersion) ||
+        expectedDomRefVersion !== this.domRefVersion)
+    ) {
+      throw new StaleControlEpochError(
+        this.resourceId,
+        expectedEpoch,
+        this.epoch,
+        this.owner,
+        "stale or missing domRefVersion"
+      );
     }
     this.inFlight += 1;
     try {
       return await fn();
     } finally {
       this.inFlight -= 1;
-      if (this.inFlight === 0 && this.drainWaiters.length > 0) {
-        const waiters = this.drainWaiters.splice(0, this.drainWaiters.length);
-        for (const resolve of waiters) resolve();
+      if (this.inFlight === 0 && this.draining) {
+        this.completePendingHandoffs();
       }
     }
   }

@@ -41,15 +41,23 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 2. 主循环骨架、全链路协同取消与生命周期兜底
 
-整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（且 `finish()` 内部自带二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。进入主步进循环后，每步按「取消检查 → `step_started` → `beforeModelCall` → `model_call_started` → `provider.generate` → 结算用量与 `model_responded` → 取消检查」推进（完整逐行索引见 [附录 A](../../appendix/appendix-a-reference-harness.md)），并守住三条肌肉记忆：
+整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）套在一层外围 `try/catch` 里。哪怕自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或者事件监听器当场抛错，循环也会走 `finish("error", ...)` 照常发出 `run_finished` 收尾事件（`finish()` 自己还带一层防崩 `try/catch`），绝不让会话死得不明不白。
 
-- **显式上界 `for (let step = 1; step <= maxSteps; step++)`**：永远不要写裸 `while (true)`。代码中默认 `maxSteps = 12` 属于**工程经验**基线——简单客服查询可以收紧到 5–8 步，复杂多文件编码任务可放宽至 30–50 步，但无论如何必须存在硬天花板。
-- **跨所有异步边界检查并透传 `AbortSignal`（并杜绝孤儿工具调用）**：取消信号不仅在每轮入口（`L152`）、模型调用异常捕获分支内（`L187`，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（`L228`）被检查，还在模型响应事件后（`L275`）、Phase A 预鉴权前后（`L489`、`L499`）、Phase B 每次工具执行与复检前后（`L548`、`L576`、`L664`）、工具执行异常捕获分支内（`L678`）以及批次与外层 `catch`（`L726`、`L751`）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（`L184`、`L674`）。尤为关键的是，只要在多调用批次任意异步挂起点（包括 `model_responded` / `preToolUse` / `execute` / `postToolUse`）触发 `AbortSignal`，循环都会为所有尚未配对的工具调用统一补齐 `[ABORTED]` 错误 `tool` 消息（`L276–L285`、`L445–L457`、`L754–L779`），避免留下悬空的 `tool_call_id` 导致下次续聊报 `400`。
-- **`beforeModelCall` 区分自定义中止原因（`L164–L172`）**：预算检查、合规风控与上下文压缩无需侵入循环正文。`BeforeModelCallResult` 允许 Hook 在返回 `abortReason` 时显式声明 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认 `"hook_aborted"`），避免把非预算类的业务/策略中止全都错误归咎为预算耗尽；若返回压缩后的 `messages`，主循环直接替换当前历史副本继续推理。
+每一步按固定流水线推进：「取消检查 → `step_started` → `beforeModelCall` → `model_call_started` → `provider.generate` → 结算用量与 `model_responded` → 取消检查」（完整行号索引见 [附录 A](../../appendix/appendix-a-reference-harness.md)），并刻下三条工程肌肉记忆：
+
+- **显式步数天花板 `for (let step = 1; step <= maxSteps; step++)`**：千万别写裸 `while (true)`。默认 `maxSteps = 12` 只是**工程经验**起点——轻量客服压到 5–8 步，复杂跨文件重构放到 30–50 步，但天花板必须写死，不然一个死循环一夜就能刷掉你一个月的云预算。
+- **全链路透传 `AbortSignal`，并且绝不留下「孤儿工具调用」**：取消信号必须在每一处异步挂起点都查一遍——循环入口（`L152`）、模型调用 `catch` 分支（`L187`，确保取消不被误报成 `"error"`）、模型返回与事件发出后（`L228`、`L275`）、Phase A 预鉴权前后（`L489`、`L499`）、Phase B 每次工具执行与复检前后（`L548`、`L576`、`L664`）、工具异常捕获（`L678`）以及批次和外层收尾（`L726`、`L751`），同时透传给 `provider.generate` 和沙箱 `ctx.signal`（`L184`、`L674`）。
+  更狠的细节在后头：只要多工具批次跑到一半被 `AbortSignal` 掐断，主循环会立刻给所有还没配对的 `tool_call_id` 补上 `[ABORTED]` 错误 `tool` 消息（`L276–L285`、`L445–L457`、`L754–L779`）——因为主流模型 API 对「有调用无结果」零容忍，少配一对，下一轮续聊立刻报 `400` 给你看。
+- **`beforeModelCall` 把中止原因分清（`L164–L172`）**：预算、风控和上下文压缩都挂在钩子里，不污染主循环。`BeforeModelCallResult` 允许 Hook 明确标出 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认后者），别把所有风控拦截都甩锅给「预算超标」；如果钩子顺手做了压缩，主循环直接接过压缩后的 `messages` 接着跑。
 
 ### 3. 截断与异常终态工具防线、精准终态判定与 Doom-Loop 哈希守卫
 
-收到模型响应并按 5 分钟 / 1 小时缓存写入 TTL 分开累加 `totalUsage`、将助手消息追加进 `messages`（即使并发取消也会先结算已收到的用量）后，循环必须先守住两道**极其隐蔽的生产安全暗礁**：第一，模型在流式输出工具参数时触发 `maxTokens` 截断（`finishReason === "length"`），底层流式 JSON 兜底解析器可能把半截参数“补全”成一个恰好通过 Schema 校验、但内容只写了一半的危险调用；第二，模型因安全策略截停（`finishReason === "content_filter"`）或上游异常（`"error"`）中止时，部分兼容网关仍可能把缓冲中的半成品 `tool_calls` 一并带回！因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时覆盖异常 `finish_reason`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`）在进入任何工具执行前对这两类异常批次全部零执行拦截（`length` 回填 `[TRUNCATED_TOOL_CALL]` 引导重试；`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接以 `"error"` 熔断；对应失败案例见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)）：
+拿到模型响应后，主循环先按 5 分钟 / 1 小时缓存写入 TTL 分开记账 `totalUsage`，并把助手消息写入 `messages`（哪怕同时撞上取消，花出去的 Token 也要老实入账）。在真正调用任何工具前，还得绕开两块极其阴险的暗礁：
+
+1. **半截参数被「好心」补全**：模型输出工具参数时撞上 `maxTokens` 截断（`finishReason === "length"`），不少流式 JSON 兜底解析器会自动帮它补个右括号——语法居然合法，Schema 居然能过，但内容只写了一半，拿去写文件或发命令直接出大事。
+2. **安全截停却夹带半成品工具调用**：模型触发 `finishReason === "content_filter"` 或上游 `"error"` 时，部分兼容网关还是会把缓冲里的半截 `tool_calls` 原样带回来。
+
+因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 里的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`）在落刀前对这两类异常批次一律**零执行拦截**——`length` 回填 `[TRUNCATED_TOOL_CALL]` 让模型重新说完整，`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接熔断报 `"error"`（完整复现见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)）：
 
 ```ts
 // code-examples/src/core/agent-loop.ts (L331-L381)
@@ -138,7 +146,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | `doom_loop` | 相同工具调用签名连续重复达阈值 | 保留卡死前的上下文与重复次数说明 | 熔断止损，记录异常样本用于优化工具描述或提示词 |
 | `budget_exceeded` | `beforeModelCall` 返回 `abortReason` 且 `stopReason === "budget_exceeded"` | 停在本次推理发起之前 | 触发配额提示或降级路由，不产生超额 API 调用 |
 | `hook_aborted` | `beforeModelCall` 返回 `abortReason`（默认或显式 `"hook_aborted"`） | 停在本次推理发起之前 | 按策略/业务自定义原因终止，与预算耗尽区分记账与告警 |
-| `interrupted_for_approval` | Phase A 预鉴权或 Phase B 多调用实时复检中 `preToolUse` 返回 `ask_human` | Phase A 拦截时停在整批执行前（**零部分副作用**）；Phase B 拦截时停在触发该调用前 | 持久化检查点并推送审批单，恢复时按助手 `toolCalls` ID 完整配对结果（第 8、15 章） |
+| `interrupted_for_approval` | Phase A 预鉴权或 Phase B 多调用实时复检中 `preToolUse` 返回 `ask_human` | Phase A 拦截时停在整批执行前（**零部分副作用**）；Phase B 拦截时停在触发该调用前 | 持久化检查点并推送审批单，恢复时按助手 `toolCalls` ID 完整配对结果（第 8、14、16 章） |
 | `aborted` | 外部 `AbortSignal` 在步入口、推理中、批处理或工具执行期触发 | 停在当前取消检查点 | 清理临时资源，向前端确认已停止（永不误报为 `error`） |
 | `error` | 模型 API 失败、`finishReason` 为 `content_filter`/`error`，或 Hook/监听器抛错 | 保留出错前的所有历史步并闭合 `run_finished` | 执行指数退避重试、切换备用供应商或触发值班告警 |
 
@@ -217,7 +225,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | 生命周期钩子 | 触发时机与上下文入参 | 返回控制权 | 典型生产挂载能力 |
 |---|---|---|---|
 | `beforeModelCall` | 模型推理前（`sessionId`, `step`, `messages`） | `BeforeModelCallResult`：可返回 `abortReason` 并区分 `stopReason`（`"budget_exceeded"` / `"hook_aborted"`），或返回新 `messages` | 预算门禁、业务风控中止、两级上下文压缩（第 3 章） |
-| `preToolUse` | 工具执行边界（含 `toolCall`, `messages`, `phase?: "precheck" \| "execute"`） | `PreToolDecision`：`allow`（可带 `modifiedArgs`）/ `deny` / `ask_human` | 参数规范化、最小权限与批内污点拦截、Plan Mode 只读门禁、HITL 审批挂起（第 9、14–15 章） |
+| `preToolUse` | 工具执行边界（含 `toolCall`, `messages`, `phase?: "precheck" \| "execute"`） | `PreToolDecision`：`allow`（可带 `modifiedArgs`）/ `deny` / `ask_human` | 参数规范化、最小权限与批内污点拦截、Plan Mode 只读门禁、HITL 审批挂起（第 9、14–16 章） |
 | `postToolUse` | 工具执行完成后（`toolCall`, `result`, `durationMs`） | 返回变换后的 `ToolResult` | 大输出落盘回填 `offloadedPath`、凭据脱敏、写入 `provenance` 污点标签、自动附加测试诊断 |
 | `onTurnEnd` | 助手给出无工具调用的 `stop` 回复时（含 `stopHookActive` 防环标志） | `TurnEndDecision`：`end` 或 `continue`（可附 `injectMessage`） | Stop Hook 自校验循环（防过早交差）、基于 `stopHookActive` 限制最大自检续跑次数 |
 
@@ -261,7 +269,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | `model_call_started` / `model_call_failed` | `model`, `channel?`, `durationMs`, `statusCode?`, `errorCode` | 记录真实推理起止与 HTTP 429/5xx 通道级错误 Span，定位故障渠道（第 11–12 章） |
 | `model_responded` | `finishReason`, `usage`, `channel?`, `durationMs?`, `contentPreview`, `toolCallCount` | 成本账本计量（含 5m/1h 缓存统计）、真实推理耗时 Span 与文本预览 |
 | `tool_call_started` | `toolCall` | 前端工具执行状态卡片（AG-UI [9]）、OTel `execute_tool` Span 开始 |
-| `tool_call_blocked` | `toolCall`, `reason`, `requiresApproval` | 安全审计告警、人工审批单创建触发器（第 9、15 章） |
+| `tool_call_blocked` | `toolCall`, `reason`, `requiresApproval` | 安全审计告警、人工审批单创建触发器（第 9、14、16 章） |
 | `tool_call_completed` | `toolCall`, `result`, `durationMs` | 工具耗时分布监控、事件溯源持久化（第 8 章） |
 | `context_compacted` | `beforeTokens`, `afterTokens`, `strategy` | 上下文压缩效果追踪与质量回归排查（第 3 章） |
 | `run_finished` | `stopReason`, `steps` | 会话终态落库、评测结果归档与 OTel 根 Span 结束 |

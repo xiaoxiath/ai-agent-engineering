@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { runAgentLoop } from "../src/core/agent-loop.js";
+import { composeHooks } from "../src/core/hooks.js";
+import type { ModelProvider, RegisteredTool } from "../src/core/types.js";
+import { createPolicyHook } from "../src/security/policy-engine.js";
 import {
   applyDisclosurePolicy,
   AttentionInbox,
@@ -8,6 +12,7 @@ import {
   VersionedArtifactStore,
 } from "../src/interaction/attention-and-artifact.js";
 import {
+  createInteractionExecutionHook,
   InteractionCommandQueue,
   InteractionRequestStore,
 } from "../src/interaction/interaction-controller.js";
@@ -21,19 +26,22 @@ import {
 } from "../src/interaction/ui-intent.js";
 import { runInteractionEngineeringDemo } from "../src/examples/interaction-agent-demo.js";
 
-test("H01-H02 & H04: Command queue deduplicates retries, keeps distinct identical sends, and guards stale edits", () => {
+test("H01-H02 & H04: Command queue deduplicates retries, rejects ID conflicts, keeps distinct sends, and guards stale edits", () => {
   const queue = new InteractionCommandQueue();
   const first = queue.enqueue("cmd-1", "steer", "Keep schema", 1000);
   const retry = queue.enqueue("cmd-1", "steer", "Keep schema", 1050);
+  const conflict = queue.enqueue("cmd-1", "follow_up", "Different payload", 1075);
   const intentionalSecond = queue.enqueue("cmd-2", "steer", "Keep schema", 1100);
 
   assert.equal(first.receipt.status, "applied");
   assert.equal(retry.receipt.status, "duplicate");
+  assert.equal(conflict.receipt.accepted, false);
+  assert.equal(conflict.receipt.reason, "command_id_conflict");
   assert.equal(intentionalSecond.receipt.status, "applied");
   assert.equal(queue.listQueued("steer").length, 2);
 
   // Edit before consumption succeeds
-  const editOk = queue.editQueued("cmd-1", first.item.revision, "Keep schema + add index");
+  const editOk = queue.editQueued("cmd-1", first.item!.revision, "Keep schema + add index");
   assert.equal(editOk.ok, true);
 
   // Consume from another device, then attempt stale edit -> rejected while preserving user draft
@@ -49,7 +57,7 @@ test("H01-H02 & H04: Command queue deduplicates retries, keeps distinct identica
   }
 });
 
-test("H03 & H05: Capability revocation blocks approval independently of steering, and answering a question NEVER mints a grant", () => {
+test("H03 & H05: Capability revocation blocks execution path via preToolUse hook, and questions NEVER mint executable grants", async () => {
   const store = new InteractionRequestStore();
   store.createQuestion({
     id: "q-env",
@@ -70,8 +78,11 @@ test("H03 & H05: Capability revocation blocks approval independently of steering
     now: 1100,
   });
   assert.equal(qAns.receipt.accepted, true);
-  assert.equal(qAns.grant, undefined);
+  assert.equal(store.canExecuteApprovedGrant("q-env", 1150), false);
+  store.recordDeliveryOutcome("q-env", true, 1120);
+  assert.throws(() => store.markExecuted("q-env", 1150, "REC-Q1"), /Only approval requests/);
 
+  // Reusing question commandId for a different command is rejected as command_id_conflict
   const ap = store.createApproval({
     id: "ap-db",
     sessionId: "s1",
@@ -79,31 +90,144 @@ test("H03 & H05: Capability revocation blocks approval independently of steering
     title: "Run DB migration",
     callId: "call-1",
     toolName: "db_write",
-    arguments: { sql: "ALTER TABLE..." },
+    arguments: { sql: "ALTER TABLE users ADD COLUMN role TEXT" },
     expectedStateHash: "db-v1",
-    irreversible: true,
+    irreversible: false,
     responseCapability: "live",
     now: 1200,
     ttlMs: 60_000,
   });
-
-  // Immediate capability revocation blocks new approval even if someone clicks approve
-  store.revokeCapability("s1", "db_write", "user said stop touching DB", 1250);
-  const blocked = store.approve({
-    commandId: "c-ap-blocked",
+  const reusedId = store.approve({
+    commandId: "c-q1",
     requestId: ap.id,
     scope: "once",
     expectedArgsHash: ap.argsHash,
     liveStateHash: "db-v1",
     trustedActorId: "alice",
-    now: 1300,
+    now: 1220,
   });
-  assert.equal(blocked.receipt.accepted, false);
-  assert.equal(blocked.receipt.reason, "capability_revoked");
+  assert.equal(reusedId.receipt.accepted, false);
+  assert.equal(reusedId.receipt.reason, "command_id_conflict");
+
+  // Approve and deliver first, THEN revoke capability -> real runAgentLoop execution MUST be denied!
+  const approved = store.approve({
+    commandId: "c-ap-1",
+    requestId: ap.id,
+    scope: "once",
+    expectedArgsHash: ap.argsHash,
+    liveStateHash: "db-v1",
+    trustedActorId: "alice",
+    now: 1230,
+  });
+  assert.equal(approved.receipt.accepted, true);
+  assert.ok(approved.grant);
+
+  // Identical network retry of approve() returns duplicate status AND active grant
+  const approveRetry = store.approve({
+    commandId: "c-ap-1",
+    requestId: ap.id,
+    scope: "once",
+    expectedArgsHash: ap.argsHash,
+    liveStateHash: "db-v1",
+    trustedActorId: "alice",
+    now: 1235,
+  });
+  assert.equal(approveRetry.receipt.status, "duplicate");
+  assert.equal(approveRetry.grant?.argsHash, approved.grant!.argsHash);
+
+  store.recordDeliveryOutcome(ap.id, true, 1240);
+  assert.equal(store.canExecuteApprovedGrant(ap.id, 1245), true);
+
+  store.revokeCapability("s1", "db_write", "user said stop touching DB", 1250);
+  assert.equal(store.canExecuteApprovedGrant(ap.id, 1260), false);
+  assert.throws(() => store.markExecuted(ap.id, 1260, "TX-1"), /not executable/);
+
+  // Wire into runAgentLoop: both the already-approved call AND an unapproved non-HITL call are blocked!
+  let executedCount = 0;
+  const dbTool: RegisteredTool = {
+    definition: {
+      name: "db_write",
+      description: "Write DB",
+      sideEffect: "write_local",
+      parameters: { type: "object", properties: { sql: { type: "string", description: "SQL" } } },
+    },
+    async execute() {
+      executedCount += 1;
+      return { output: "mutated" };
+    },
+  };
+  let turn = 0;
+  const provider: ModelProvider = {
+    name: "stub",
+    async generate() {
+      turn += 1;
+      if (turn === 1) {
+        return {
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              { id: "call-1", name: "db_write", arguments: { sql: "ALTER TABLE users ADD COLUMN role TEXT" } },
+            ],
+          },
+          finishReason: "tool_calls",
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
+      return {
+        message: { role: "assistant", content: "Stopped because db_write was revoked." },
+        finishReason: "stop",
+        usage: { inputTokens: 10, outputTokens: 10 },
+      };
+    },
+  };
+
+  const hooks = composeHooks(
+    createInteractionExecutionHook(store, { now: () => 1260 }),
+    createPolicyHook({
+      toolDefinitions: [dbTool.definition],
+      approvalGrants: [approved.grant!],
+      now: () => 1260,
+    })
+  );
+  const runResult = await runAgentLoop([{ role: "user", content: "run migration" }], {
+    sessionId: "s1",
+    model: "stub",
+    systemPrompt: "sys",
+    provider,
+    tools: [dbTool],
+    hooks,
+  });
+  assert.equal(executedCount, 0);
+  assert.equal(runResult.stopReason, "completed");
+  assert.ok(runResult.messages.some((m) => m.role === "tool" && m.isError && m.content.includes("revoked")));
 });
 
-test("H06-H09: Atomic dual-device approval, irreversible always-ban, drift/tamper/expiry guards, and delivery failure preservation", () => {
+test("H06-H09: Immutable args snapshot, unique requestId, atomic dual-device approval, delivery_failed suspension/redelivery, cancelByRun, decline & takeover", () => {
   const store = new InteractionRequestStore();
+
+  // Invalid ttlMs rejected fail-closed
+  assert.throws(
+    () =>
+      store.createApproval({
+        id: "ap-bad-ttl",
+        sessionId: "s2",
+        runId: "r2",
+        title: "Bad TTL",
+        callId: "call-bad",
+        toolName: "issue_refund",
+        arguments: { amount: 1 },
+        expectedStateHash: "h1",
+        irreversible: true,
+        responseCapability: "live",
+        now: 10_000,
+        ttlMs: Number.NaN,
+      }),
+    RangeError
+  );
+
+  // Nested argument mutation AFTER createApproval MUST NOT diverge argsHash vs grant
+  const mutableArgs = { orderId: "ORD-1", meta: { amount: 500, currency: "USD" } };
   const ap = store.createApproval({
     id: "ap-pay",
     sessionId: "s2",
@@ -111,13 +235,49 @@ test("H06-H09: Atomic dual-device approval, irreversible always-ban, drift/tampe
     title: "Issue refund",
     callId: "call-pay",
     toolName: "issue_refund",
-    arguments: { orderId: "ORD-1", amount: 500 },
+    arguments: mutableArgs,
     expectedStateHash: "hash-v1",
     irreversible: true,
     responseCapability: "live",
     now: 10_000,
     ttlMs: 5_000,
   });
+  mutableArgs.meta.amount = 999_999;
+
+  // Duplicate requestId with identical payload is idempotent; conflicting payload throws
+  const idempotentDup = store.createApproval({
+    id: "ap-pay",
+    sessionId: "s2",
+    runId: "r2",
+    title: "Issue refund",
+    callId: "call-pay",
+    toolName: "issue_refund",
+    arguments: { orderId: "ORD-1", meta: { amount: 500, currency: "USD" } },
+    expectedStateHash: "hash-v1",
+    irreversible: true,
+    responseCapability: "live",
+    now: 10_005,
+    ttlMs: 5_000,
+  });
+  assert.equal(idempotentDup.argsHash, ap.argsHash);
+  assert.throws(
+    () =>
+      store.createApproval({
+        id: "ap-pay",
+        sessionId: "s-other",
+        runId: "r-other",
+        title: "Overwrite attempt",
+        callId: "call-x",
+        toolName: "issue_refund",
+        arguments: { amount: 1 },
+        expectedStateHash: "hash-x",
+        irreversible: true,
+        responseCapability: "live",
+        now: 10_010,
+        ttlMs: 5_000,
+      }),
+    /Duplicate requestId/
+  );
 
   // H07: irreversible rejects always
   const alwaysRes = store.approve({
@@ -145,7 +305,7 @@ test("H06-H09: Atomic dual-device approval, irreversible always-ban, drift/tampe
   assert.equal(tamperRes.receipt.accepted, false);
   assert.equal(tamperRes.receipt.reason, "args_hash_mismatch");
 
-  // H06: Mobile wins, Desktop loses atomically
+  // H06: Mobile wins, Desktop loses atomically; grant hash matches original immutable snapshot!
   const mobileWin = store.approve({
     commandId: "c-mobile",
     requestId: ap.id,
@@ -165,13 +325,103 @@ test("H06-H09: Atomic dual-device approval, irreversible always-ban, drift/tampe
     now: 10_350,
   });
   assert.equal(mobileWin.receipt.accepted, true);
+  assert.equal(mobileWin.grant?.argsHash, ap.argsHash);
+  const storedPay = store.getRequest("ap-pay");
+  assert.equal(storedPay?.kind, "approval");
+  if (storedPay?.kind === "approval") {
+    assert.equal((storedPay.arguments["meta"] as { amount: number }).amount, 500);
+  }
   assert.equal(desktopLose.receipt.accepted, false);
   assert.equal(desktopLose.receipt.reason, "already_answered");
 
-  // H09: Provider disappears -> answer preserved, status transitions to delivery_failed
+  // H09: Provider disappears -> answer preserved, execution suspended, then controlled redelivery succeeds
   const failed = store.recordDeliveryOutcome(ap.id, false, 10_400, "provider_disconnected");
   assert.equal(failed.status, "delivery_failed");
   assert.equal(failed.answeredBy, "bob@mobile");
+  assert.equal(store.canExecuteApprovedGrant(ap.id, 10_450), false);
+  assert.throws(() => store.markExecuted(ap.id, 10_450, "TX-FAIL"), /not executable/);
+
+  const redelivered = store.recordDeliveryOutcome(ap.id, true, 10_500);
+  assert.equal(redelivered.status, "delivered");
+  assert.equal(store.canExecuteApprovedGrant(ap.id, 10_550), true);
+  assert.throws(() => store.markExecuted(ap.id, 10_550, "   "), /non-empty/);
+  const executed = store.markExecuted(ap.id, 10_600, "TX-OK-1");
+  assert.equal(executed.status, "executed");
+  assert.equal(store.canExecuteApprovedGrant(ap.id, 10_650), false);
+
+  // cancelByRun revokes already-delivered unconsumed grant as well as pending requests
+  const apCancel = store.createApproval({
+    id: "ap-cancel",
+    sessionId: "s2",
+    runId: "run-cancel",
+    title: "Cancelable op",
+    callId: "call-cancel",
+    toolName: "deploy",
+    arguments: { env: "prod" },
+    expectedStateHash: "d1",
+    irreversible: false,
+    responseCapability: "live",
+    now: 15_000,
+    ttlMs: 10_000,
+  });
+  store.approve({
+    commandId: "c-cancel-ap",
+    requestId: apCancel.id,
+    scope: "once",
+    expectedArgsHash: apCancel.argsHash,
+    liveStateHash: "d1",
+    trustedActorId: "bob",
+    now: 15_100,
+  });
+  store.recordDeliveryOutcome(apCancel.id, true, 15_200);
+  assert.equal(store.canExecuteApprovedGrant(apCancel.id, 15_250), true);
+  store.cancelByRun("run-cancel", 15_300);
+  assert.equal(store.canExecuteApprovedGrant(apCancel.id, 15_350), false);
+
+  // Explicit decline() & takeover lifecycle
+  const apDecline = store.createApproval({
+    id: "ap-dec",
+    sessionId: "s2",
+    runId: "r2",
+    title: "Delete archive",
+    callId: "call-dec",
+    toolName: "delete_archive",
+    arguments: { id: "a1" },
+    expectedStateHash: "a1",
+    irreversible: true,
+    responseCapability: "live",
+    now: 16_000,
+    ttlMs: 5_000,
+  });
+  const declined = store.decline({
+    commandId: "c-dec",
+    requestId: apDecline.id,
+    trustedActorId: "bob",
+    reason: "not needed",
+    now: 16_100,
+  });
+  assert.equal(declined.receipt.accepted, true);
+  assert.equal(declined.request?.status, "declined");
+
+  const tk = store.createTakeoverRequest({
+    id: "tk-1",
+    sessionId: "s2",
+    runId: "r2",
+    title: "Solve captcha in browser",
+    resourceId: "tab-1",
+    requiredEpoch: 2,
+    reason: "captcha",
+    now: 17_000,
+    ttlMs: 30_000,
+  });
+  const tkRes = store.resolveTakeover({
+    commandId: "c-tk-1",
+    requestId: tk.id,
+    trustedActorId: "bob",
+    now: 17_500,
+  });
+  assert.equal(tkRes.receipt.accepted, true);
+  assert.equal(tkRes.request?.status, "answered");
 
   // H08b: State drift supersedes pending request; H08c: Expiry closes request
   const apDrift = store.createApproval({
@@ -227,7 +477,7 @@ test("H06-H09: Atomic dual-device approval, irreversible always-ban, drift/tampe
   assert.equal(store.getRequest("ap-exp")?.status, "expired");
 });
 
-test("H10-H12: SharedResourceControl drains in-flight agent work, rejects stale queued clicks, and invalidates DOM refs on release", async () => {
+test("H10-H12: SharedResourceControl blocks BOTH old and new owners during draining, serializes overlapping handoffs, enforces epoch & mandatory domRefVersion", async () => {
   const ctrl = new SharedResourceControl("browser-tab-7");
   const lease1 = ctrl.captureAgentLease();
   let releaseInFlight!: () => void;
@@ -245,57 +495,194 @@ test("H10-H12: SharedResourceControl drains in-flight agent work, rejects stale 
   });
   await inFlightStarted;
 
-  // H11: Takeover waits for drain while immediately incrementing epoch
+  // H11: Takeover synchronously enters draining AND increments epoch before awaiting drain
   let takeCompleted = false;
   const takePromise = ctrl.take("human").then((st) => {
     takeCompleted = true;
     return st;
   });
-  assert.equal(ctrl.snapshot().owner, "human");
-  assert.equal(ctrl.snapshot().phase, "draining");
+  const drainingSnap = ctrl.snapshot();
+  assert.equal(drainingSnap.phase, "draining");
+  assert.equal(drainingSnap.epoch, lease1.epoch + 1);
+  assert.equal(drainingSnap.owner, "agent");
   assert.equal(takeCompleted, false);
 
-  // H10: Queued stale-epoch agent click rejected immediately
+  // Strict mutual exclusion during draining: NEITHER old agent NOR incoming human can start!
   await assert.rejects(
-    () => ctrl.runGuarded("agent", lease1.epoch, async () => "stale click", lease1.domRefVersion),
+    () => ctrl.runGuarded("agent", lease1.epoch, async () => "stale agent", lease1.domRefVersion),
+    (err: unknown) => err instanceof StaleControlEpochError
+  );
+  await assert.rejects(
+    () => ctrl.runGuarded("human", drainingSnap.epoch, async () => "early human race"),
     (err: unknown) => err instanceof StaleControlEpochError
   );
 
-  // Finish in-flight -> takeover resolves cleanly
+  // Queue an overlapping releaseToAgent() while draining -> FIFO serialized distinct snapshots!
+  const releasePromise = ctrl.releaseToAgent();
   releaseInFlight();
-  const afterTake = await takePromise;
+
+  const [afterTake, afterRelease] = await Promise.all([takePromise, releasePromise]);
   assert.equal(takeCompleted, true);
+  assert.equal(afterTake.owner, "human");
+  assert.equal(afterTake.epoch, 2);
   assert.equal(afterTake.phase, "active");
 
-  // H12: Release back to agent bumps epoch & domRefVersion so pre-takeover DOM refs cannot execute
-  const afterRelease = await ctrl.releaseToAgent();
   assert.equal(afterRelease.owner, "agent");
+  assert.equal(afterRelease.epoch, 3);
+  assert.equal(afterRelease.phase, "active");
   assert.ok(afterRelease.domRefVersion > lease1.domRefVersion);
+
+  // H10 (true epoch-only check with matching actor="agent" & current domRefVersion!):
+  await assert.rejects(
+    () => ctrl.runGuarded("agent", lease1.epoch, async () => "stale epoch click", afterRelease.domRefVersion),
+    (err: unknown) => err instanceof StaleControlEpochError
+  );
+
+  // H12: Pre-takeover DOM ref OR omitted domRefVersion rejected; unified take("agent") also bumps domRefVersion
   await assert.rejects(
     () => ctrl.runGuarded("agent", afterRelease.epoch, async () => "old ref click", lease1.domRefVersion),
     (err: unknown) => err instanceof StaleControlEpochError
   );
+  await assert.rejects(
+    () => ctrl.runGuarded("agent", afterRelease.epoch, async () => "missing ref click"),
+    (err: unknown) => err instanceof StaleControlEpochError
+  );
+  const afterDirectAgentTake = await ctrl.take("agent");
+  assert.ok(afterDirectAgentTake.domRefVersion > afterRelease.domRefVersion);
+  const okVal = await ctrl.runGuarded(
+    "agent",
+    afterDirectAgentTake.epoch,
+    async () => "fresh-click-ok",
+    afterDirectAgentTake.domRefVersion
+  );
+  assert.equal(okVal, "fresh-click-ok");
+
+  // 100-iteration mutual-exclusion stress probe across BOTH agent->human and human->agent handoffs
+  for (let iter = 0; iter < 100; iter += 1) {
+    const raceCtrl = new SharedResourceControl(`tab-race-${iter}`);
+    let activeNow = 0;
+    let maxConcurrent = 0;
+    const l1 = raceCtrl.captureAgentLease();
+    let finishAgent!: () => void;
+    const agentRunning = raceCtrl.runGuarded(
+      "agent",
+      l1.epoch,
+      () =>
+        new Promise<void>((res) => {
+          activeNow += 1;
+          maxConcurrent = Math.max(maxConcurrent, activeNow);
+          finishAgent = () => {
+            activeNow -= 1;
+            res();
+          };
+        }),
+      l1.domRefVersion
+    );
+    const takeHuman = raceCtrl.take("human");
+    const humanEpoch = raceCtrl.snapshot().epoch;
+    await assert.rejects(
+      () =>
+        raceCtrl.runGuarded("human", humanEpoch, async () => {
+          activeNow += 1;
+          maxConcurrent = Math.max(maxConcurrent, activeNow);
+          activeNow -= 1;
+        }),
+      StaleControlEpochError
+    );
+    finishAgent();
+    await agentRunning;
+    const hSnap = await takeHuman;
+
+    let finishHuman!: () => void;
+    const humanRunning = raceCtrl.runGuarded(
+      "human",
+      hSnap.epoch,
+      () =>
+        new Promise<void>((res) => {
+          activeNow += 1;
+          maxConcurrent = Math.max(maxConcurrent, activeNow);
+          finishHuman = () => {
+            activeNow -= 1;
+            res();
+          };
+        })
+    );
+    const backToAgent = raceCtrl.releaseToAgent();
+    const agentEpoch = raceCtrl.snapshot().epoch;
+    await assert.rejects(
+      () =>
+        raceCtrl.runGuarded(
+          "agent",
+          agentEpoch,
+          async () => {
+            activeNow += 1;
+            maxConcurrent = Math.max(maxConcurrent, activeNow);
+            activeNow -= 1;
+          },
+          hSnap.domRefVersion + 1
+        ),
+      StaleControlEpochError
+    );
+    finishHuman();
+    await humanRunning;
+    await backToAgent;
+    assert.equal(maxConcurrent, 1);
+  }
 });
 
-test("H13: Out-of-band SecretRef never leaks raw secret into events, request state, or privacy-safe status", () => {
+test("H13: Out-of-band SecretRef enforces expiry, requestId binding, active purge, delivery_failed cleanup, and sanitized status priority", () => {
   const store = new InteractionRequestStore();
   const rawSecret = "ghp_TOP_SECRET_CREDENTIAL_4242";
   store.createSecretRequest({
     id: "sec-1",
     sessionId: "s-sec",
     runId: "r-sec",
-    title: "Provide GitHub token\nsecret prompt must not leak",
+    title: "Provide GitHub token\r\u0007\u2028secret prompt must not leak",
     purpose: "Push release tag",
     delivery: "tool_only",
     now: 5000,
     ttlMs: 60_000,
   });
 
+  // Expired question alongside active secret -> expired filtered out, control chars stripped!
+  store.createQuestion({
+    id: "q-expired",
+    sessionId: "s-sec",
+    runId: "r-sec",
+    title: "Old expired question",
+    prompt: "Old?",
+    responseCapability: "live",
+    now: 4000,
+    ttlMs: 500,
+  });
   const blockedStatus = store.projectRunStatus({ sessionId: "s-sec", isRunning: true, now: 5050 });
   assert.equal(blockedStatus.kind, "blocked");
   assert.equal(blockedStatus.blockedKind, "secret");
+  assert.equal(blockedStatus.pendingRequestCount, 1);
   assert.equal(blockedStatus.summary, "Provide GitHub token");
 
+  // Expired secret submission rejected fail-closed
+  store.createSecretRequest({
+    id: "sec-exp",
+    sessionId: "s-sec",
+    runId: "r-sec",
+    title: "Expired secret",
+    purpose: "Test",
+    delivery: "tool_only",
+    now: 5000,
+    ttlMs: 100,
+  });
+  const expSubmit = store.submitSecretOutOfBand({
+    commandId: "cmd-sec-exp",
+    requestId: "sec-exp",
+    secretValue: "late-secret",
+    trustedActorId: "keith",
+    now: 5200,
+  });
+  assert.equal(expSubmit.receipt.accepted, false);
+  assert.equal(expSubmit.receipt.reason, "request_expired");
+
+  // Normal secret submission: never leaks, bound to (sessionId, requestId), single-use
   const ans = store.submitSecretOutOfBand({
     commandId: "cmd-sec-1",
     requestId: "sec-1",
@@ -305,96 +692,193 @@ test("H13: Out-of-band SecretRef never leaks raw secret into events, request sta
   });
   assert.equal(ans.receipt.accepted, true);
   assert.ok(ans.secretRef);
-
-  // Raw secret must NEVER appear in events or request snapshot
   assert.equal(JSON.stringify(store.getEvents()).includes(rawSecret), false);
   assert.equal(JSON.stringify(store.getRequest("sec-1")).includes(rawSecret), false);
 
-  // Single-use consumption succeeds once, fails closed on replay
-  const firstRead = store.consumeSecretRef(ans.secretRef!, "s-sec", 5200);
-  const secondRead = store.consumeSecretRef(ans.secretRef!, "s-sec", 5250);
+  // Wrong requestId fails closed
+  const wrongReqRead = store.consumeSecretRef(ans.secretRef!, "s-sec", "sec-other", 5150);
+  assert.equal(wrongReqRead.ok, false);
+
+  const firstRead = store.consumeSecretRef(ans.secretRef!, "s-sec", "sec-1", 5200);
+  const secondRead = store.consumeSecretRef(ans.secretRef!, "s-sec", "sec-1", 5250);
   assert.equal(firstRead.ok, true);
   if (firstRead.ok) assert.equal(firstRead.value, rawSecret);
   assert.equal(secondRead.ok, false);
+
+  // Delivery failure purges unconsumed secret immediately and blocks redelivery
+  store.createSecretRequest({
+    id: "sec-fail",
+    sessionId: "s-sec",
+    runId: "r-sec",
+    title: "Delivery fail secret",
+    purpose: "Test",
+    delivery: "tool_only",
+    now: 6000,
+    ttlMs: 60_000,
+  });
+  const failSub = store.submitSecretOutOfBand({
+    commandId: "cmd-sec-fail",
+    requestId: "sec-fail",
+    secretValue: "secret-should-purge",
+    trustedActorId: "keith",
+    now: 6050,
+  });
+  store.recordDeliveryOutcome("sec-fail", false, 6100, "provider_lost");
+  assert.equal(store.consumeSecretRef(failSub.secretRef!, "s-sec", "sec-fail", 6150).ok, false);
+  assert.throws(() => store.recordDeliveryOutcome("sec-fail", true, 6200), /cannot be redelivered/);
+
+  // Active purge of expired unconsumed secrets leaves vault empty
+  for (let i = 0; i < 20; i += 1) {
+    store.createSecretRequest({
+      id: `sec-bulk-${i}`,
+      sessionId: "s-bulk",
+      runId: "r-bulk",
+      title: `Bulk ${i}`,
+      purpose: "Purge test",
+      delivery: "tool_only",
+      now: 10_000,
+      ttlMs: 500,
+    });
+    store.submitSecretOutOfBand({
+      commandId: `cmd-bulk-${i}`,
+      requestId: `sec-bulk-${i}`,
+      secretValue: `val-${i}`,
+      trustedActorId: "keith",
+      now: 10_100,
+    });
+  }
+  assert.equal(store.secretVaultSize(), 20);
+  store.projectRunStatus({ sessionId: "s-bulk", isRunning: false, now: 20_000 });
+  assert.equal(store.secretVaultSize(), 0);
 });
 
-test("H14: VersionedArtifactStore preserves direct human edits against stale proposals and supports undo", () => {
+test("H14: VersionedArtifactStore defeats ABA overwrite on undoEdit and rejects prototype keys & non-finite coords", () => {
   const store = new VersionedArtifactStore({
     id: "doc-1",
     revision: 10,
     nodes: { btn: { id: "btn", x: 10, y: 20, text: "Buy" } },
   });
-  store.applyHumanDirectEdit("btn", { x: 50, text: "Checkout" });
+  store.applyHumanDirectEdit("btn", { x: 50, text: "Edit A" });
   assert.equal(store.current().revision, 11);
 
-  const stale = store.commitEdit({
-    artifactId: "doc-1",
-    baseRevision: 10,
-    operations: [{ op: "move", nodeId: "btn", dx: 5, dy: 0 }],
-  });
-  assert.equal(stale.ok, false);
-  if (!stale.ok) assert.equal(stale.reason, "revision_conflict");
-  assert.equal(store.current().nodes["btn"]?.x, 50);
-
-  const fresh = store.commitEdit({
+  // Save proposal targeting revision 11, then undo (monotonically advances to 12!), then human edit B (13)
+  const staleProposal = {
     artifactId: "doc-1",
     baseRevision: 11,
-    operations: [{ op: "move", nodeId: "btn", dx: 5, dy: 0 }],
-  });
-  assert.equal(fresh.ok, true);
-  assert.equal(store.current().nodes["btn"]?.x, 55);
-
+    operations: [{ op: "set_text" as const, nodeId: "btn", text: "Stale Agent Overwrite" }],
+  };
   const undone = store.undoEdit();
-  assert.equal(undone?.nodes["btn"]?.x, 50);
+  assert.equal(undone?.revision, 12);
+  assert.equal(undone?.nodes["btn"]?.x, 10);
+
+  store.applyHumanDirectEdit("btn", { x: 80, text: "Human Edit B" });
+  assert.equal(store.current().revision, 13);
+
+  // ABA proposal targeting rev 11 MUST fail -> Human Edit B preserved!
+  const abaAttempt = store.commitEdit(staleProposal);
+  assert.equal(abaAttempt.ok, false);
+  if (!abaAttempt.ok) assert.equal(abaAttempt.reason, "revision_conflict");
+  assert.equal(store.current().nodes["btn"]?.text, "Human Edit B");
+
+  // Prototype keys & non-finite coordinates rejected
+  for (const badKey of ["constructor", "toString", "__proto__"]) {
+    const badRes = store.commitEdit({
+      artifactId: "doc-1",
+      baseRevision: 13,
+      operations: [{ op: "set_text", nodeId: badKey, text: "hack" }],
+    });
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) assert.equal(badRes.reason, "unknown_node");
+  }
+  const nanRes = store.commitEdit({
+    artifactId: "doc-1",
+    baseRevision: 13,
+    operations: [{ op: "move", nodeId: "btn", dx: Number.NaN, dy: 0 }],
+  });
+  assert.equal(nanRes.ok, false);
+  if (!nanRes.ok) assert.equal(nanRes.reason, "invalid_coordinates");
+  assert.throws(() => store.applyHumanDirectEdit("btn", { x: Number.POSITIVE_INFINITY }), RangeError);
 });
 
-test("H15: Headless UI adapter fails closed and JSONL RPC adapter aborts dangling dialogs cleanly", async () => {
+test("H15: Headless UI fails closed; JSONL RPC validates responses at runtime, rejects invalid timeouts, rolls back emit errors, and emits close", async () => {
   const headless = new HeadlessUiIntentAdapter();
   assert.equal(await headless.confirm("Delete?", "Confirm"), false);
   assert.equal(await headless.select("Pick", ["a", "b"]), null);
 
   const emitted: string[] = [];
   const rpc = new JsonlRpcUiIntentAdapter((line) => emitted.push(line));
+
+  // Invalid timeoutMs rejected without leaking pending entries
+  for (const badTimeout of [0, -10, Number.NaN]) {
+    await assert.rejects(() => rpc.confirm("Bad?", "Timeout", { timeoutMs: badTimeout }), RangeError);
+  }
+  assert.equal(rpc.pendingCount(), 0);
+
+  // Runtime validation rejects null, string "false", ambiguous cancelled+confirmed, out-of-choices select
+  const confirmPromise = rpc.confirm("Deploy?", "Prod");
+  const confirmId = (JSON.parse(emitted.at(-1)!) as { id: string }).id;
+  assert.equal(rpc.handleResponse(null), false);
+  assert.equal(rpc.handleResponse({ type: "extension_ui_response", id: confirmId, confirmed: "false" }), false);
+  assert.equal(
+    rpc.handleResponse({ type: "extension_ui_response", id: confirmId, cancelled: true, confirmed: true }),
+    false
+  );
+  assert.equal(rpc.handleResponse({ type: "extension_ui_response", id: confirmId, confirmed: false }), true);
+  assert.equal(await confirmPromise, false);
+
+  const selectPromise = rpc.select("Env", ["staging", "prod"]);
+  const selectId = (JSON.parse(emitted.at(-1)!) as { id: string }).id;
+  assert.equal(rpc.handleResponse({ type: "extension_ui_response", id: selectId, value: "root" }), false);
+  assert.equal(rpc.handleResponse({ type: "extension_ui_response", id: selectId, value: "staging" }), true);
+  assert.equal(await selectPromise, "staging");
+
+  // Abort emits extension_ui_close and clears pending count
   const ac = new AbortController();
   const pendingConfirm = rpc.confirm("Deploy?", "Prod", { signal: ac.signal });
   assert.equal(rpc.pendingCount(), 1);
-  assert.equal(emitted.length, 1);
-
   ac.abort();
   assert.equal(await pendingConfirm, false);
   assert.equal(rpc.pendingCount(), 0);
+  assert.equal((JSON.parse(emitted.at(-1)!) as { type: string }).type, "extension_ui_close");
+
+  // Synchronous throw in emitLine cleans up pending map
+  const brokenRpc = new JsonlRpcUiIntentAdapter(() => {
+    throw new Error("broken pipe");
+  });
+  await assert.rejects(() => brokenRpc.confirm("Fail?", "Now"), /broken pipe/);
+  assert.equal(brokenRpc.pendingCount(), 0);
 });
 
-test("H16-H18: Disclosure invariant floor, attention inbox early wake-up/dedup, non-blocking display & E2E demo", async () => {
-  // H16: zen & hide_all NEVER hide pending requests or errors
-  const visibleZen = applyDisclosurePolicy(
-    [
-      { id: "1", kind: "tool_ok", title: "read_file" },
-      { id: "2", kind: "tool_error", title: "test failed" },
-      { id: "3", kind: "request", title: "approve deploy", pending: true },
-      { id: "4", kind: "message", title: "summary" },
-    ],
-    "zen"
-  );
+test("H16-H18: Disclosure levels & pending floor, inbox undo/upsert invariants, bounded coalescing display channel & E2E demo", async () => {
+  const entries = [
+    { id: "1", kind: "tool_ok" as const, title: "read_file" },
+    { id: "2", kind: "tool_error" as const, title: "test failed" },
+    { id: "3", kind: "request" as const, title: "approve deploy", pending: true },
+    { id: "4", kind: "request" as const, title: "old answered approval", pending: false },
+    { id: "5", kind: "status" as const, title: "Building..." },
+    { id: "6", kind: "message" as const, title: "summary" },
+  ];
+  // hide_all keeps status, pending requests, errors, messages; folds resolved requests & tool_ok
   assert.deepEqual(
-    visibleZen.map((e) => e.id),
-    ["2", "3", "4"]
+    applyDisclosurePolicy(entries, "hide_all").map((e) => e.id),
+    ["2", "3", "5", "6"]
+  );
+  // zen additionally hides status, keeping ONLY messages, errors, and pending requests
+  assert.deepEqual(
+    applyDisclosurePolicy(entries, "zen").map((e) => e.id),
+    ["2", "3", "6"]
   );
 
-  // H17: Snooze early wake-up, pending-blocks-archive, undo window, hydration suppression & dedup
+  // H17: Inbox visibility invariant across snooze, settle, upsert, AND undo
   const inbox = new AttentionInbox();
   inbox.upsert({ threadId: "t1", bucket: "active", pendingRequestCount: 0, hasError: false, isWorking: false });
   inbox.snooze("t1", 99_000, 1000);
-  assert.equal(inbox.get("t1")?.bucket, "snoozed");
-  inbox.upsert({ threadId: "t1", bucket: "snoozed", pendingRequestCount: 1, hasError: false, isWorking: false });
+  const settled = inbox.settle("t1", 1500, 5000);
+  assert.equal(settled.ok, true);
+  // Pending request arrives -> auto-promotes to active; subsequent undo MUST NOT re-hide in snoozed!
+  inbox.upsert({ threadId: "t1", bucket: "settled", pendingRequestCount: 1, hasError: false, isWorking: false });
   assert.equal(inbox.get("t1")?.bucket, "active");
-
-  const blockedArchive = inbox.settle("t1", 2000);
-  assert.equal(blockedArchive.ok, false);
-  inbox.upsert({ threadId: "t1", bucket: "active", pendingRequestCount: 0, hasError: false, isWorking: false });
-  const okArchive = inbox.settle("t1", 3000, 5000);
-  assert.equal(okArchive.ok, true);
-  assert.equal(inbox.undo("t1", 6000), true);
+  assert.equal(inbox.undo("t1", 2000), false);
   assert.equal(inbox.get("t1")?.bucket, "active");
 
   const notified = new Set<string>(["ev-old"]);
@@ -411,17 +895,22 @@ test("H16-H18: Disclosure invariant floor, attention inbox early wake-up/dedup, 
     "escalate"
   );
 
-  // H18: Slow display subscriber never stalls core execution path
-  const display = new NonBlockingDisplayChannel<string>();
-  let slowFinished = false;
-  display.subscribe(async () => {
-    await new Promise((r) => setTimeout(r, 80));
-    slowFinished = true;
+  // H18: Bounded coalescing display channel drops stale burst frames and never stalls publish()
+  const display = new NonBlockingDisplayChannel<number>(1);
+  const received: number[] = [];
+  display.subscribe(async (n) => {
+    await new Promise((r) => setTimeout(r, 15));
+    received.push(n);
   });
   const t0 = Date.now();
-  display.publish("delta-token");
-  assert.ok(Date.now() - t0 < 20);
-  assert.equal(slowFinished, false);
+  for (let i = 1; i <= 500; i += 1) {
+    display.publish(i);
+  }
+  assert.ok(Date.now() - t0 < 25);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(display.droppedCount() >= 498);
+  assert.ok(received.length <= 2);
+  assert.equal(received.at(-1), 500);
 
   // End-to-end demo verification
   const demo = await runInteractionEngineeringDemo();
@@ -429,8 +918,9 @@ test("H16-H18: Disclosure invariant floor, attention inbox early wake-up/dedup, 
   assert.equal(demo.mobileApprovalAccepted, true);
   assert.equal(demo.desktopStaleApprovalReason, "already_answered");
   assert.equal(demo.irreversibleAlwaysBlocked, true);
-  assert.equal(demo.questionMintedGrant, false);
-  assert.equal(demo.staleBrowserClickBlocked, true);
+  assert.equal(demo.questionExecutableAsGrant, false);
+  assert.equal(demo.revokedToolBlockedAtExecution, true);
+  assert.equal(demo.staleEpochAgentClickBlocked, true);
   assert.equal(demo.secretLeakedInEvents, false);
   assert.equal(demo.canvasConflictDetected, true);
   assert.equal(demo.headlessConfirmDefault, false);

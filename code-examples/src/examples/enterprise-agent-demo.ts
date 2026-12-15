@@ -1,5 +1,5 @@
 /**
- * End-to-End Case Study 2: Policy-Guarded Enterprise Transactional Agent (Ch15).
+ * End-to-End Case Study 2: Policy-Guarded Enterprise Transactional Agent (Ch16).
  *
  * Exercises the FULL pause -> disk reload -> action-bound HITL approval -> resume ->
  * idempotent replay path:

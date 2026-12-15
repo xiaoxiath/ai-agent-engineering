@@ -45,26 +45,28 @@ export type JsonlRpcUiRequest =
   | { readonly type: "extension_ui_request"; readonly id: string; readonly method: "confirm"; readonly title: string; readonly message: string }
   | { readonly type: "extension_ui_request"; readonly id: string; readonly method: "select"; readonly title: string; readonly options: readonly string[] }
   | { readonly type: "extension_ui_request"; readonly id: string; readonly method: "input"; readonly title: string; readonly placeholder?: string }
-  | { readonly type: "extension_ui_request"; readonly id: string; readonly method: "notify"; readonly message: string; readonly notifyType: "info" | "warning" | "error" };
+  | { readonly type: "extension_ui_request"; readonly id: string; readonly method: "notify"; readonly message: string; readonly notifyType: "info" | "warning" | "error" }
+  | { readonly type: "extension_ui_close"; readonly id: string; readonly reason: "aborted" | "timed_out" };
 
 export type JsonlRpcUiResponse =
   | { readonly type: "extension_ui_response"; readonly id: string; readonly confirmed: boolean }
   | { readonly type: "extension_ui_response"; readonly id: string; readonly value: string }
   | { readonly type: "extension_ui_response"; readonly id: string; readonly cancelled: true };
 
+interface PendingDialogEntry {
+  readonly method: "confirm" | "select" | "input";
+  readonly choices?: readonly string[];
+  readonly resolve: (res: JsonlRpcUiResponse) => void;
+  readonly cleanup: () => void;
+}
+
 /**
- * Bidirectional JSONL RPC UI adapter with AbortSignal & timeout cleanup
- * so aborted runs never leave dangling zombie dialogs on the host client.
+ * Bidirectional JSONL RPC UI adapter with runtime payload validation, AbortSignal/timeout
+ * host close notification, and clean error rollback when `emitLine` fails.
  */
 export class JsonlRpcUiIntentAdapter implements UiIntentPort {
   readonly hasUI = true;
-  private readonly pending = new Map<
-    string,
-    {
-      readonly resolve: (res: JsonlRpcUiResponse) => void;
-      readonly cleanup: () => void;
-    }
-  >();
+  private readonly pending = new Map<string, PendingDialogEntry>();
 
   constructor(private readonly emitLine: (line: string) => void) {}
 
@@ -72,43 +74,106 @@ export class JsonlRpcUiIntentAdapter implements UiIntentPort {
     return this.pending.size;
   }
 
-  handleResponse(response: JsonlRpcUiResponse): boolean {
-    const entry = this.pending.get(response.id);
+  /**
+   * Runtime-validated response handler: rejects null, wrong message types, non-boolean `confirmed`,
+   * ambiguous `{ cancelled: true, confirmed: true }`, and out-of-set `select` choices fail-closed.
+   */
+  handleResponse(raw: unknown): boolean {
+    if (!raw || typeof raw !== "object") return false;
+    const obj = raw as Record<string, unknown>;
+    if (obj.type !== "extension_ui_response" || typeof obj.id !== "string") return false;
+    const entry = this.pending.get(obj.id);
     if (!entry) return false;
-    this.pending.delete(response.id);
+
+    const hasCancelled = Object.hasOwn(obj, "cancelled");
+    const hasConfirmed = Object.hasOwn(obj, "confirmed");
+    const hasValue = Object.hasOwn(obj, "value");
+
+    if (hasCancelled) {
+      if (obj.cancelled !== true || hasConfirmed || hasValue) return false;
+      this.pending.delete(obj.id);
+      entry.cleanup();
+      entry.resolve({ type: "extension_ui_response", id: obj.id, cancelled: true });
+      return true;
+    }
+
+    if (entry.method === "confirm") {
+      if (!hasConfirmed || hasValue || typeof obj.confirmed !== "boolean") return false;
+      this.pending.delete(obj.id);
+      entry.cleanup();
+      entry.resolve({ type: "extension_ui_response", id: obj.id, confirmed: obj.confirmed });
+      return true;
+    }
+
+    if (entry.method === "select") {
+      if (!hasValue || hasConfirmed || typeof obj.value !== "string") return false;
+      if (!entry.choices || !entry.choices.includes(obj.value)) return false;
+      this.pending.delete(obj.id);
+      entry.cleanup();
+      entry.resolve({ type: "extension_ui_response", id: obj.id, value: obj.value });
+      return true;
+    }
+
+    // input
+    if (!hasValue || hasConfirmed || typeof obj.value !== "string") return false;
+    this.pending.delete(obj.id);
     entry.cleanup();
-    entry.resolve(response);
+    entry.resolve({ type: "extension_ui_response", id: obj.id, value: obj.value });
     return true;
   }
 
+  private emitCloseBestEffort(id: string, reason: "aborted" | "timed_out"): void {
+    try {
+      this.emitLine(JSON.stringify({ type: "extension_ui_close", id, reason } satisfies JsonlRpcUiRequest));
+    } catch {
+      // Closing notification is best-effort on already-closed streams.
+    }
+  }
+
   private requestDialog(
-    payload: Exclude<JsonlRpcUiRequest, { method: "notify" }>,
+    payload: Extract<JsonlRpcUiRequest, { method: "confirm" | "select" | "input" }>,
     options?: UiDialogOptions
   ): Promise<JsonlRpcUiResponse> {
+    if (options?.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
+      return Promise.reject(new RangeError("timeoutMs must be a positive finite number when provided"));
+    }
     if (options?.signal?.aborted) {
       return Promise.resolve({ type: "extension_ui_response", id: payload.id, cancelled: true });
     }
-    return new Promise<JsonlRpcUiResponse>((resolve) => {
+    return new Promise<JsonlRpcUiResponse>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => {
         if (!this.pending.delete(payload.id)) return;
         cleanup();
+        this.emitCloseBestEffort(payload.id, "aborted");
         resolve({ type: "extension_ui_response", id: payload.id, cancelled: true });
       };
       const cleanup = () => {
         if (timer !== undefined) clearTimeout(timer);
         options?.signal?.removeEventListener("abort", onAbort);
       };
-      if (options?.timeoutMs !== undefined && options.timeoutMs > 0) {
+      if (options?.timeoutMs !== undefined) {
         timer = setTimeout(() => {
           if (!this.pending.delete(payload.id)) return;
           cleanup();
+          this.emitCloseBestEffort(payload.id, "timed_out");
           resolve({ type: "extension_ui_response", id: payload.id, cancelled: true });
         }, options.timeoutMs);
       }
       options?.signal?.addEventListener("abort", onAbort, { once: true });
-      this.pending.set(payload.id, { resolve, cleanup });
-      this.emitLine(JSON.stringify(payload));
+      this.pending.set(payload.id, {
+        method: payload.method,
+        choices: payload.method === "select" ? [...payload.options] : undefined,
+        resolve,
+        cleanup,
+      });
+      try {
+        this.emitLine(JSON.stringify(payload));
+      } catch (err) {
+        this.pending.delete(payload.id);
+        cleanup();
+        reject(err);
+      }
     });
   }
 
@@ -118,7 +183,7 @@ export class JsonlRpcUiIntentAdapter implements UiIntentPort {
       { type: "extension_ui_request", id, method: "confirm", title, message },
       options
     );
-    return "confirmed" in res ? res.confirmed : false;
+    return "confirmed" in res && typeof res.confirmed === "boolean" ? res.confirmed : false;
   }
 
   async select(
@@ -128,7 +193,7 @@ export class JsonlRpcUiIntentAdapter implements UiIntentPort {
   ): Promise<string | null> {
     const id = randomUUID();
     const res = await this.requestDialog(
-      { type: "extension_ui_request", id, method: "select", title, options: choices },
+      { type: "extension_ui_request", id, method: "select", title, options: [...choices] },
       options
     );
     return "value" in res ? res.value : null;

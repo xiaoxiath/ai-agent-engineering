@@ -9,18 +9,22 @@ import type {
 
 /**
  * Progressive disclosure filter with non-negotiable safety floor:
- * even in `zen` or `hide_all`, pending requests and errors are ALWAYS shown.
+ * - `tool_error` and **pending** `request` entries (`pending !== false`) are NEVER hidden.
+ * - `show_all`: show every timeline entry.
+ * - `hide_successful`: hide `tool_ok` while keeping messages, status, errors, and requests.
+ * - `hide_all`: hide `tool_ok` and resolved requests (`pending === false`), keeping messages, status, errors, and pending requests.
+ * - `zen`: keep ONLY `message`, `tool_error`, and pending requests (`pending !== false`).
  */
 export function applyDisclosurePolicy(
   entries: readonly TimelineEntry[],
   level: DisclosureLevel
 ): readonly TimelineEntry[] {
   return entries.filter((entry) => {
-    if (entry.kind === "request" || entry.kind === "tool_error") return true;
+    if (entry.kind === "tool_error") return true;
+    if (entry.kind === "request" && entry.pending !== false) return true;
     if (level === "show_all") return true;
     if (level === "hide_successful") return entry.kind !== "tool_ok";
-    if (level === "hide_all") return entry.kind === "message";
-    // zen: only final messages + invariant floor (requests & errors)
+    if (level === "hide_all") return entry.kind === "message" || entry.kind === "status";
     return entry.kind === "message";
   });
 }
@@ -65,20 +69,24 @@ export interface ThreadInboxEntry {
 
 /**
  * Multi-thread attention triage inbox:
- * - Snoozed threads wake up immediately when a blocking request or error arrives
- * - Threads with pending requests CANNOT be auto-archived (settled)
- * - Supports a bounded Undo window (default 5,000 ms) after settle/snooze
+ * - Every write path (`upsert`, `snooze`, `settle`, `undo`) enforces that threads with
+ *   pending requests or active errors can NEVER be hidden in `snoozed` or `settled`.
+ * - Supports a bounded Undo window (default 5,000 ms) after settle/snooze.
  */
 export class AttentionInbox {
   private readonly threads = new Map<string, ThreadInboxEntry>();
   private readonly previousBuckets = new Map<string, { bucket: InboxBucket; expiresAt: number }>();
 
-  upsert(entry: ThreadInboxEntry): ThreadInboxEntry {
-    let bucket = entry.bucket;
-    if (bucket === "snoozed" && (entry.pendingRequestCount > 0 || entry.hasError)) {
-      bucket = "active";
+  private enforceVisibilityInvariant(entry: ThreadInboxEntry): ThreadInboxEntry {
+    const needsAttention = entry.pendingRequestCount > 0 || entry.hasError;
+    if (needsAttention && (entry.bucket === "snoozed" || entry.bucket === "settled")) {
+      return { ...entry, bucket: "active", snoozeUntil: undefined, settledAt: undefined };
     }
-    const normalized: ThreadInboxEntry = { ...entry, bucket };
+    return entry;
+  }
+
+  upsert(entry: ThreadInboxEntry): ThreadInboxEntry {
+    const normalized = this.enforceVisibilityInvariant(entry);
     this.threads.set(entry.threadId, normalized);
     return normalized;
   }
@@ -102,7 +110,7 @@ export class AttentionInbox {
   ): { readonly ok: true; readonly entry: ThreadInboxEntry } | { readonly ok: false; readonly reason: string } {
     const cur = this.threads.get(threadId);
     if (!cur) return { ok: false, reason: "not_found" };
-    if (cur.pendingRequestCount > 0) {
+    if (cur.pendingRequestCount > 0 || cur.hasError) {
       return { ok: false, reason: "pending_requests_block_archive" };
     }
     this.previousBuckets.set(threadId, { bucket: cur.bucket, expiresAt: now + undoWindowMs });
@@ -115,6 +123,10 @@ export class AttentionInbox {
     const cur = this.threads.get(threadId);
     const prev = this.previousBuckets.get(threadId);
     if (!cur || !prev || now > prev.expiresAt) return false;
+    const needsAttention = cur.pendingRequestCount > 0 || cur.hasError;
+    if (needsAttention && (prev.bucket === "snoozed" || prev.bucket === "settled")) {
+      return false;
+    }
     this.threads.set(threadId, { ...cur, bucket: prev.bucket, settledAt: undefined, snoozeUntil: undefined });
     this.previousBuckets.delete(threadId);
     return true;
@@ -125,16 +137,32 @@ export class AttentionInbox {
   }
 }
 
+function isSafeOwnNodeKey(nodes: Record<string, unknown>, key: string): boolean {
+  if (key === "__proto__" || key === "constructor" || key === "prototype") return false;
+  return Object.hasOwn(nodes, key);
+}
+
 /**
  * Versioned shared Canvas / Artifact store for direct manipulation + agent proposals.
- * Prevents stale agent proposals from overwriting concurrent human edits.
+ * Assigns strictly monotonic revisions even across `undoEdit()` to eliminate ABA overwrites,
+ * validates own keys (`Object.hasOwn`) and finite coordinates.
  */
 export class VersionedArtifactStore {
   private doc: ArtifactDocument;
-  private readonly history: ArtifactDocument[] = [];
+  private nextRevision: number;
+  private readonly history: Array<Record<string, ArtifactDocument["nodes"][string]>> = [];
 
   constructor(initial: ArtifactDocument) {
+    if (!Number.isInteger(initial.revision) || initial.revision < 0) {
+      throw new RangeError("initial.revision must be a non-negative integer");
+    }
+    for (const [k, node] of Object.entries(initial.nodes)) {
+      if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) {
+        throw new RangeError(`Initial node "${k}" has non-finite coordinates`);
+      }
+    }
     this.doc = structuredClone(initial);
+    this.nextRevision = initial.revision;
   }
 
   current(): ArtifactDocument {
@@ -142,12 +170,21 @@ export class VersionedArtifactStore {
   }
 
   applyHumanDirectEdit(nodeId: string, patch: { x?: number; y?: number; text?: string }): ArtifactDocument {
-    const node = this.doc.nodes[nodeId];
-    if (!node) throw new Error(`Unknown artifact node: ${nodeId}`);
-    this.history.push(structuredClone(this.doc));
+    if (!isSafeOwnNodeKey(this.doc.nodes, nodeId)) {
+      throw new Error(`Unknown artifact node: ${nodeId}`);
+    }
+    if (patch.x !== undefined && !Number.isFinite(patch.x)) {
+      throw new RangeError("patch.x must be a finite number");
+    }
+    if (patch.y !== undefined && !Number.isFinite(patch.y)) {
+      throw new RangeError("patch.y must be a finite number");
+    }
+    const node = this.doc.nodes[nodeId]!;
+    this.history.push(structuredClone(this.doc.nodes));
+    this.nextRevision += 1;
     this.doc = {
       ...this.doc,
-      revision: this.doc.revision + 1,
+      revision: this.nextRevision,
       nodes: {
         ...this.doc.nodes,
         [nodeId]: {
@@ -163,80 +200,143 @@ export class VersionedArtifactStore {
 
   previewEdit(proposal: ArtifactEditProposal):
     | { readonly ok: true; readonly preview: ArtifactDocument }
-    | { readonly ok: false; readonly reason: "revision_conflict" | "unknown_node"; readonly currentRevision: number } {
+    | {
+        readonly ok: false;
+        readonly reason: "revision_conflict" | "unknown_node" | "invalid_coordinates";
+        readonly currentRevision: number;
+      } {
     if (proposal.artifactId !== this.doc.id || proposal.baseRevision !== this.doc.revision) {
       return { ok: false, reason: "revision_conflict", currentRevision: this.doc.revision };
     }
     const nextNodes = structuredClone(this.doc.nodes);
     for (const op of proposal.operations) {
-      const target = nextNodes[op.nodeId];
-      if (!target) {
+      if (!isSafeOwnNodeKey(nextNodes, op.nodeId)) {
         return { ok: false, reason: "unknown_node", currentRevision: this.doc.revision };
       }
+      const target = nextNodes[op.nodeId]!;
       if (op.op === "move") {
-        nextNodes[op.nodeId] = { ...target, x: target.x + op.dx, y: target.y + op.dy };
+        if (!Number.isFinite(op.dx) || !Number.isFinite(op.dy)) {
+          return { ok: false, reason: "invalid_coordinates", currentRevision: this.doc.revision };
+        }
+        const nx = target.x + op.dx;
+        const ny = target.y + op.dy;
+        if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+          return { ok: false, reason: "invalid_coordinates", currentRevision: this.doc.revision };
+        }
+        nextNodes[op.nodeId] = { ...target, x: nx, y: ny };
       } else {
         nextNodes[op.nodeId] = { ...target, text: op.text };
       }
     }
     return {
       ok: true,
-      preview: { ...this.doc, revision: this.doc.revision + 1, nodes: nextNodes },
+      preview: { ...this.doc, revision: this.nextRevision + 1, nodes: nextNodes },
     };
   }
 
   commitEdit(proposal: ArtifactEditProposal):
     | { readonly ok: true; readonly document: ArtifactDocument }
-    | { readonly ok: false; readonly reason: "revision_conflict" | "unknown_node"; readonly currentRevision: number } {
+    | {
+        readonly ok: false;
+        readonly reason: "revision_conflict" | "unknown_node" | "invalid_coordinates";
+        readonly currentRevision: number;
+      } {
     const res = this.previewEdit(proposal);
     if (!res.ok) return res;
-    this.history.push(structuredClone(this.doc));
-    this.doc = res.preview;
+    this.history.push(structuredClone(this.doc.nodes));
+    this.nextRevision += 1;
+    this.doc = { ...res.preview, revision: this.nextRevision };
     return { ok: true, document: this.current() };
   }
 
+  /**
+   * Restores previous node state while allocating a NEW strictly monotonic revision
+   * so stale proposals targeting a prior revision number can NEVER pass via ABA reuse.
+   */
   undoEdit(): ArtifactDocument | null {
-    const prev = this.history.pop();
-    if (!prev) return null;
-    this.doc = prev;
+    const prevNodes = this.history.pop();
+    if (!prevNodes) return null;
+    this.nextRevision += 1;
+    this.doc = {
+      ...this.doc,
+      revision: this.nextRevision,
+      nodes: prevNodes,
+    };
     return this.current();
   }
 }
 
+interface SubscriberSlot<T> {
+  readonly fn: (payload: T) => void | Promise<void>;
+  readonly queue: T[];
+  running: boolean;
+  active: boolean;
+}
+
 /**
- * Decoupled ephemeral display dispatcher so slow WebSocket/UI subscribers NEVER backpressure
- * or stall the core harness execution and persistence path.
+ * Bounded coalescing ephemeral display channel:
+ * isolates slow UI/WebSocket subscribers from core execution AND bounds per-subscriber backlog
+ * (dropping oldest frames when saturated so burst streaming never explodes memory or callbacks).
  */
 export class NonBlockingDisplayChannel<T> {
-  private readonly subscribers: Array<(payload: T) => void | Promise<void>> = [];
-  private droppedOrErrors = 0;
+  private readonly subscribers: Array<SubscriberSlot<T>> = [];
+  private droppedFrames = 0;
+  private errorCountVal = 0;
+
+  constructor(private readonly maxBufferedPerSubscriber = 1) {
+    if (!Number.isInteger(maxBufferedPerSubscriber) || maxBufferedPerSubscriber < 1) {
+      throw new RangeError("maxBufferedPerSubscriber must be an integer >= 1");
+    }
+  }
 
   subscribe(fn: (payload: T) => void | Promise<void>): () => void {
-    this.subscribers.push(fn);
+    const slot: SubscriberSlot<T> = { fn, queue: [], running: false, active: true };
+    this.subscribers.push(slot);
     return () => {
-      const idx = this.subscribers.indexOf(fn);
+      slot.active = false;
+      slot.queue.length = 0;
+      const idx = this.subscribers.indexOf(slot);
       if (idx >= 0) this.subscribers.splice(idx, 1);
     };
   }
 
   publish(payload: T): void {
-    for (const sub of this.subscribers) {
-      queueMicrotask(() => {
-        try {
-          const maybe = sub(payload);
-          if (maybe && typeof (maybe as Promise<void>).catch === "function") {
-            (maybe as Promise<void>).catch(() => {
-              this.droppedOrErrors += 1;
-            });
-          }
-        } catch {
-          this.droppedOrErrors += 1;
-        }
-      });
+    for (const slot of this.subscribers) {
+      if (!slot.active) continue;
+      if (slot.queue.length >= this.maxBufferedPerSubscriber) {
+        slot.queue.shift();
+        this.droppedFrames += 1;
+      }
+      slot.queue.push(payload);
+      if (!slot.running) {
+        slot.running = true;
+        setImmediate(() => {
+          void this.drainSlot(slot);
+        });
+      }
     }
   }
 
+  private async drainSlot(slot: SubscriberSlot<T>): Promise<void> {
+    try {
+      while (slot.active && slot.queue.length > 0) {
+        const next = slot.queue.shift()!;
+        try {
+          await slot.fn(next);
+        } catch {
+          this.errorCountVal += 1;
+        }
+      }
+    } finally {
+      slot.running = false;
+    }
+  }
+
+  droppedCount(): number {
+    return this.droppedFrames;
+  }
+
   errorCount(): number {
-    return this.droppedOrErrors;
+    return this.errorCountVal;
   }
 }

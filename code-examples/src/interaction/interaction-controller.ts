@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { HarnessHooks } from "../core/hooks.js";
 import {
   createApprovalGrant,
   fingerprintToolInvocation,
@@ -15,7 +16,41 @@ import type {
   ResponseCapability,
   RunStatusProjection,
   SecretInteractionRequest,
+  TakeoverInteractionRequest,
 } from "./contracts.js";
+
+function assertFiniteTimestamp(value: number, name: string): void {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${name} must be a finite number`);
+  }
+}
+
+function assertPositiveFiniteMs(value: number, name: string): void {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive finite number`);
+  }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
+  }
+  return value;
+}
+
+function sanitizeSingleLineSummary(text: string, fallback: string): string {
+  const firstLine = text.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
+  // Strip ASCII C0 control chars & DEL so terminal/notification titles never execute escapes or bells.
+  const cleaned = firstLine.replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function hashPayload(payload: unknown): string {
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
 
 export interface QueuedUserInput {
   readonly commandId: string;
@@ -27,12 +62,15 @@ export interface QueuedUserInput {
 
 /**
  * Command-identified steering & follow-up queue with revision-safe editing.
- * Distinguishes network retries (same commandId) from intentional duplicates (new commandId),
- * and prevents silent clobbering when another device consumes a queued item mid-edit.
+ * Distinguishes identical retries (same commandId + same payload) from ID conflicts
+ * (same commandId + different payload) and intentional duplicates (new commandId).
  */
 export class InteractionCommandQueue {
   private readonly items: QueuedUserInput[] = [];
-  private readonly seenCommandIds = new Map<string, CommandReceipt>();
+  private readonly seenCommands = new Map<
+    string,
+    { readonly receipt: CommandReceipt; readonly fingerprint: string }
+  >();
   private revision = 0;
 
   enqueue(
@@ -40,13 +78,27 @@ export class InteractionCommandQueue {
     channel: "steer" | "follow_up",
     text: string,
     now: number
-  ): { readonly receipt: CommandReceipt; readonly item: QueuedUserInput } {
-    const existing = this.seenCommandIds.get(commandId);
+  ): { readonly receipt: CommandReceipt; readonly item?: QueuedUserInput } {
+    assertFiniteTimestamp(now, "now");
+    const fingerprint = hashPayload({ op: "enqueue", channel, text });
+    const existing = this.seenCommands.get(commandId);
     if (existing) {
+      if (existing.fingerprint !== fingerprint) {
+        return {
+          receipt: {
+            commandId,
+            accepted: false,
+            status: "rejected",
+            reason: "command_id_conflict",
+            revision: this.revision,
+            recordedAt: now,
+          },
+        };
+      }
       const found = this.items.find((i) => i.commandId === commandId)!;
       return {
-        receipt: { ...existing, status: "duplicate" },
-        item: found,
+        receipt: { ...existing.receipt, status: "duplicate" },
+        item: { ...found },
       };
     }
     this.revision += 1;
@@ -65,8 +117,8 @@ export class InteractionCommandQueue {
       revision: this.revision,
       recordedAt: now,
     };
-    this.seenCommandIds.set(commandId, receipt);
-    return { receipt, item };
+    this.seenCommands.set(commandId, { receipt, fingerprint });
+    return { receipt, item: { ...item } };
   }
 
   editQueued(
@@ -94,7 +146,7 @@ export class InteractionCommandQueue {
       revision: this.revision,
     };
     this.items[idx] = updated;
-    return { ok: true, item: updated };
+    return { ok: true, item: { ...updated } };
   }
 
   consumeNext(channel: "steer" | "follow_up"): QueuedUserInput | null {
@@ -103,13 +155,13 @@ export class InteractionCommandQueue {
     const item = this.items[idx]!;
     const consumed: QueuedUserInput = { ...item, status: "consumed" };
     this.items[idx] = consumed;
-    return consumed;
+    return { ...consumed };
   }
 
   listQueued(channel?: "steer" | "follow_up"): readonly QueuedUserInput[] {
-    return this.items.filter(
-      (i) => i.status === "queued" && (channel === undefined || i.channel === channel)
-    );
+    return this.items
+      .filter((i) => i.status === "queued" && (channel === undefined || i.channel === channel))
+      .map((i) => ({ ...i }));
   }
 }
 
@@ -124,12 +176,13 @@ export interface SecretVaultEntry {
 
 /**
  * Out-of-band secret vault: values are stored behind single-use opaque SecretRefs
- * so passwords, tokens, and sudo credentials NEVER enter prompts, events, or UI projections.
+ * bound to (sessionId, requestId, expiresAt) and actively purged on expiry, cancel, or delivery failure.
  */
 export class OutOfBandSecretVault {
   private readonly entries = new Map<string, SecretVaultEntry>();
 
-  store(sessionId: string, requestId: string, secretValue: string, expiresAt: number): string {
+  store(sessionId: string, requestId: string, secretValue: string, expiresAt: number, now: number): string {
+    this.purgeExpired(now);
     const ref = `sec_${randomUUID()}`;
     this.entries.set(ref, {
       ref,
@@ -142,26 +195,61 @@ export class OutOfBandSecretVault {
     return ref;
   }
 
+  purgeExpired(now: number): number {
+    let purged = 0;
+    for (const [ref, entry] of this.entries.entries()) {
+      if (now > entry.expiresAt) {
+        entry.value = "";
+        this.entries.delete(ref);
+        purged += 1;
+      }
+    }
+    return purged;
+  }
+
+  revokeByRequest(requestId: string): number {
+    let revoked = 0;
+    for (const [ref, entry] of this.entries.entries()) {
+      if (entry.requestId === requestId) {
+        entry.value = "";
+        this.entries.delete(ref);
+        revoked += 1;
+      }
+    }
+    return revoked;
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
   consumeOnce(
     ref: string,
     sessionId: string,
+    requestId: string,
     now: number
   ): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly reason: string } {
+    assertFiniteTimestamp(now, "now");
     const entry = this.entries.get(ref);
-    if (!entry || entry.sessionId !== sessionId) {
+    if (!entry || entry.sessionId !== sessionId || entry.requestId !== requestId) {
+      this.purgeExpired(now);
       return { ok: false, reason: "invalid_ref" };
     }
     if (entry.consumed) {
+      this.entries.delete(ref);
       return { ok: false, reason: "ref_unavailable" };
     }
     if (now > entry.expiresAt) {
+      entry.value = "";
       this.entries.delete(ref);
+      this.purgeExpired(now);
       return { ok: false, reason: "ref_expired" };
     }
     entry.consumed = true;
     const value = entry.value;
     entry.value = "";
     this.entries.delete(ref);
+    this.purgeExpired(now);
     return { ok: true, value };
   }
 }
@@ -179,14 +267,40 @@ export interface ResolveQuestionResult {
   readonly grant?: undefined;
 }
 
+interface TrackedGrant {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly argsHash: string;
+  readonly expiresAt: number;
+  readonly grant: ApprovalGrant;
+  revoked: boolean;
+  suspendedForDelivery: boolean;
+  consumed: boolean;
+}
+
+const REQUEST_PRIORITY: Record<InteractionRequest["kind"], number> = {
+  approval: 0,
+  secret: 1,
+  takeover: 2,
+  question: 3,
+};
+
 /**
  * Control-plane store for first-class blocking InteractionRequests.
- * Separates user answer recording, provider delivery confirmation, and execution receipt,
- * and enforces atomic single-winner resolution across concurrent devices.
+ * Enforces immutable argument snapshots, atomic single-winner resolution,
+ * commandId payload conflict detection, active grant revocation, and strict secret isolation.
  */
 export class InteractionRequestStore {
   private readonly requests = new Map<string, InteractionRequest>();
-  private readonly commandReceipts = new Map<string, CommandReceipt>();
+  private readonly requestCreationFingerprints = new Map<string, string>();
+  private readonly commandReceipts = new Map<
+    string,
+    { readonly receipt: CommandReceipt; readonly fingerprint: string }
+  >();
+  private readonly trackedGrants = new Map<string, TrackedGrant>();
   private readonly events: InteractionFactEvent[] = [];
   private readonly revokedCapabilities = new Set<string>();
   private readonly secretVault = new OutOfBandSecretVault();
@@ -203,26 +317,92 @@ export class InteractionRequestStore {
   }
 
   getEvents(): readonly InteractionFactEvent[] {
-    return this.events;
+    return structuredClone(this.events);
   }
 
   getRequest(requestId: string): InteractionRequest | undefined {
-    return this.requests.get(requestId);
+    const req = this.requests.get(requestId);
+    return req ? structuredClone(req) : undefined;
   }
 
-  listPending(sessionId?: string): readonly InteractionRequest[] {
-    return [...this.requests.values()].filter(
-      (r) => r.status === "pending" && (sessionId === undefined || r.sessionId === sessionId)
-    );
+  secretVaultSize(): number {
+    return this.secretVault.size();
+  }
+
+  listPending(sessionId?: string, now?: number): readonly InteractionRequest[] {
+    if (now !== undefined) {
+      assertFiniteTimestamp(now, "now");
+      this.secretVault.purgeExpired(now);
+    }
+    return [...this.requests.values()]
+      .filter(
+        (r) =>
+          r.status === "pending" &&
+          (sessionId === undefined || r.sessionId === sessionId) &&
+          (now === undefined || now <= r.expiresAt)
+      )
+      .sort((a, b) => REQUEST_PRIORITY[a.kind] - REQUEST_PRIORITY[b.kind] || a.createdAt - b.createdAt)
+      .map((r) => structuredClone(r));
   }
 
   revokeCapability(sessionId: string, capability: string, reason: string, now: number): void {
+    assertFiniteTimestamp(now, "now");
     this.revokedCapabilities.add(`${sessionId}:${capability}`);
+    for (const tracked of this.trackedGrants.values()) {
+      if (tracked.sessionId === sessionId && tracked.toolName === capability && !tracked.consumed) {
+        tracked.revoked = true;
+      }
+    }
     this.emit("capability_revoked", sessionId, now, { capability, reason });
   }
 
   isCapabilityRevoked(sessionId: string, capability: string): boolean {
     return this.revokedCapabilities.has(`${sessionId}:${capability}`);
+  }
+
+  /**
+   * Checks whether an approved grant is still valid immediately before tool execution
+   * (enforcing post-approval capability revocation, run cancellation, delivery failure, and expiry).
+   */
+  canExecuteApprovedGrant(requestId: string, now: number): boolean {
+    assertFiniteTimestamp(now, "now");
+    const req = this.requests.get(requestId);
+    const tracked = this.trackedGrants.get(requestId);
+    if (!req || req.kind !== "approval" || !tracked) return false;
+    if (req.status !== "delivered") return false;
+    if (tracked.revoked || tracked.suspendedForDelivery || tracked.consumed) return false;
+    if (now > tracked.expiresAt) return false;
+    if (this.isCapabilityRevoked(req.sessionId, req.toolName)) return false;
+    return true;
+  }
+
+  /**
+   * Looks up the latest approval request associated with `(sessionId, callId)` so the execution
+   * hook can enforce post-approval revocation, expiry, delivery status, and argument binding.
+   */
+  findLatestApprovalByCallId(
+    sessionId: string,
+    callId: string
+  ): ApprovalInteractionRequest | undefined {
+    let latest: ApprovalInteractionRequest | undefined;
+    for (const req of this.requests.values()) {
+      if (req.kind === "approval" && req.sessionId === sessionId && req.callId === callId) {
+        latest = req;
+      }
+    }
+    return latest ? structuredClone(latest) : undefined;
+  }
+
+  private assertUniqueOrIdempotentCreate(
+    id: string,
+    fingerprint: string
+  ): InteractionRequest | null {
+    const existing = this.requests.get(id);
+    if (!existing) return null;
+    if (this.requestCreationFingerprints.get(id) === fingerprint) {
+      return structuredClone(existing);
+    }
+    throw new Error(`Duplicate requestId "${id}" with conflicting payload or scope`);
   }
 
   createQuestion(params: {
@@ -236,27 +416,43 @@ export class InteractionRequestStore {
     readonly now: number;
     readonly ttlMs: number;
   }): QuestionInteractionRequest {
-    const req: QuestionInteractionRequest = {
+    assertFiniteTimestamp(params.now, "now");
+    assertPositiveFiniteMs(params.ttlMs, "ttlMs");
+    const fingerprint = hashPayload({
+      kind: "question",
+      sessionId: params.sessionId,
+      runId: params.runId,
+      title: params.title,
+      prompt: params.prompt,
+      options: params.options ?? null,
+      responseCapability: params.responseCapability,
+      ttlMs: params.ttlMs,
+    });
+    const dup = this.assertUniqueOrIdempotentCreate(params.id, fingerprint);
+    if (dup) return dup as QuestionInteractionRequest;
+
+    const req: QuestionInteractionRequest = deepFreeze({
       kind: "question",
       id: params.id,
       sessionId: params.sessionId,
       runId: params.runId,
       title: params.title,
       prompt: params.prompt,
-      options: params.options,
+      options: params.options ? [...params.options] : undefined,
       status: "pending",
       responseCapability: params.responseCapability,
       createdAt: params.now,
       expiresAt: params.now + params.ttlMs,
-    };
+    });
     this.requests.set(req.id, req);
+    this.requestCreationFingerprints.set(req.id, fingerprint);
     this.emit("request_created", req.sessionId, params.now, {
       requestId: req.id,
       kind: req.kind,
-      title: req.title,
+      title: sanitizeSingleLineSummary(req.title, "question"),
       responseCapability: req.responseCapability,
     });
-    return req;
+    return structuredClone(req);
   }
 
   createApproval(params: {
@@ -273,8 +469,28 @@ export class InteractionRequestStore {
     readonly now: number;
     readonly ttlMs: number;
   }): ApprovalInteractionRequest {
-    const argsHash = fingerprintToolInvocation(params.toolName, params.arguments);
-    const req: ApprovalInteractionRequest = {
+    assertFiniteTimestamp(params.now, "now");
+    assertPositiveFiniteMs(params.ttlMs, "ttlMs");
+    // Deep-clone and freeze arguments BEFORE hashing so caller mutations can NEVER diverge argsHash vs grant.
+    const frozenArgs = deepFreeze(structuredClone(params.arguments));
+    const argsHash = fingerprintToolInvocation(params.toolName, frozenArgs);
+    const fingerprint = hashPayload({
+      kind: "approval",
+      sessionId: params.sessionId,
+      runId: params.runId,
+      title: params.title,
+      callId: params.callId,
+      toolName: params.toolName,
+      argsHash,
+      expectedStateHash: params.expectedStateHash,
+      irreversible: params.irreversible,
+      responseCapability: params.responseCapability,
+      ttlMs: params.ttlMs,
+    });
+    const dup = this.assertUniqueOrIdempotentCreate(params.id, fingerprint);
+    if (dup) return dup as ApprovalInteractionRequest;
+
+    const req: ApprovalInteractionRequest = deepFreeze({
       kind: "approval",
       id: params.id,
       sessionId: params.sessionId,
@@ -282,7 +498,7 @@ export class InteractionRequestStore {
       title: params.title,
       callId: params.callId,
       toolName: params.toolName,
-      arguments: { ...params.arguments },
+      arguments: frozenArgs,
       argsHash,
       expectedStateHash: params.expectedStateHash,
       irreversible: params.irreversible,
@@ -290,17 +506,18 @@ export class InteractionRequestStore {
       responseCapability: params.responseCapability,
       createdAt: params.now,
       expiresAt: params.now + params.ttlMs,
-    };
+    });
     this.requests.set(req.id, req);
+    this.requestCreationFingerprints.set(req.id, fingerprint);
     this.emit("request_created", req.sessionId, params.now, {
       requestId: req.id,
       kind: req.kind,
-      title: req.title,
+      title: sanitizeSingleLineSummary(req.title, "approval"),
       toolName: req.toolName,
       argsHash,
       irreversible: req.irreversible,
     });
-    return req;
+    return structuredClone(req);
   }
 
   createSecretRequest(params: {
@@ -310,10 +527,27 @@ export class InteractionRequestStore {
     readonly title: string;
     readonly purpose: string;
     readonly delivery: "tool_only" | "private_temp_file";
+    readonly responseCapability?: ResponseCapability;
     readonly now: number;
     readonly ttlMs: number;
   }): SecretInteractionRequest {
-    const req: SecretInteractionRequest = {
+    assertFiniteTimestamp(params.now, "now");
+    assertPositiveFiniteMs(params.ttlMs, "ttlMs");
+    const responseCapability = params.responseCapability ?? "live";
+    const fingerprint = hashPayload({
+      kind: "secret",
+      sessionId: params.sessionId,
+      runId: params.runId,
+      title: params.title,
+      purpose: params.purpose,
+      delivery: params.delivery,
+      responseCapability,
+      ttlMs: params.ttlMs,
+    });
+    const dup = this.assertUniqueOrIdempotentCreate(params.id, fingerprint);
+    if (dup) return dup as SecretInteractionRequest;
+
+    const req: SecretInteractionRequest = deepFreeze({
       kind: "secret",
       id: params.id,
       sessionId: params.sessionId,
@@ -322,18 +556,90 @@ export class InteractionRequestStore {
       purpose: params.purpose,
       delivery: params.delivery,
       status: "pending",
-      responseCapability: "live",
+      responseCapability,
       createdAt: params.now,
       expiresAt: params.now + params.ttlMs,
-    };
+    });
     this.requests.set(req.id, req);
+    this.requestCreationFingerprints.set(req.id, fingerprint);
     this.emit("request_created", req.sessionId, params.now, {
       requestId: req.id,
       kind: req.kind,
-      title: req.title,
+      title: sanitizeSingleLineSummary(req.title, "secret"),
       delivery: req.delivery,
     });
-    return req;
+    return structuredClone(req);
+  }
+
+  createTakeoverRequest(params: {
+    readonly id: string;
+    readonly sessionId: string;
+    readonly runId: string;
+    readonly title: string;
+    readonly resourceId: string;
+    readonly requiredEpoch: number;
+    readonly reason: string;
+    readonly now: number;
+    readonly ttlMs: number;
+  }): TakeoverInteractionRequest {
+    assertFiniteTimestamp(params.now, "now");
+    assertPositiveFiniteMs(params.ttlMs, "ttlMs");
+    const fingerprint = hashPayload({
+      kind: "takeover",
+      sessionId: params.sessionId,
+      runId: params.runId,
+      title: params.title,
+      resourceId: params.resourceId,
+      requiredEpoch: params.requiredEpoch,
+      reason: params.reason,
+      ttlMs: params.ttlMs,
+    });
+    const dup = this.assertUniqueOrIdempotentCreate(params.id, fingerprint);
+    if (dup) return dup as TakeoverInteractionRequest;
+
+    const req: TakeoverInteractionRequest = deepFreeze({
+      kind: "takeover",
+      id: params.id,
+      sessionId: params.sessionId,
+      runId: params.runId,
+      title: params.title,
+      resourceId: params.resourceId,
+      requiredEpoch: params.requiredEpoch,
+      reason: params.reason,
+      status: "pending",
+      responseCapability: "live",
+      createdAt: params.now,
+      expiresAt: params.now + params.ttlMs,
+    });
+    this.requests.set(req.id, req);
+    this.requestCreationFingerprints.set(req.id, fingerprint);
+    this.emit("request_created", req.sessionId, params.now, {
+      requestId: req.id,
+      kind: req.kind,
+      resourceId: req.resourceId,
+      requiredEpoch: req.requiredEpoch,
+    });
+    return structuredClone(req);
+  }
+
+  private checkDuplicateCommand(
+    commandId: string,
+    fingerprint: string,
+    now: number
+  ): CommandReceipt | null {
+    const existing = this.commandReceipts.get(commandId);
+    if (!existing) return null;
+    if (existing.fingerprint !== fingerprint) {
+      return {
+        commandId,
+        accepted: false,
+        status: "rejected",
+        reason: "command_id_conflict",
+        revision: this.seq,
+        recordedAt: now,
+      };
+    }
+    return { ...existing.receipt, status: "duplicate" };
   }
 
   /**
@@ -346,121 +652,298 @@ export class InteractionRequestStore {
     readonly actorId: string;
     readonly now: number;
   }): ResolveQuestionResult {
-    const dup = this.commandReceipts.get(params.commandId);
-    if (dup) return { receipt: { ...dup, status: "duplicate" } };
+    assertFiniteTimestamp(params.now, "now");
+    const cmdFp = hashPayload({
+      op: "answerQuestion",
+      requestId: params.requestId,
+      value: params.value,
+      actorId: params.actorId,
+    });
+    const dup = this.checkDuplicateCommand(params.commandId, cmdFp, params.now);
+    if (dup) {
+      const existingReq = this.requests.get(params.requestId);
+      return {
+        receipt: dup,
+        request:
+          dup.accepted && existingReq?.kind === "question" ? structuredClone(existingReq) : undefined,
+        grant: undefined,
+      };
+    }
 
     const req = this.requests.get(params.requestId);
     if (!req || req.kind !== "question") {
-      return this.reject(params.commandId, "request_not_found", params.now);
+      return this.reject(params.commandId, cmdFp, "request_not_found", params.now);
     }
     if (req.status !== "pending") {
-      return this.reject(params.commandId, `already_${req.status}`, params.now);
+      return this.reject(params.commandId, cmdFp, `already_${req.status}`, params.now);
     }
     if (params.now > req.expiresAt) {
-      this.requests.set(req.id, { ...req, status: "expired" });
+      this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
       this.emit("request_expired", req.sessionId, params.now, { requestId: req.id });
-      return this.reject(params.commandId, "request_expired", params.now);
+      return this.reject(params.commandId, cmdFp, "request_expired", params.now);
     }
     if (req.responseCapability === "not_resumable") {
-      return this.reject(params.commandId, "not_resumable", params.now);
+      return this.reject(params.commandId, cmdFp, "not_resumable", params.now);
     }
 
-    const updated: QuestionInteractionRequest = {
+    const updated: QuestionInteractionRequest = deepFreeze({
       ...req,
       status: "answered",
       answerValue: params.value,
       answeredBy: params.actorId,
       answeredAt: params.now,
-    };
+    });
     this.requests.set(req.id, updated);
     this.emit("request_answered", req.sessionId, params.now, {
       requestId: req.id,
       kind: "question",
       answeredBy: params.actorId,
     });
-    const receipt = this.accept(params.commandId, params.now);
-    return { receipt, request: updated, grant: undefined };
+    const receipt = this.accept(params.commandId, cmdFp, params.now);
+    return { receipt, request: structuredClone(updated), grant: undefined };
+  }
+
+  /**
+   * Explicitly declines any pending interaction request (approval, question, secret, takeover).
+   */
+  decline(params: {
+    readonly commandId: string;
+    readonly requestId: string;
+    readonly trustedActorId: string;
+    readonly reason?: string;
+    readonly now: number;
+  }): { readonly receipt: CommandReceipt; readonly request?: InteractionRequest } {
+    assertFiniteTimestamp(params.now, "now");
+    const cmdFp = hashPayload({
+      op: "decline",
+      requestId: params.requestId,
+      trustedActorId: params.trustedActorId,
+      reason: params.reason ?? null,
+    });
+    const dup = this.checkDuplicateCommand(params.commandId, cmdFp, params.now);
+    if (dup) {
+      const existingReq = this.requests.get(params.requestId);
+      return {
+        receipt: dup,
+        request: dup.accepted && existingReq ? structuredClone(existingReq) : undefined,
+      };
+    }
+
+    const req = this.requests.get(params.requestId);
+    if (!req) return this.reject(params.commandId, cmdFp, "request_not_found", params.now);
+    if (req.status !== "pending") {
+      return this.reject(params.commandId, cmdFp, `already_${req.status}`, params.now);
+    }
+    if (params.now > req.expiresAt) {
+      this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
+      this.emit("request_expired", req.sessionId, params.now, { requestId: req.id });
+      return this.reject(params.commandId, cmdFp, "request_expired", params.now);
+    }
+    const updated: InteractionRequest = deepFreeze({
+      ...req,
+      status: "declined",
+      answeredBy: params.trustedActorId,
+      answeredAt: params.now,
+      failureReason: params.reason,
+    });
+    this.requests.set(req.id, updated);
+    this.emit("request_declined", req.sessionId, params.now, {
+      requestId: req.id,
+      kind: req.kind,
+      answeredBy: params.trustedActorId,
+    });
+    return { receipt: this.accept(params.commandId, cmdFp, params.now), request: structuredClone(updated) };
+  }
+
+  /**
+   * Resolves a pending takeover request after a human completes or hands off direct control.
+   */
+  resolveTakeover(params: {
+    readonly commandId: string;
+    readonly requestId: string;
+    readonly trustedActorId: string;
+    readonly now: number;
+  }): { readonly receipt: CommandReceipt; readonly request?: TakeoverInteractionRequest } {
+    assertFiniteTimestamp(params.now, "now");
+    const cmdFp = hashPayload({
+      op: "resolveTakeover",
+      requestId: params.requestId,
+      trustedActorId: params.trustedActorId,
+    });
+    const dup = this.checkDuplicateCommand(params.commandId, cmdFp, params.now);
+    if (dup) {
+      const existingReq = this.requests.get(params.requestId);
+      return {
+        receipt: dup,
+        request:
+          dup.accepted && existingReq?.kind === "takeover" ? structuredClone(existingReq) : undefined,
+      };
+    }
+
+    const req = this.requests.get(params.requestId);
+    if (!req || req.kind !== "takeover") {
+      return this.reject(params.commandId, cmdFp, "request_not_found", params.now);
+    }
+    if (req.status !== "pending") {
+      return this.reject(params.commandId, cmdFp, `already_${req.status}`, params.now);
+    }
+    if (params.now > req.expiresAt) {
+      this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
+      this.emit("request_expired", req.sessionId, params.now, { requestId: req.id });
+      return this.reject(params.commandId, cmdFp, "request_expired", params.now);
+    }
+
+    const updated: TakeoverInteractionRequest = deepFreeze({
+      ...req,
+      status: "answered",
+      answeredBy: params.trustedActorId,
+      answeredAt: params.now,
+    });
+    this.requests.set(req.id, updated);
+    this.emit("request_answered", req.sessionId, params.now, {
+      requestId: req.id,
+      kind: "takeover",
+      resourceId: req.resourceId,
+      answeredBy: params.trustedActorId,
+    });
+    return {
+      receipt: this.accept(params.commandId, cmdFp, params.now),
+      request: structuredClone(updated),
+    };
   }
 
   /**
    * Atomically resolves an approval request and mints a bound single-use ApprovalGrant.
-   * Principal identity MUST be injected by trusted auth middleware, never trusted from client payload.
+   * Re-verifies immutable args snapshot and constructs the grant BEFORE committing state/events.
+   * Identical network retries with the same `commandId` return the active grant while preserving
+   * single-winner semantics.
    */
   approve(params: {
     readonly commandId: string;
     readonly requestId: string;
     readonly scope: ApprovalScope;
     readonly expectedArgsHash: string;
+    /** Server-read live business state digest (NEVER trust a client-supplied value). */
     readonly liveStateHash: string;
     readonly trustedActorId: string;
     readonly now: number;
   }): ResolveApprovalResult {
-    const dup = this.commandReceipts.get(params.commandId);
-    if (dup) return { receipt: { ...dup, status: "duplicate" } };
+    assertFiniteTimestamp(params.now, "now");
+    const cmdFp = hashPayload({
+      op: "approve",
+      requestId: params.requestId,
+      scope: params.scope,
+      expectedArgsHash: params.expectedArgsHash,
+      liveStateHash: params.liveStateHash,
+      trustedActorId: params.trustedActorId,
+    });
+    const dup = this.checkDuplicateCommand(params.commandId, cmdFp, params.now);
+    if (dup) {
+      const existingReq = this.requests.get(params.requestId);
+      const tracked = this.trackedGrants.get(params.requestId);
+      const grantStillUsable =
+        dup.accepted &&
+        tracked !== undefined &&
+        !tracked.revoked &&
+        !tracked.consumed &&
+        params.now <= tracked.expiresAt &&
+        !this.isCapabilityRevoked(tracked.sessionId, tracked.toolName);
+      return {
+        receipt: dup,
+        request:
+          dup.accepted && existingReq?.kind === "approval" ? structuredClone(existingReq) : undefined,
+        grant: grantStillUsable ? { ...tracked.grant } : undefined,
+      };
+    }
 
     const req = this.requests.get(params.requestId);
     if (!req || req.kind !== "approval") {
-      return this.reject(params.commandId, "request_not_found", params.now);
+      return this.reject(params.commandId, cmdFp, "request_not_found", params.now);
     }
     if (req.status !== "pending") {
-      return this.reject(params.commandId, `already_${req.status}`, params.now);
+      return this.reject(params.commandId, cmdFp, `already_${req.status}`, params.now);
     }
     if (params.now > req.expiresAt) {
-      this.requests.set(req.id, { ...req, status: "expired" });
+      this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
       this.emit("request_expired", req.sessionId, params.now, { requestId: req.id });
-      return this.reject(params.commandId, "request_expired", params.now);
+      return this.reject(params.commandId, cmdFp, "request_expired", params.now);
     }
     if (req.responseCapability === "not_resumable") {
-      return this.reject(params.commandId, "not_resumable", params.now);
+      return this.reject(params.commandId, cmdFp, "not_resumable", params.now);
     }
     if (req.irreversible && params.scope === "always") {
-      return this.reject(params.commandId, "always_scope_forbidden_for_irreversible", params.now);
+      return this.reject(params.commandId, cmdFp, "always_scope_forbidden_for_irreversible", params.now);
     }
-    if (params.expectedArgsHash !== req.argsHash) {
-      return this.reject(params.commandId, "args_hash_mismatch", params.now);
+    const recomputedHash = fingerprintToolInvocation(req.toolName, req.arguments);
+    if (recomputedHash !== req.argsHash || params.expectedArgsHash !== recomputedHash) {
+      return this.reject(params.commandId, cmdFp, "args_hash_mismatch", params.now);
     }
     if (params.liveStateHash !== req.expectedStateHash) {
-      this.requests.set(req.id, { ...req, status: "superseded", failureReason: "state_drifted" });
+      this.requests.set(req.id, deepFreeze({ ...req, status: "superseded", failureReason: "state_drifted" }));
       this.emit("request_superseded", req.sessionId, params.now, {
         requestId: req.id,
         reason: "state_drifted",
       });
-      return this.reject(params.commandId, "state_drifted", params.now);
+      return this.reject(params.commandId, cmdFp, "state_drifted", params.now);
     }
     if (this.isCapabilityRevoked(req.sessionId, req.toolName)) {
-      return this.reject(params.commandId, "capability_revoked", params.now);
+      return this.reject(params.commandId, cmdFp, "capability_revoked", params.now);
     }
 
-    const updated: ApprovalInteractionRequest = {
+    // Construct grant BEFORE mutating state so any constructor failure leaves request cleanly pending.
+    const grant = createApprovalGrant({
+      sessionId: req.sessionId,
+      callId: req.callId,
+      toolName: req.toolName,
+      arguments: structuredClone(req.arguments),
+      approvedBy: params.trustedActorId,
+      expiresAt: req.expiresAt,
+      expectedStateHash: req.expectedStateHash,
+    });
+    if (grant.argsHash !== req.argsHash) {
+      throw new Error("Internal invariant violation: approval grant argsHash diverged from request snapshot");
+    }
+
+    const updated: ApprovalInteractionRequest = deepFreeze({
       ...req,
       status: "answered",
       grantedScope: params.scope,
       answeredBy: params.trustedActorId,
       answeredAt: params.now,
-    };
+    });
     this.requests.set(req.id, updated);
+    this.trackedGrants.set(req.id, {
+      requestId: req.id,
+      sessionId: req.sessionId,
+      runId: req.runId,
+      callId: req.callId,
+      toolName: req.toolName,
+      argsHash: req.argsHash,
+      expiresAt: req.expiresAt,
+      grant,
+      revoked: false,
+      suspendedForDelivery: false,
+      consumed: false,
+    });
     this.emit("request_answered", req.sessionId, params.now, {
       requestId: req.id,
       kind: "approval",
       scope: params.scope,
       answeredBy: params.trustedActorId,
     });
-
-    const grant = createApprovalGrant({
-      sessionId: req.sessionId,
-      callId: req.callId,
-      toolName: req.toolName,
-      arguments: req.arguments,
-      approvedBy: params.trustedActorId,
-      expiresAt: req.expiresAt,
-      expectedStateHash: req.expectedStateHash,
-    });
-    return { receipt: this.accept(params.commandId, params.now), request: updated, grant };
+    return {
+      receipt: this.accept(params.commandId, cmdFp, params.now),
+      request: structuredClone(updated),
+      grant: { ...grant },
+    };
   }
 
   /**
    * Records provider delivery outcome independently of user answer acceptance.
-   * If provider disappeared, the recorded user answer is preserved while status becomes delivery_failed.
+   * - On delivery failure, preserves the recorded user answer, suspends approval execution
+   *   (preventing un-delivered execution), and purges any unconsumed secret from the vault.
+   * - Supports controlled redelivery from `delivery_failed` for non-secret requests if the
+   *   request has not expired, been cancelled, or had its capability revoked.
    */
   recordDeliveryOutcome(
     requestId: string,
@@ -468,47 +951,97 @@ export class InteractionRequestStore {
     now: number,
     failureReason?: string
   ): InteractionRequest {
+    assertFiniteTimestamp(now, "now");
     const req = this.requests.get(requestId);
-    if (!req || req.status !== "answered") {
+    if (!req || (req.status !== "answered" && req.status !== "delivery_failed")) {
       throw new Error(`Cannot record delivery outcome for request ${requestId} in state ${req?.status ?? "missing"}`);
     }
-    const next: InteractionRequest = delivered
-      ? { ...req, status: "delivered" }
-      : { ...req, status: "delivery_failed", failureReason: failureReason ?? "provider_unavailable" };
+    if (req.status === "delivery_failed" && req.kind === "secret") {
+      throw new Error(`Secret request ${requestId} was purged after delivery failure and cannot be redelivered`);
+    }
+    if (delivered) {
+      if (now > req.expiresAt) {
+        const tracked = this.trackedGrants.get(requestId);
+        if (tracked) tracked.revoked = true;
+        if (req.kind === "secret") this.secretVault.revokeByRequest(requestId);
+        this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
+        this.emit("request_expired", req.sessionId, now, { requestId });
+        throw new Error(`Cannot deliver expired request ${requestId}`);
+      }
+      if (req.kind === "approval") {
+        const tracked = this.trackedGrants.get(requestId);
+        if (!tracked || tracked.revoked || this.isCapabilityRevoked(req.sessionId, req.toolName)) {
+          throw new Error(`Cannot deliver revoked approval request ${requestId}`);
+        }
+        tracked.suspendedForDelivery = false;
+      }
+    } else {
+      const tracked = this.trackedGrants.get(requestId);
+      if (tracked) tracked.suspendedForDelivery = true;
+      if (req.kind === "secret") this.secretVault.revokeByRequest(requestId);
+    }
+    const next: InteractionRequest = deepFreeze(
+      delivered
+        ? { ...req, status: "delivered", failureReason: undefined }
+        : { ...req, status: "delivery_failed", failureReason: failureReason ?? "provider_unavailable" }
+    );
     this.requests.set(requestId, next);
     this.emit(delivered ? "request_delivered" : "request_delivery_failed", req.sessionId, now, {
       requestId,
       answeredBy: req.answeredBy,
       failureReason: delivered ? undefined : next.failureReason,
     });
-    return next;
+    return structuredClone(next);
   }
 
-  markExecuted(requestId: string, now: number, externalReceiptId: string): InteractionRequest {
-    const req = this.requests.get(requestId);
-    if (!req || req.status !== "delivered") {
-      throw new Error(`Cannot mark request ${requestId} executed before delivery confirmation`);
+  /**
+   * Marks an approved, delivered, non-expired, non-revoked approval request as externally verified.
+   * Non-approval requests (question / secret / takeover) cannot enter `executed`.
+   */
+  markExecuted(requestId: string, now: number, externalReceiptId: string): ApprovalInteractionRequest {
+    assertFiniteTimestamp(now, "now");
+    if (externalReceiptId.trim().length === 0) {
+      throw new Error("externalReceiptId must be a non-empty string");
     }
-    const next: InteractionRequest = { ...req, status: "executed" };
+    const req = this.requests.get(requestId);
+    if (!req || req.kind !== "approval") {
+      throw new Error(`Only approval requests can transition to executed (got ${req?.kind ?? "missing"})`);
+    }
+    if (!this.canExecuteApprovedGrant(requestId, now)) {
+      throw new Error(
+        `Approval request ${requestId} is not executable (status=${req.status}, expired=${now > req.expiresAt}, revoked=${this.isCapabilityRevoked(req.sessionId, req.toolName)})`
+      );
+    }
+    const tracked = this.trackedGrants.get(requestId)!;
+    tracked.consumed = true;
+    const next: ApprovalInteractionRequest = deepFreeze({ ...req, status: "executed" });
     this.requests.set(requestId, next);
     this.emit("request_executed", req.sessionId, now, { requestId, externalReceiptId });
-    return next;
+    return structuredClone(next);
   }
 
   cancelByRun(runId: string, now: number): number {
+    assertFiniteTimestamp(now, "now");
+    this.secretVault.purgeExpired(now);
     let cancelled = 0;
     for (const [id, req] of this.requests.entries()) {
-      if (req.runId === runId && req.status === "pending") {
-        this.requests.set(id, { ...req, status: "cancelled" });
-        this.emit("request_cancelled", req.sessionId, now, { requestId: id, runId });
-        cancelled += 1;
+      if (req.runId === runId) {
+        const tracked = this.trackedGrants.get(id);
+        if (tracked && !tracked.consumed) tracked.revoked = true;
+        if (req.kind === "secret") this.secretVault.revokeByRequest(id);
+        if (req.status === "pending") {
+          this.requests.set(id, deepFreeze({ ...req, status: "cancelled" }));
+          this.emit("request_cancelled", req.sessionId, now, { requestId: id, runId });
+          cancelled += 1;
+        }
       }
     }
     return cancelled;
   }
 
   /**
-   * Out-of-band secret answer: secret value enters vault only; thread events receive opaque ref status only.
+   * Out-of-band secret answer: enforces expiry & resumability, stores secret in vault only,
+   * and records only opaque ref status in thread events.
    */
   submitSecretOutOfBand(params: {
     readonly commandId: string;
@@ -517,41 +1050,68 @@ export class InteractionRequestStore {
     readonly trustedActorId: string;
     readonly now: number;
   }): { readonly receipt: CommandReceipt; readonly secretRef?: string } {
-    const dup = this.commandReceipts.get(params.commandId);
-    if (dup) return { receipt: { ...dup, status: "duplicate" } };
+    assertFiniteTimestamp(params.now, "now");
+    this.secretVault.purgeExpired(params.now);
+    const cmdFp = hashPayload({
+      op: "submitSecretOutOfBand",
+      requestId: params.requestId,
+      trustedActorId: params.trustedActorId,
+      secretDigest: hashPayload(params.secretValue),
+    });
+    const dup = this.checkDuplicateCommand(params.commandId, cmdFp, params.now);
+    if (dup) return { receipt: dup };
 
     const req = this.requests.get(params.requestId);
-    if (!req || req.kind !== "secret" || req.status !== "pending") {
-      return { receipt: this.reject(params.commandId, "secret_request_not_pending", params.now).receipt };
+    if (!req || req.kind !== "secret") {
+      return { receipt: this.reject(params.commandId, cmdFp, "request_not_found", params.now).receipt };
     }
-    const ref = this.secretVault.store(req.sessionId, req.id, params.secretValue, req.expiresAt);
-    const updated: SecretInteractionRequest = {
+    if (req.status !== "pending") {
+      return { receipt: this.reject(params.commandId, cmdFp, `already_${req.status}`, params.now).receipt };
+    }
+    if (params.now > req.expiresAt) {
+      this.requests.set(req.id, deepFreeze({ ...req, status: "expired" }));
+      this.emit("request_expired", req.sessionId, params.now, { requestId: req.id });
+      return { receipt: this.reject(params.commandId, cmdFp, "request_expired", params.now).receipt };
+    }
+    if (req.responseCapability === "not_resumable") {
+      return { receipt: this.reject(params.commandId, cmdFp, "not_resumable", params.now).receipt };
+    }
+
+    const ref = this.secretVault.store(
+      req.sessionId,
+      req.id,
+      params.secretValue,
+      req.expiresAt,
+      params.now
+    );
+    const updated: SecretInteractionRequest = deepFreeze({
       ...req,
       status: "answered",
       secretRef: ref,
       answeredBy: params.trustedActorId,
       answeredAt: params.now,
-    };
+    });
     this.requests.set(req.id, updated);
     this.emit("secret_ref_issued", req.sessionId, params.now, {
       requestId: req.id,
       delivery: req.delivery,
       refIssued: true,
     });
-    return { receipt: this.accept(params.commandId, params.now), secretRef: ref };
+    return { receipt: this.accept(params.commandId, cmdFp, params.now), secretRef: ref };
   }
 
   consumeSecretRef(
     ref: string,
     sessionId: string,
+    requestId: string,
     now: number
   ): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly reason: string } {
-    return this.secretVault.consumeOnce(ref, sessionId, now);
+    return this.secretVault.consumeOnce(ref, sessionId, requestId, now);
   }
 
   /**
    * Reduces live session state into a privacy-safe attention signal (OSC 7501 / inbox pill).
-   * Only emits whitelisted request titles or first error line — NEVER raw user prompt or secret.
+   * Filters expired requests, prioritizes blocking kinds deterministically, and strips control chars.
    */
   projectRunStatus(params: {
     readonly sessionId: string;
@@ -560,7 +1120,8 @@ export class InteractionRequestStore {
     readonly completed?: boolean;
     readonly now: number;
   }): RunStatusProjection {
-    const pending = this.listPending(params.sessionId);
+    assertFiniteTimestamp(params.now, "now");
+    const pending = this.listPending(params.sessionId, params.now);
     if (pending.length > 0) {
       const top = pending[0]!;
       const blockedKind: BlockedKind =
@@ -574,7 +1135,7 @@ export class InteractionRequestStore {
       return {
         kind: "blocked",
         blockedKind,
-        summary: top.title.split(/\r?\n/, 1)[0] ?? top.kind,
+        summary: sanitizeSingleLineSummary(top.title, top.kind),
         pendingRequestCount: pending.length,
         updatedAt: params.now,
       };
@@ -585,7 +1146,7 @@ export class InteractionRequestStore {
     if (params.lastErrorLine) {
       return {
         kind: "error",
-        summary: params.lastErrorLine.split(/\r?\n/, 1)[0] ?? "Error",
+        summary: sanitizeSingleLineSummary(params.lastErrorLine, "Error"),
         pendingRequestCount: 0,
         updatedAt: params.now,
       };
@@ -598,7 +1159,7 @@ export class InteractionRequestStore {
     };
   }
 
-  private accept(commandId: string, now: number): CommandReceipt {
+  private accept(commandId: string, fingerprint: string, now: number): CommandReceipt {
     const receipt: CommandReceipt = {
       commandId,
       accepted: true,
@@ -606,11 +1167,16 @@ export class InteractionRequestStore {
       revision: this.seq,
       recordedAt: now,
     };
-    this.commandReceipts.set(commandId, receipt);
+    this.commandReceipts.set(commandId, { receipt, fingerprint });
     return receipt;
   }
 
-  private reject(commandId: string, reason: string, now: number): { readonly receipt: CommandReceipt } {
+  private reject(
+    commandId: string,
+    fingerprint: string,
+    reason: string,
+    now: number
+  ): { readonly receipt: CommandReceipt } {
     const receipt: CommandReceipt = {
       commandId,
       accepted: false,
@@ -619,7 +1185,51 @@ export class InteractionRequestStore {
       revision: this.seq,
       recordedAt: now,
     };
-    this.commandReceipts.set(commandId, receipt);
+    this.commandReceipts.set(commandId, { receipt, fingerprint });
     return { receipt };
   }
+}
+
+/**
+ * Bridges `InteractionRequestStore` directly into the Agent Loop's `preToolUse` execution boundary
+ * (compose before `createPolicyHook` via `composeHooks`):
+ * 1. Immediately denies ANY tool whose capability has been revoked for the session (even if no
+ *    approval was required or a prior ApprovalGrant was already issued).
+ * 2. When an approval request exists for `(sessionId, toolCall.id)`, verifies via
+ *    `canExecuteApprovedGrant` AND immutable `argsHash` that the grant is delivered, unexpired,
+ *    unrevoked, unconsumed, and unmodified right at tool execution time.
+ */
+export function createInteractionExecutionHook(
+  store: InteractionRequestStore,
+  options?: { readonly now?: () => number }
+): HarnessHooks {
+  const nowFn = options?.now ?? (() => Date.now());
+  return {
+    preToolUse(ctx) {
+      if (store.isCapabilityRevoked(ctx.sessionId, ctx.toolCall.name)) {
+        return {
+          action: "deny",
+          reason: `Capability "${ctx.toolCall.name}" has been revoked for session "${ctx.sessionId}"`,
+        };
+      }
+      const approvalReq = store.findLatestApprovalByCallId(ctx.sessionId, ctx.toolCall.id);
+      if (approvalReq) {
+        const now = nowFn();
+        if (!store.canExecuteApprovedGrant(approvalReq.id, now)) {
+          return {
+            action: "deny",
+            reason: `Approval request "${approvalReq.id}" is not executable (status=${approvalReq.status})`,
+          };
+        }
+        const liveArgsHash = fingerprintToolInvocation(ctx.toolCall.name, ctx.toolCall.arguments);
+        if (liveArgsHash !== approvalReq.argsHash) {
+          return {
+            action: "deny",
+            reason: `Tool invocation arguments diverged from approved snapshot for "${approvalReq.id}"`,
+          };
+        }
+      }
+      return { action: "allow" };
+    },
+  };
 }

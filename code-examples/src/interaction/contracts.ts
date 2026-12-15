@@ -96,6 +96,7 @@ export type InteractionCommand =
       readonly requestId: string;
       readonly scope: ApprovalScope;
       readonly expectedArgsHash: string;
+      /** Optional client-observed digest; the server MUST still compare against server-read `liveStateHash`. */
       readonly expectedStateHash?: string;
     }
   | { readonly type: "decline"; readonly requestId: string; readonly reason?: string }
@@ -106,7 +107,8 @@ export interface CommandEnvelope {
   readonly commandId: string;
   readonly sessionId: string;
   readonly runId: string;
-  readonly expectedRevision: number;
+  /** Optional optimistic-concurrency version (enforced on queued-input edits and artifact patches). */
+  readonly expectedRevision?: number;
   readonly command: InteractionCommand;
 }
 

@@ -23,7 +23,14 @@
 cd code-examples
 npm run typecheck
 npm test
+npm run test:conformance
+npm run eval:offline
+cd ..
+node scripts/verify-book.mjs
+node scripts/build-site.mjs
 ```
+
+> **欢迎贡献生产失败案例**：若你在真实工程中遇到可复现的 Harness 边界事故（如上下文截断、权限泄露、缓存击穿、幂等重放等），欢迎在 `code-examples/cases/<case-name>/` 下提交最小复现目录，格式参考 [code-examples/cases/README.md](code-examples/cases/README.md)。
 
 ## 4. 图表规范（`assets/diagrams/*.svg`）与链接检查
 

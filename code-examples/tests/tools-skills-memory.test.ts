@@ -393,6 +393,19 @@ test("hybridSearchRRF enforces document-level ACL pre-filtering and isolates BM2
     engHits.map((h) => h.id),
     ["eng-public-policy"]
   );
+  // Both lexical AND dense legs MUST fire for authorized ACL doc (2 / 61, NOT dense-only 1 / 61!)
+  assert.ok(Math.abs((engHits[0]?.score ?? 0) - 2 / 61) < 1e-12);
+
+  // 1b. Pure lexical hit (orthogonal query embedding [0, 1]) MUST STILL match authorized ACL doc!
+  const lexicalOnlyDocs = [
+    { id: "err-40p01", text: "PostgreSQL deadlock 40P01 retry policy", embedding: [0, 1], allowedPrincipals: ["role:eng"] },
+  ];
+  const lexOnlyHits = hybridSearchRRF(lexicalOnlyDocs, "40P01", [1, 0], 5, 60, "role:eng");
+  assert.deepEqual(
+    lexOnlyHits.map((h) => h.id),
+    ["err-40p01"]
+  );
+  assert.ok(Math.abs((lexOnlyHits[0]?.score ?? 0) - 1 / 61) < 1e-12);
 
   // 2. Missing principal MUST fail-closed for ACL-protected documents
   const anonHits = hybridSearchRRF(docs, "compensation policy", [1, 0], 5, 60);
@@ -402,4 +415,21 @@ test("hybridSearchRRF enforces document-level ACL pre-filtering and isolates BM2
   const scoreWithSecrets = bm25Rank(docs, "compensation", 1.5, 0.75, "role:eng")[0]?.score;
   const scoreWithoutSecrets = bm25Rank([docs[5]!], "compensation", 1.5, 0.75, "role:eng")[0]?.score;
   assert.equal(scoreWithSecrets, scoreWithoutSecrets);
+
+  // 4. Invalid topK / rrfK / duplicate IDs MUST throw
+  assert.throws(() => hybridSearchRRF(docs, "policy", [1, 0], 0, 60, "role:eng"), RangeError);
+  assert.throws(() => hybridSearchRRF(docs, "policy", [1, 0], -1, 60, "role:eng"), RangeError);
+  assert.throws(() => hybridSearchRRF(docs, "policy", [1, 0], 5, -1, "role:eng"), RangeError);
+  assert.throws(
+    () =>
+      hybridSearchRRF(
+        [
+          { id: "dup", text: "a", embedding: [1, 0] },
+          { id: "dup", text: "b", embedding: [1, 0] },
+        ],
+        "a",
+        [1, 0]
+      ),
+    /Duplicate document id/
+  );
 });

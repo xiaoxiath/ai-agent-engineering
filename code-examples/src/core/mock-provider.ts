@@ -69,6 +69,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
           return {
             role: "assistant",
             content: m.content || null,
+            ...(m.reasoningContent !== undefined ? { reasoning_content: m.reasoningContent } : {}),
             tool_calls: m.toolCalls.map((tc) => ({
               id: tc.id,
               type: "function",
@@ -76,7 +77,13 @@ export class OpenAICompatibleProvider implements ModelProvider {
             })),
           };
         }
-        return { role: m.role, content: m.content };
+        return {
+          role: m.role,
+          content: m.content,
+          ...(m.role === "assistant" && m.reasoningContent !== undefined
+            ? { reasoning_content: m.reasoningContent }
+            : {}),
+        };
       }),
     ];
 
@@ -125,6 +132,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         finish_reason: string;
         message: {
           content: string | null;
+          reasoning_content?: string | null;
           tool_calls?: Array<{
             id: string;
             function: { name: string; arguments: string };
@@ -169,27 +177,33 @@ export class OpenAICompatibleProvider implements ModelProvider {
       }
     });
 
-    const hasPromptTokens =
-      typeof json.usage?.prompt_tokens === "number" && Number.isFinite(json.usage.prompt_tokens);
-    const hasCompletionTokens =
-      typeof json.usage?.completion_tokens === "number" && Number.isFinite(json.usage.completion_tokens);
-    const usageMissing = !json.usage || !hasPromptTokens || !hasCompletionTokens;
+    const isSafeNonNegInt = (n: unknown): n is number =>
+      typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+    const rawPrompt = json.usage?.prompt_tokens;
+    const rawCompletion = json.usage?.completion_tokens;
+    const rawCached = json.usage?.prompt_tokens_details?.cached_tokens;
+    const validPrompt = isSafeNonNegInt(rawPrompt);
+    const validCompletion = isSafeNonNegInt(rawCompletion);
+    const validCached = rawCached === undefined || (isSafeNonNegInt(rawCached) && (!validPrompt || rawCached <= rawPrompt));
+    const usageMissing = !json.usage || !validPrompt || !validCompletion || !validCached;
     const usage: TokenUsage = {
-      inputTokens: hasPromptTokens ? json.usage!.prompt_tokens! : 0,
-      outputTokens: hasCompletionTokens ? json.usage!.completion_tokens! : 0,
-      cacheReadTokens: json.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      inputTokens: validPrompt ? rawPrompt : 0,
+      outputTokens: validCompletion ? rawCompletion : 0,
+      cacheReadTokens: validCached && rawCached !== undefined ? rawCached : 0,
       ...(usageMissing ? { missing: true } : {}),
     };
 
     // Preserve abnormal upstream finish_reason FIRST—NEVER let presence of tool_calls
-    // overwrite `length`, `content_filter`, or `error` into a normal `"tool_calls"` turn!
+    // overwrite `length`, `content_filter`, or `error` into a normal `"tool_calls"` turn,
+    // and treat `finish_reason === "tool_calls"` with an empty tool_calls array as `"error"`.
     const rawFinish = choice.finish_reason;
+    const hasToolCalls = Boolean(toolCalls && toolCalls.length > 0);
     let finishReason: ModelResponse["finishReason"];
     if (rawFinish === "length") {
       finishReason = "length";
     } else if (rawFinish === "content_filter") {
       finishReason = "content_filter";
-    } else if (rawFinish === "tool_calls" || (rawFinish === "stop" && toolCalls && toolCalls.length > 0)) {
+    } else if ((rawFinish === "tool_calls" || rawFinish === "stop") && hasToolCalls) {
       finishReason = "tool_calls";
     } else if (rawFinish === "stop") {
       finishReason = "stop";
@@ -201,7 +215,10 @@ export class OpenAICompatibleProvider implements ModelProvider {
       message: {
         role: "assistant",
         content: choice.message.content ?? "",
-        toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
+        toolCalls: hasToolCalls ? toolCalls : undefined,
+        ...(typeof choice.message.reasoning_content === "string"
+          ? { reasoningContent: choice.message.reasoning_content }
+          : {}),
       },
       finishReason,
       usage,

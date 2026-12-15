@@ -9,6 +9,8 @@ test("Ch14 end-to-end coding agent fixes bug and passes independent final-state 
   assert.equal(res.steps, 4);
   assert.equal(res.spanCount, 9);
   assert.equal(res.totalCostUsd, 0.011625);
+  assert.ok(res.persistedEvents > 0);
+  assert.equal(res.evalPassPower3, 1);
 });
 
 test("Ch15 end-to-end enterprise refund agent pauses, reloads from disk, verifies bound approval, and executes idempotently", async () => {
@@ -17,6 +19,6 @@ test("Ch15 end-to-end enterprise refund agent pauses, reloads from disk, verifie
   assert.equal(res.secondStopReason, "completed");
   assert.equal(res.refundExecutions, 1);
   assert.equal(res.finalCheckpointStatus, "completed");
-  assert.equal(res.storedEvents, 17);
+  assert.equal(res.storedEvents, 24);
   assert.equal(res.agUiFrames, 17);
 });

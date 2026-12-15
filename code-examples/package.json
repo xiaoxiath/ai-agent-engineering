@@ -1,9 +1,9 @@
 {
   "name": "ai-agent-engineering-harness",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
-  "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (2nd Ed., 2026).",
+  "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (v2.1).",
   "engines": {
     "node": ">=22.0.0"
   },
@@ -11,6 +11,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/tests/*.test.js",
+    "test:conformance": "npm run build && node dist/src/conformance/harness-conformance.js",
+    "eval:offline": "npm run build && node dist/src/eval/benchmark-suite.js",
+    "eval:live": "npm run build && node dist/src/eval/benchmark-suite.js --live",
     "demo:minimal": "npm run build && node dist/src/examples/minimal-50-line-loop.js",
     "demo:coding": "npm run build && node dist/src/examples/coding-agent-demo.js",
     "demo:enterprise": "npm run build && node dist/src/examples/enterprise-agent-demo.js",

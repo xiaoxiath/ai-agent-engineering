@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 permissions:
   contents: read
   pages: write
@@ -25,11 +28,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: code-examples/package-lock.json
+
+      - name: Verify reference harness tests & conformance before deploy
+        working-directory: code-examples
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run test:conformance
 
       - name: Verify book integrity
         run: node scripts/verify-book.mjs
 
-      - name: Build zero-dependency multi-page static reading site
+      - name: Build zero-dependency multi-page static reading site (with Interactive Labs & EN Preview)
         run: node scripts/build-site.mjs --out-dir site-dist
 
       - name: Upload Pages artifact

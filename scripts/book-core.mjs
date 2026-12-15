@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const GITHUB_BASE = "https://github.com/xiaoxiath/ai-agent-engineering/blob/main/";
+export const BOOK_GIT_REF = (process.env.BOOK_GIT_REF || "main").trim() || "main";
+export const GITHUB_BASE = `https://github.com/xiaoxiath/ai-agent-engineering/blob/${BOOK_GIT_REF}/`;
 
 export const BOOK_MANIFEST = [
   { slug: "preface", kind: "front", part: null, file: "PREFACE.md" },
@@ -32,6 +33,7 @@ export const BOOK_MANIFEST = [
   { slug: "appendix-b", kind: "appendix", part: "附录", file: "appendix/appendix-b-references.md" },
   { slug: "appendix-c", kind: "appendix", part: "附录", file: "appendix/appendix-c-production-checklist.md" },
   { slug: "appendix-d", kind: "appendix", part: "附录", file: "appendix/appendix-d-glossary.md" },
+  { slug: "appendix-e", kind: "appendix", part: "附录", file: "appendix/appendix-e-snapshots-and-triad.md" },
 ];
 
 export function escapeHtml(str) {
@@ -477,8 +479,8 @@ export function inlineSvgDiagram(mdAbsPath, relHref, altText, ctx) {
   return `<figure class="diagram">${raw}<figcaption>${escapeHtml(altText)}</figcaption></figure>`;
 }
 
-export function renderInline(rawText, mdAbsPath, ctx) {
-  const tokens = [];
+export function renderInline(rawText, mdAbsPath, ctx, sharedTokens = null) {
+  const tokens = sharedTokens ?? [];
   const stash = (html) => {
     const key = `\uE000T${tokens.length}\uE001`;
     tokens.push(html);
@@ -504,7 +506,9 @@ export function renderInline(rawText, mdAbsPath, ctx) {
 
   text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
     const resolved = ctx.resolveHref(mdAbsPath, href.trim());
-    const inner = renderInline(label, mdAbsPath, ctx);
+    // Share the parent `tokens` array so inline code inside links (e.g., `[`name`](foo.md)`)
+    // preserves its stashed placeholder instead of resolving against an empty child array.
+    const inner = renderInline(label, mdAbsPath, ctx, tokens);
     const isExt = /^https?:\/\//.test(resolved);
     const attrs = isExt ? ' target="_blank" rel="noopener noreferrer"' : "";
     return stash(`<a href="${escapeHtml(resolved)}"${attrs}>${inner}</a>`);
@@ -542,6 +546,10 @@ export function renderInline(rawText, mdAbsPath, ctx) {
     return `<strong>${renderedInner}</strong>`;
   });
   text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
+
+  if (sharedTokens !== null) {
+    return text;
+  }
 
   let prev;
   do {
@@ -819,44 +827,52 @@ export function extractSectionSearchChunks(sec) {
     sectionTitle: sec.title,
     lines: [],
   };
-  let inFence = false;
+  let fenceLen = 0;
 
   for (const line of lines) {
-    if (/^`{3,}/.test(line.trim())) {
-      inFence = !inFence;
+    const trimmed = line.trim();
+    const openFence = /^(`{3,})/.exec(trimmed);
+    if (fenceLen === 0 && openFence) {
+      fenceLen = openFence[1].length;
       current.lines.push(line);
       continue;
     }
-    if (!inFence) {
-      const hm = /^(#{1,4})\s+(.+)$/.exec(line);
-      if (hm) {
-        const level = hm[1].length;
-        const rawTitle = hm[2].trim();
-        const hid = makeStableHeadingId(rawTitle, usedIds, "");
-        if (level === 2 || level === 3) {
-          const bodyText = stripMarkdownForSearch(current.lines.join("\n"));
-          if (bodyText) {
-            chunks.push({
-              slug: current.slug,
-              hash: current.hash,
-              chapterTitle: current.chapterTitle,
-              sectionTitle: current.sectionTitle,
-              body: bodyText,
-            });
-          }
-          const cleanHeading = rawTitle
-            .replace(/`([^`]+)`/g, "$1")
-            .replace(/\*\*([^*]+)\*\*/g, "$1")
-            .replace(/\*([^*]+)\*/g, "$1");
-          current = {
-            slug: sec.slug,
-            hash: `#${hid}`,
-            chapterTitle: sec.title,
-            sectionTitle: cleanHeading,
-            lines: [],
-          };
-          continue;
+    if (fenceLen > 0) {
+      const closeFence = /^(`{3,})\s*$/.exec(trimmed);
+      if (closeFence && closeFence[1].length >= fenceLen) {
+        fenceLen = 0;
+      }
+      current.lines.push(line);
+      continue;
+    }
+    const hm = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (hm) {
+      const level = hm[1].length;
+      const rawTitle = hm[2].trim();
+      const hid = makeStableHeadingId(rawTitle, usedIds, "");
+      if (level === 2 || level === 3) {
+        const bodyText = stripMarkdownForSearch(current.lines.join("\n"));
+        if (bodyText) {
+          chunks.push({
+            slug: current.slug,
+            hash: current.hash,
+            chapterTitle: current.chapterTitle,
+            sectionTitle: current.sectionTitle,
+            body: bodyText,
+          });
         }
+        const cleanHeading = rawTitle
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/\*\*([^*]+)\*\*/g, "$1")
+          .replace(/\*([^*]+)\*/g, "$1");
+        current = {
+          slug: sec.slug,
+          hash: `#${hid}`,
+          chapterTitle: sec.title,
+          sectionTitle: cleanHeading,
+          lines: [],
+        };
+        continue;
       }
     }
     current.lines.push(line);

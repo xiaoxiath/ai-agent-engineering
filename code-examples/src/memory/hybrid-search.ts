@@ -70,14 +70,22 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-export function bm25Rank(
-  docs: readonly IndexedDocument[],
+function assertUniqueDocIds(docs: readonly IndexedDocument[]): void {
+  const seen = new Set<string>();
+  for (const doc of docs) {
+    if (seen.has(doc.id)) {
+      throw new Error(`Duplicate document id "${doc.id}" in hybrid search corpus.`);
+    }
+    seen.add(doc.id);
+  }
+}
+
+function bm25RankAuthorized(
+  authorized: readonly IndexedDocument[],
   query: string,
   k1 = 1.5,
-  b = 0.75,
-  principal?: string | readonly string[]
+  b = 0.75
 ): SearchHit[] {
-  const authorized = filterAuthorizedDocs(docs, principal);
   const queryTerms = tokenize(query);
   const tokenizedDocs = authorized.map((d) =>
     tokenize(d.contextHeader ? `${d.contextHeader} ${d.text}` : d.text)
@@ -114,10 +122,22 @@ export function bm25Rank(
     .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+export function bm25Rank(
+  docs: readonly IndexedDocument[],
+  query: string,
+  k1 = 1.5,
+  b = 0.75,
+  principal?: string | readonly string[]
+): SearchHit[] {
+  assertUniqueDocIds(docs);
+  const authorized = filterAuthorizedDocs(docs, principal);
+  return bm25RankAuthorized(authorized, query, k1, b);
+}
+
 /**
  * Combines positive-score BM25 lexical candidates and positive-similarity dense
  * candidates using Reciprocal Rank Fusion (RRF: score = sum(1 / (k + rank))),
- * enforcing document-level ACL pre-filtering prior to both retrieval legs.
+ * enforcing document-level ACL pre-filtering once prior to both retrieval legs.
  */
 export function hybridSearchRRF(
   docs: readonly IndexedDocument[],
@@ -127,8 +147,16 @@ export function hybridSearchRRF(
   rrfK = 60,
   principal?: string | readonly string[]
 ): SearchHit[] {
+  if (!Number.isInteger(topK) || topK <= 0) {
+    throw new RangeError(`topK must be a positive integer, got: ${topK}`);
+  }
+  if (!Number.isFinite(rrfK) || rrfK < 0) {
+    throw new RangeError(`rrfK must be a finite non-negative number, got: ${rrfK}`);
+  }
+  assertUniqueDocIds(docs);
+
   const authorized = filterAuthorizedDocs(docs, principal);
-  const lexical = bm25Rank(authorized, query);
+  const lexical = bm25RankAuthorized(authorized, query);
   const dense = authorized
     .map((d) => ({
       id: d.id,

@@ -1,6 +1,6 @@
 # 目录
 
-> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 协议与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、离线可复现（模型默认由确定性 `ScriptedModelProvider` 模拟，文件、进程与本地 HTTP 传输等组件真实运行，亦提供 `demo:live` 接入真实兼容模型）、已通过 51 项自动化测试的 TypeScript 参考实现、动手练习以及经核验的一手出处。
+> **阅读建议**：本书按「单会话内核 → 上下文与执行环境 → 多 Agent 与控制面 → 安全与评估 → 生产基础设施平台 → 协议与实战案例」的工程演进顺序编排。每一章都配有 [code-examples](code-examples/README.md) 中可编译、离线可复现（模型默认由确定性 `ScriptedModelProvider` 模拟，文件、进程与本地 HTTP 传输等组件真实运行，亦提供 `demo:live` 接入真实兼容模型）、已通过 56 项自动化测试、12 项 Fail-Closed 合规测试套件与 20 题对比基准集的 TypeScript 参考实现、动手练习以及经核验的一手出处。
 
 - [序言：最好的工程决策，往往是趁早发现这行代码根本不用写](PREFACE.md)
 
@@ -43,3 +43,4 @@
 - [附录 B：全书权威参考文献与规范总索引](appendix/appendix-b-references.md)
 - [附录 C：生产上线安全与可靠性检查清单](appendix/appendix-c-production-checklist.md)
 - [附录 D：中英文核心术语表](appendix/appendix-d-glossary.md)
+- [附录 E：2026 生态版本快照与多模型对抗协作工作法](appendix/appendix-e-snapshots-and-triad.md)

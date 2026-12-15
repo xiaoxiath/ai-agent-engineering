@@ -71,6 +71,8 @@ export interface Message {
   readonly compactionSummary?: CompactionHandoffState;
   /** Optional provider-native opaque reasoning state carried across same-provider turns. */
   readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
+  /** Optional Chat-Completions `reasoning_content` (e.g., DeepSeek Thinking Mode) replayed within the same provider. */
+  readonly reasoningContent?: string;
 }
 
 export interface JsonSchemaProperty {

@@ -143,22 +143,22 @@ Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指�
 
 架构原则如果只停留在框图里，落地时很容易走样。全书配套的零第三方依赖 TypeScript 工程（`code-examples/`）从第一行代码起，就在 [types.ts](../../code-examples/src/core/types.ts) 与 [mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中用严格的类型契约把 Model、Harness 和 Control Plane 的边界钉死。
 
-下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L166`）中跨越全书的核心契约与架构预埋字段：
+下表浓缩了 [types.ts](../../code-examples/src/core/types.ts) 中跨越全书的核心契约与架构预埋字段（首次阅读只需先抓 `Message`、`ModelProvider` 与 `StopReason` 三个主干类型，其余高阶元数据字段会在后续对应章节逐一展开）：
 
 | 核心类型 | 源码位置 | 关键字段 | 跨章工程职责 |
 |---|---|---|---|
 | `ToolCall` | `L9–L15` | `id`, `name`, `arguments`, `rawArgumentsError?` | 归一化工具调用；畸形 JSON 参数通过 `rawArgumentsError` 交由主循环转成可恢复错误喂回模型 |
-| `TokenUsage` | `L24–L32` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWrite5mTokens?`, `cacheWrite1hTokens?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），并支持按 5m / 1h TTL 拆分缓存写入成本 |
+| `TokenUsage` | `L24–L32` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWrite5mTokens?`, `cacheWrite1hTokens?`, `missing?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），支持 5m / 1h 缓存写拆分与缺失遥测 Fail-Closed 标记 |
 | `OpaqueReasoningBlock` | `L40–L45` | `providerFamily`, `kind`, `opaque`, `signature?` | 同供应商族内原样透传 Anthropic `thinking` 签名、OpenAI 加密推理与 Gemini `thoughtSignature`，跨厂商时显式剥离（第 12 章） |
-| `Message` / `CompactionHandoffState` | `L48–L74` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `compactionSummary?`, `reasoningBlocks?` | 贯穿上下文压缩（可逆落盘指针与多轮结构化交接合并）、推理态保留与安全策略（来源标签与单调污点继承） |
-| `ToolDefinition` / `ToolResult` | `L89–L113` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
-| `ModelRequest` / `ModelResponse` | `L120–L133` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断或安全拦截误判为成功 |
-| `AgentRunResult` | `L151–L166` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与分 TTL 累计账单，彻底告别解析异常字符串 |
+| `Message` / `CompactionHandoffState` | `L48–L76` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `compactionSummary?`, `reasoningBlocks?`, `reasoningContent?` | 贯穿上下文压缩、推理态保留与安全策略（来源标签与单调污点继承） |
+| `ToolDefinition` / `ToolResult` | `L89–L115` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
+| `ModelRequest` / `ModelResponse` | `L120–L135` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断或安全拦截误判为成功 |
+| `AgentRunResult` | `L153–L168` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与分 TTL 累计账单，彻底告别解析异常字符串 |
 
 其中，[types.ts](../../code-examples/src/core/types.ts) 的 `Message` 契约直接承载了全书上下文管理、推理态与安全防线的元数据地基：
 
 ```ts
-// code-examples/src/core/types.ts (L55-L74)
+// code-examples/src/core/types.ts (L55-L76)
 export interface Message {
   readonly role: Role;
   readonly content: string;
@@ -178,6 +178,8 @@ export interface Message {
   readonly compactionSummary?: CompactionHandoffState;
   /** Optional provider-native opaque reasoning state carried across same-provider turns. */
   readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
+  /** Optional Chat-Completions `reasoning_content` (e.g., DeepSeek Thinking Mode) replayed within the same provider. */
+  readonly reasoningContent?: string;
 }
 ```
 
@@ -190,7 +192,7 @@ export interface Message {
 再看把三层边界彻底立住的两段核心契约——单方法模型供应商接口 `ModelProvider` 与九态显式终态 `StopReason`：
 
 ```ts
-// code-examples/src/core/types.ts (L135-L149)
+// code-examples/src/core/types.ts (L137-L151)
 export interface ModelProvider {
   readonly name: string;
   generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse>;
@@ -236,7 +238,7 @@ export type StopReason =
 | **生产基础设施平台** | 第 12 章 | 原生透传模型网关（中转代理）、Agent 上云预热与检查点、Harness 版本灰度 | `src/gateway/` |
 | **协议与端到端实战** | 第 13–15 章 | 无状态 MCP、AG-UI / A2UI 协议、Coding Agent 引导模式与企业退款闭环 | `src/protocols/`, `src/examples/` |
 
-地基已经打好，下一章我们直接掀开引擎盖，拆解 `runAgentLoop` 这套四百余行核心循环的每一颗螺丝。
+地基已经打好，下一章我们先跑通 44 行的极简零抽象核心循环，再逐步掀开生产级 `runAgentLoop` 的引擎盖。
 
 > **2026 生态版本快照**
 >

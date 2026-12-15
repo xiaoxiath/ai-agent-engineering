@@ -82,10 +82,10 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L266 `StickyAffinityRouter` 与 L746–L825 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离，以及空流/仅含注释或 `ping` 却缺少 `message_stop` 的异常断流识别，回归测试见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（`StickyAffinityRouter` 与 `NativeModelGateway` 提交点状态机，内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别与缺失 usage 标记 `usageSource: "missing"`，回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
 
 ```ts
-// code-examples/src/gateway/model-gateway.ts (L790–L825)
+// code-examples/src/gateway/model-gateway.ts (L811–L846)
       const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
         const obs = observeSseBlock(rawBlock, usageState);
         if (obs.isErrorEvent) {
@@ -144,9 +144,13 @@
 | 档位 | 代表开源 / 托管方案 | 适用场景与核心优势 | 必须看清的工程与合规边界 |
 |---|---|---|---|
 | **1 档：单厂商直连** | 官方 SDK 自带重试 | 1–5 人小队、单一主力供应商 | 零额外跳数与协议损耗，没必要提前造网关 |
-| **2 档：单机轻量代理（中小团队主力）** | 单实例 **`New API`** [2]（Go）、单机 **`Bifrost`** [15]（Go）；可选 **`yetone/magpie`** [1]（Go，MIT，按 `v0.1.1285` 锁定版本观察，支持 `ghcr.io/yetone/magpie` 无头 Docker + `gateway-key` 虚拟 Key 限额） | 10–50 人内部研发团队优先用单机 `New API` / `Bifrost` 池化多把官方 Key 与授权端点，配齐 Sticky Session 与成员月限额；个人开发者或小队若选用 `magpie`，应仅借其本地配置接管、出网隐私脱敏与 `gateway-key` 限额 | ① **凭证合规与软件能力必须切开**：团队共用**只能接官方 API Key、企业/团队计划或云厂商授权端点**；`magpie` 默认主打的个人订阅多号轮换/Pace 属于消费级账号配额编排，严禁共享给多人团队或商业多租户（违反 ToS 且无 ZDR/SLA）；② **严格按同协议族透传**：若用 `magpie` 必须显式关闭默认跨协议转换（如 Claude Code 只直通 `/v1/messages`），否则直接违背 §12.2 原生透传铁律；③ `magpie` 迭代极快且属单节点本地文件态，生产使用必须钉住具体发布版本并做好备份，无外置 Redis 跨副本共享 Pin；④ 慎在多轮 Coding 会话中途开启 Intent 意图切模型，以免打碎缓存与推理态 |
+| **2 档：单机轻量代理（中小团队主力）** | 单实例 **`New API`** [2]（Go）、单机 **`Bifrost`** [15]（Go）、**`yetone/magpie`** [1]（Go，MIT，按具体版本如 `v0.1.1285` 锁定，支持 `ghcr.io/yetone/magpie` 无头 Docker + `gateway-key` 虚拟 Key 限额） | 10–50 人内部研发团队或重度个人开发者：一台小机即可完成多把官方 Key/端点池化、Sticky Session、按人 `gateway-key` 限额与出网前隐私脱敏，零 Redis/K8s 运维税 | ① **凭证合规与软件能力必须切开**：团队共用**只能接官方 API Key、企业/团队计划或云厂商授权端点**；`magpie` 的多号/Pace 节奏平滑仅限个人自用合规配额管理，严禁将个人消费级订阅共享给多人团队或商业多租户（违反 ToS 且无 ZDR/SLA）；② **严格按同协议族透传**：接入编码 Agent 时关闭跨协议强转（如 Claude Code 直通 `/v1/messages`），保住原生 `thinking` 签名与 `cache_control`；③ 单节点本地文件态需钉住发布版本并做好配置备份；④ 慎在多轮 Coding 会话中途开启 Intent 意图切模型，以免打碎缓存与推理态 |
 | **3 档：高可用集群网关** | **LiteLLM** [8]（Python）、**Bifrost** [15]（Go）、**New API**（集群模式）、**Portkey** [16]（TS）、**Agent Router**（原 Envoy AI Gateway，AAIF）[17]、**agentgateway**（Rust，AAIF）[18] | 对外多租户高并发生产：外置 Redis 共享亲和与限流、多副本无状态扩缩、财务级幂等账本与 OTel 追踪 | 按真实多轮 Agent 流量做同机压测，逐项校验原生透传保真度（例如核对亲和 TTL 是否对齐 1h 缓存、非标准头是否透传） |
 | **4 档：云边托管网关** | **Cloudflare AI Gateway** [19]、**OpenRouter** [20]、**Amazon Bedrock Gateway**（2026-12 受限预览）[21] | 零运维快速接入、边缘聚合与多厂商统一采购 | 核查第三方数据链路与 ZDR 严格度（如 OpenRouter 需在账号层设为 ZDR-only [20]），并留意部分动态路由仅支持 Chat Completions 导致原生 Messages 报错 [19] |
+
+> **稀缺一线视角：为什么 `yetone/magpie` 这类轻量单机代理的设计值得中小团队拆解**
+>
+> 绝大多数架构教材要么只讲「直连官方 SDK」，要么一上来就画「Envoy + Redis + K8s + Kafka」大厂集群，唯独漏掉了 90% 开发者和中小团队每天面对的中间地带。`yetone/magpie` [1] 的工程价值恰恰在于把四件接地气的痛点压进了单个 Go 二进制/无头容器里：① **零外置基础设施的 `gateway-key` 虚拟 Key 限额**，让 5–30 人小队无需部署整套计费微服务就能按人封顶月预算；② **客户端配置自动接管与出网前 PII 隐私脱敏**，在请求离开内网前把内网 IP、邮箱与密钥模式替换掉；③ **Pace 流量平滑与退避节奏控制**（个人自用或官方 API 限流池下，把突发并发拉平到平稳速率，减少无谓 429 抖动）；④ **Intent 轻量意图分流**的正面与反面教训——它非常适合“单轮问答/摘要”降本，但在长程 Coding 会话中途切模会直接击穿前缀缓存与推理态。把「软件层面的轻量代理设计」与「凭证层面的官方 Key / 团队计划合规红线」严格拆开，中小团队既能拿走这些稀缺的工程巧思，又能稳稳守住合规与数据安全底线。
 
 > **给中小团队算一笔“伪省钱”实账（供应链红线）**：市面上不少非官方超低价“黑盒中转站”或灰色拼车号池牌面单价看似打五折，但实战中常因强转格式丢掉 `cache_control`、暗中偷换弱模型导致 Agent 返工多跑数轮、或半夜封号触发 403 打断任务——按**每成功任务总成本（TCO）**算下来往往更贵，同时把全部企业源码与密钥明文交给不可信第三方（呼应第 9 章供应链威胁模型）。本书所有网关方案均严格建立在**官方 API、云厂商授权端点（Bedrock / Vertex / Azure）与自托管合规推理**之上。
 

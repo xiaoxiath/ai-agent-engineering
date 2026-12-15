@@ -179,11 +179,11 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 本书零依赖参考实现 [hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts) 专注演示 **Contextual BM25 + 稠密向量 + 正分过滤 RRF** 核心骨架（需要坦诚说明：为保持零外部依赖与离线可测试性，它接收调用方预先算好的向量 `embedding`/`queryEmbedding` 与预先拼装的 `contextHeader`，不包含离线用 LLM 生成上下文前缀或调用 Cross-Encoder Reranker 的部分）。其前置准备与核心融合分工如下：
 
-- **文档级 ACL 预过滤、带语境头的词法召回与安全余弦计算**（L25–L139）：`filterAuthorizedDocs`（L31–L46）在词法与向量打分前先按 `allowedPrincipals` 对文档做 Fail-Closed 主体预过滤（防止未授权文档挤占 Top-K 或泄露语料统计）；`bm25Rank`（L73–L115）在已授权子集上拼接 `contextHeader`（L83）并计算 IDF，打分后立即执行 `.filter((hit) => hit.score > 0)` 剔除零分候选并以 `id` 做确定性破平局（L113–L114）；`cosineSimilarity`（L56–L71）通过 `Number.isFinite` 防护拦截 `NaN`/`Infinity` 向量污染；`hybridSearchRRF`（L122–L157）同样对稠密向量路执行正分过滤与确定性排序（L132–L139）。
-- **16 行倒数名次融合核心**（`hybridSearchRRF`, L141–L156）：
+- **文档级 ACL 单次预过滤、带语境头的词法召回与安全余弦计算**（[hybrid-search.ts](../../code-examples/src/memory/hybrid-search.ts)）：`filterAuthorizedDocs`（L33–L46）在词法与向量打分前按 `allowedPrincipals` 对文档执行**一次** Fail-Closed 主体预过滤（防止未授权文档挤占 Top-K、泄露 BM25 IDF 统计，并杜绝二次过滤抹掉合法文档的词法召回）；内部函数 `bm25RankAuthorized` 在已授权子集上拼接 `contextHeader` 并计算 IDF，剔除零分候选后以 `id` 确定性破平局；`cosineSimilarity` 拦截 `NaN`/`Infinity` 向量污染；`hybridSearchRRF` 校验 `topK`、`rrfK` 与文档 ID 唯一性，并对双路均执行正分过滤与确定性排序（对应失败案例见 [cases/acl-double-filter/](../../code-examples/cases/acl-double-filter/README.md)）。
+- **16 行倒数名次融合核心**（`hybridSearchRRF`, L169–L184）：
 
 ```ts
-// 来源：code-examples/src/memory/hybrid-search.ts (L141-L156)
+// 来源：code-examples/src/memory/hybrid-search.ts (L169-L184)
   const fused = new Map<string, { score: number; text: string }>();
   const addList = (list: readonly SearchHit[]) => {
     list.forEach((hit, idx) => {

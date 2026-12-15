@@ -18,7 +18,7 @@
 
 换个直觉类比：传统 APM 像给汽车装了水温表和车速表，却没有行车记录仪和瞬时油耗表。车子没抛锚、也没超速，但它可能正在原地绕着环岛兜了二十圈——直到油箱见底你才发现不对劲。
 
-本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L72–L789）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（[events.ts](../../code-examples/src/core/events.ts)，L100–L118）。可观测性追踪器 `GenAiTelemetryCollector`、缓存感知成本账本 `SessionCostTracker` 以及轨迹持久化器 `JsonlEventStore` 都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑（详见图 11-1 的追踪隔离拓扑与图 11-2 的成本熔断闭环）。
+本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（[events.ts](../../code-examples/src/core/events.ts)）。可观测性追踪器 `GenAiTelemetryCollector`、缓存感知成本账本 `SessionCostTracker` 以及轨迹持久化器 `JsonlEventStore` 都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑（详见图 11-1 的追踪隔离拓扑与图 11-2 的成本熔断闭环）。
 
 这条单向事件总线带来两个直接收益：一是**观测零侵入**，本书配套的 `GenAiTelemetryCollector` 为了零依赖教学与单元测试，先在内存中构建符合规范的 Span 树，上线生产只需接入 OpenTelemetry SDK 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog，全程无需改动 Agent 循环代码；二是**观测与控制闭环**，成本账本实时消费 `model_responded` 事件，同时向 `beforeModelCall` Hook 暴露预算熔断能力，在下一轮昂贵推理发出前直接踩下刹车。需要提前划清一条安全边界：下文 `GenAiTelemetryCollector` 的 `captureContent: false` 开关**仅管辖遥测 Span**，并不会自动替同在总线上的 `JsonlEventStore` 脱敏——轨迹持久层若要记录工具入参与输出，必须单独做脱敏或权限隔离。
 
@@ -69,7 +69,7 @@ OpenTelemetry GenAI 语义规范刻意反其道而行之：**默认绝不在标�
 - **严格对齐 OTel GenAI 语义规范（L53–L156）**：缓存读写属性采用规范要求的点分拼写 `gen_ai.usage.cache_read.input_tokens` 与 `gen_ai.usage.cache_write.input_tokens`（而非错误的全下划线拼写）；`gen_ai.response.finish_reasons` 编码为 `string[]` 数组；`chat` Span 显式记录 `gen_ai.request.model`；`gen_ai.agent.invocation.root: true` 仅在 `event.isRoot !== false` 时写入（L61–L63），嵌套子 Agent 绝不写入 `false`。
 - **低基数 Span 命名与干净的命名空间隔离**：Span 名固定为 `invoke_agent`、`chat <model>`、`execute_tool <name>`，绝不把 `sessionId` 或 `step` 拼进 Span 名里炸毁观测后端基数；所有 Harness 扩展字段统一放入 `agent.*`（`agent.session.id`、`agent.step`、`agent.channel`、`agent.chat.duration_ms`、`agent.output.preview`、`agent.tool.call.arguments`、`agent.tool.duration_ms`），不污染保留的 `gen_ai.*`。
 - **多会话并发隔离，杜绝 Span 串扰（L38–L40、L72、L179、L191、L205）**：用 `activeRoots`（按 `sessionId` 索引）、`inflightChats`（按 `${sessionId}::${step}` 索引）与 `inflightTools`（按 `${sessionId}::${toolCallId}` 索引）追踪活跃 Span 并在结束时清理。哪怕多个并发或嵌套子 Agent 会话共享同一条 `EventBus`，Span 树也绝不会互相覆盖。
-- **真实推理耗时与渠道级 429 归因（L85–L156）**：[agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 在每次 `provider.generate()` 前后实测 `durationMs` 并携带 `channel: config.provider.name` 写入 `model_responded`；推理失败（如外部上游返回 HTTP 429）时发射 `model_call_failed`。`GenAiTelemetryCollector` 据此还原真实的 `startTimeMs → endTimeMs` 耗时窗口与带 `http.response.status_code`、`agent.channel` 的错误 `chat` Span（已由 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `P1 #8` 回归实测验证）；默认 `captureContent: false` 持续保障敏感内容不进 Span。
+- **真实推理耗时与渠道级 429 归因（L85–L156）**：[agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 在每次 `provider.generate()` 前发射 `model_call_started`，结束后实测 `durationMs` 并携带 `channel: config.provider.name` 写入 `model_responded`；推理失败（如上游返回 HTTP 429）时发射 `model_call_failed`。`GenAiTelemetryCollector` 据此还原真实的 `startTimeMs → endTimeMs` 耗时窗口与带 `http.response.status_code`、`agent.channel` 的错误 `chat` Span（回归验证见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts)）；默认 `captureContent: false` 持续保障敏感内容不进 Span。
 - **教学简化与生产补全的诚实边界**：`GenAiTelemetryCollector` 是零外部依赖的**内存 Span 采集器**，用于本地验证与架构演示；生产部署应切换至标准 OpenTelemetry Tracer 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog，若需监控流式首字体验还应在首个流式 Chunk 到达时另行采集专门的 TTFT 指标。最后再次提醒：`captureContent: false` 仅作用于遥测 Span，不会自动清洗 `JsonlEventStore` 中的持久化工具事件。
 
 > **失效边界：什么时候 OTel 全量追踪会反噬系统？**
@@ -123,7 +123,28 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 
 除了保住缓存命中率，生产系统还需要两道主动成本防线：
 
-**第一道防线：按任务难度做模型分层路由。** 并不是循环里的每一步都需要最贵的旗舰推理模型。Anthropic 公开的多 Agent 研究系统采用的就是典型的分层架构——由强推理模型（Claude Opus）担任主编排器负责分解计划与最终综合，把并行的信息检索与探索交给更经济的模型（Claude Sonnet）作为子 Agent 执行；在 Anthropic 内部研究评测中，该架构相比单 Agent 基线取得了 **90.2%** 的相对提升，且在其 **BrowseComp** 评测方差分析中，约 **80%** 的性能方差可由 Token 用量解释 [4]。把“规划/高风险决策”与“只读搜索/摘要提取/格式转换”路由到不同价位梯队的模型，同时配合第 3 章的上下文压缩（Compaction）与按需工具加载 [8]，才能在质量与预算之间找到最优前沿。
+**第一道防线：模型选型经济学与任务分层路由——别盯 `$/MTok` 标价，盯「每成功任务总成本（Cost per Solved Task）」**。
+
+控制 Agent 成本时，团队最容易犯的第一个错误，是按**每百万 Token 牌面单价（`$/MTok`）**选模型——看到某轻量模型输入便宜 5 倍就直接全量替换，结果上线后账单没降反升、任务成功率腰斩。原因在于 Agent 是多轮反馈循环，真正决定支出的公式是：
+
+$$\text{Cost per Solved Task} = \frac{\text{单次尝试平均总成本（含未命中输入 + 缓存读写 + 隐藏思考与输出）}}{\text{任务真实通过率（}pass@1\text{ 或 }pass^k\text{）}}$$
+
+一个标价便宜 5 倍的模型，只要因为工具参数填错、忽略约束或修改引入新 Bug 而多跑 8 轮重试（每多一轮都把整段上下文重付一遍），或者连续失败 3 次才勉强跑通，它的 **Cost per Solved Task** 往往反而高于旗舰模型 3–4 轮一把收敛（架构推断）。
+
+真正成熟的生产系统不会拿一把锤子敲所有钉子，而是把**模型选型与推理预算（Reasoning Effort）**按任务边界切成四档（工程经验）：
+
+| 选型档位 | 适用角色与任务特征 | 成本杠杆与核心指标 | 严禁错配的反例 |
+| :--- | :--- | :--- | :--- |
+| **0 档：零 LLM（确定性代码）** | 格式校验、正则/AST 扫描、心跳变更检测、明确规则路由 | 零 Token、毫秒延迟、100% 确定性 | 把本可 10 行脚本过滤的定时巡检交给大模型 5 分钟轮询一次 |
+| **1 档：轻量 / 经济模型** | 离线语境头生成、单轮摘要提取、工单意图初筛、简单结构化转换 | 吞吐高、单价极低，适合高并发批处理与无状态算子 | 让弱模型承担跨多文件代码重构或复杂多步工具规划 |
+| **2 档：均衡主力模型（Workhorse）** | 并行只读 Subagent 检索、常规代码读写、文档问答与中等复杂度工具调用 | 速度、工具忠实度与缓存命中率最均衡（如 Anthropic 多 Agent 研究系统以 Opus 主编排 + Sonnet 子 Agent 取得 **90.2%** 相对提升 [4]） | 在长思考复杂排障或安全审计盲审中强省预算导致漏判 |
+| **3 档：旗舰推理模型（按需调 `reasoning_effort`）** | 顶层规划、跨文件疑难排障、高风险决策、安全/并发盲审 | **一次收敛步数少**，叠加上下文前缀缓存 `0.1×` 读折扣后，复杂任务 TCO 反而最低；且同模型按步骤难度动态切换 `low / medium / high` 思考预算 | 对简单查文件步骤也全程拉满最高思考深度（隐藏 Thinking Token 按昂贵输出价全额计费） |
+
+把模型选型真正落到生产账单上，还要守住四条最容易被忽略的**隐性成本红线**（工程经验）：
+1. **算全周期缓存账，不算裸单价**：模型 A 标价高 30% 但支持 `0.1×` 显式前缀缓存，模型 B 标价低却无稳定前缀缓存；在 20 轮编码会话里，A 的总输入花费反而更低。
+2. **严控隐藏思考 Token 与输出倍率**：前沿推理模型的输出单价通常是输入的 3×–5×，且不可见的内部思考 Token 全部按输出价结算；必须给不同阶段配置差异化 `reasoning_effort` / `thinking.budget_tokens` 与 `max_tokens` 硬上限。
+3. **工具调用忠实度就是钱**：模型只要在 JSON 参数、工具名或 `AGENTS.md` 约束上多犯一次低级错误，就要多付整轮输入 + 输出 + 工具等待延迟。上线前务必在自己的真实工具集上跑多轮评测（第 10 章），用 **Cost per Solved Task** 与 **`pass^k`** 联合定型。
+4. **分层切模只发生在「会话边界」或「主/子 Agent 隔离边界」**：严禁在同一个长程多轮会话中途频繁把主循环在两个模型间来回热切——正如第 12 章所述，中途切模会瞬间打碎 Prompt Cache 前缀并丢失同厂推理态，把省下来的单价全赔回冷启动重算里。
 
 **第二道防线：Harness 层预算熔断器。** 绝不能把“省钱”寄托在提示词里写一句“请尽量少调用工具”——一旦模型陷入幻觉死循环，提示词约束形同虚设。必须在 Harness 的确定性控制流（`beforeModelCall` Hook）里挂上不可绕过的预算闸门。
 
@@ -133,37 +154,34 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 
 ### 代码剖析：口径归一化与预算熔断 Hook
 
-完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（L92–L218，含整数皮美元 `BigInt` 定点累计、5m/1h 分档缓存倍率计费、缺失用量 Fail-Closed 保护、`attach()` 共享总线过滤与 `summary()` 命中率汇总）。这里精选全文件最容易踩坑的两个核心片段——先看解决供应商用量口径差异、防御 `NaN`/部分分档漏算并拆分 5m / 1h 写入档位的 `normalizeAnthropicUsage`：
+完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（含整数皮美元 `BigInt` 定点累计、5m/1h 分档缓存倍率计费、非法/冲突用量 Fail-Closed 保护、`attach()` 共享总线过滤与 `summary()` 命中率汇总；TTL 冲突低估反例见 [cases/cache-ttl-underbilling/](../../code-examples/cases/cache-ttl-underbilling/README.md)）。这里精选全文件最容易踩坑的两个核心片段——先看 `normalizeAnthropicUsage` 对 5m / 1h 写入分档与声明总量的冲突防线（一旦分档之和与声明总量冲突或出现负数/`NaN`，立刻标记 `missing: true` 触发 Fail-Closed）：
 
 ```ts
-// 源码路径：code-examples/src/observability/cost-tracker.ts (L57–L90)
-/** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
-export function normalizeAnthropicUsage(raw: {
-  readonly input_tokens: number;
-  readonly output_tokens: number;
-  readonly cache_read_input_tokens?: number;
-  readonly cache_creation_input_tokens?: number;
-  readonly cache_creation?: {
-    readonly ephemeral_5m_input_tokens?: number;
-    readonly ephemeral_1h_input_tokens?: number;
-  };
-}): TokenUsage {
-  const baseInput = finiteNonNeg(raw.input_tokens);
-  const outputTokens = finiteNonNeg(raw.output_tokens);
-  const cacheRead = finiteNonNeg(raw.cache_read_input_tokens);
-  let write5m = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens);
-  let write1h = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens);
-  const declaredTotal = optionalFiniteNonNeg(raw.cache_creation_input_tokens);
-  if (declaredTotal !== undefined) {
-    if (write5m !== undefined && write1h === undefined) {
-      write1h = Math.max(0, declaredTotal - write5m);
-    } else if (write1h !== undefined && write5m === undefined) {
-      write5m = Math.max(0, declaredTotal - write1h);
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L105–L135)
+      if (write5m + write1h !== declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+    } else if (write5m !== undefined) {
+      if (write5m > declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+      write1h = declaredTotal - write5m;
+    } else if (write1h !== undefined) {
+      if (write1h > declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+      write5m = declaredTotal - write1h;
     }
   }
-  const cacheWrite = Math.max(declaredTotal ?? 0, (write5m ?? 0) + (write1h ?? 0));
+
+  const cacheWrite = declaredTotal ?? (write5m ?? 0) + (write1h ?? 0);
+  const totalInput = baseInput + cacheRead + cacheWrite;
+  if (!Number.isSafeInteger(totalInput)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+
   return {
-    inputTokens: baseInput + cacheRead + cacheWrite,
+    inputTokens: totalInput,
     outputTokens,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
@@ -173,10 +191,10 @@ export function normalizeAnthropicUsage(raw: {
 }
 ```
 
-再看挂载到主循环 `beforeModelCall` 阶段、采用整数皮美元定点数防浮点漂移并在缺失用量时 Fail-Closed 止损的预算熔断 Hook `asBudgetGuardHook`：
+再看挂载到主循环 `beforeModelCall` 阶段、采用整数皮美元定点数在支持精度范围内消除累计漂移并在缺失/异常用量时 Fail-Closed 止损的预算熔断 Hook `asBudgetGuardHook`：
 
 ```ts
-// 源码路径：code-examples/src/observability/cost-tracker.ts (L181–L204)
+// 源码路径：code-examples/src/observability/cost-tracker.ts (L270–L293)
   /**
    * Post-turn budget guard hook: stops the loop before issuing a NEW turn once cumulative
    * settled spend reaches `maxBudgetUsd`, OR fail-closes if upstream omitted usage telemetry.
@@ -204,12 +222,12 @@ export function normalizeAnthropicUsage(raw: {
 ```
 
 看看这套设计怎样严丝合缝地咬合进主循环，以及上线时必须清楚的边界（完整实现见 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)）：
-1. **`TokenUsage.inputTokens` 归一化契约、定点数累计与 5m / 1h 分档写入（L57–L90、L120–L170）**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `totalInput - readTokens - totalWriteTokens` 还原未命中输入量，并分别按 `cacheWriteMultiplier`（5m，`1.25×`）与 `cacheWrite1hMultiplier`（1h，`2.0×`）以整数皮美元（`1e-12 USD`）定点数精确累计，彻底规避 IEEE-754 浮点误差在预算边界放行多一轮调用的问题（同时对 `NaN`/部分分档字段做防漏算兜底）。**Anthropic 原生响应里的 `usage.input_tokens` 不包含缓存读写**——必须先经 `normalizeAnthropicUsage()` 汇总归一化；若同一会话跨任务边界启用多模型分层路由，生产账本还应下沉至模型网关层按每次 `attempt_id` 与实际响应模型查分模型定价表（详见第 12 章 §12.2）。
-2. **回合后预算熔断、缺失用量 Fail-Closed 与呼叫前预留（L181–L204）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd` 或上游网关漏返回 `usage`（`unknownUsageTurns > 0`），立即 Fail-Closed 返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
-3. **共享总线的多会话隔离（L96、L104、L175）**：构造函数提供可选参数 `sessionFilter`，当多条并发或嵌套会话共享同一条 `EventBus` 时，按 `sessionId` 过滤可防止不同任务的成本账本互相串账。
-4. **与安全策略自由组合**：借助 [hooks.ts](../../code-examples/src/core/hooks.ts)（L77–L127）里的 `composeHooks()`，你可以把预算熔断 Hook、上下文压缩 Hook、第 9 章的安全策略 Hook 与 `onTurnEnd` 自检钩子串成一条管线，互不干扰。
+1. **`TokenUsage.inputTokens` 归一化契约、定点数累计与 5m / 1h 分档校验**：本书约定 `TokenUsage.inputTokens` 必须是**包含缓存读与缓存写在内的总输入 Token 数**（与 OpenTelemetry 和 OpenAI 口径一致），因此 `record()` 用 `totalInput - readTokens - totalWriteTokens` 还原未命中输入量，并分别按 `cacheWriteMultiplier`（5m，`1.25×`）与 `cacheWrite1hMultiplier`（1h，`2.0×`）以整数皮美元（`1e-12 USD`）定点数累计，在规定费率精度与安全整数范围内消除累计漂移；一旦遇到负数、`NaN`、或 5m/1h 分档之和与声明总量冲突，立即计入 `unknownUsageTurns` 触发 Fail-Closed 拦截。**Anthropic 原生响应里的 `usage.input_tokens` 不包含缓存读写**——必须先经 `normalizeAnthropicUsage()` 汇总归一化；多模型路由场景下应下沉至网关按 `attempt_id` 查分模型定价表（见第 12 章 §12.2）。
+2. **回合后预算熔断、缺失用量 Fail-Closed 与呼叫前预留（L270–L293）**：`asBudgetGuardHook()` 挂载到 `beforeModelCall`，一旦累计已结算费用触及 `maxBudgetUsd` 或上游漏返回/返回异常 `usage`（`unknownUsageTurns > 0`），立即 Fail-Closed 返回 `stopReason: "budget_exceeded"` 阻止发出**下一轮**推理。注意它属于**回合后已结算熔断**：单次输入/输出极大的回合本身仍可能越过预算线。若业务要求“绝不允许单轮越界”的绝对硬顶，必须在发请求前按“预估输入成本 + `max_tokens` 最坏输出成本”做**预扣（Pre-flight Reservation）**，收到响应后再按真实 `usage` 多退少补。
+3. **共享总线的多会话隔离**：构造函数提供可选参数 `sessionFilter`，当多条并发或嵌套会话共享同一条 `EventBus` 时，按 `sessionId` 过滤可防止不同任务的成本账本互相串账。
+4. **与安全策略自由组合**：借助 [hooks.ts](../../code-examples/src/core/hooks.ts) 里的 `composeHooks()`，你可以把预算熔断 Hook、上下文压缩 Hook、第 9 章的安全策略 Hook 与 `onTurnEnd` 自检钩子串成一条管线，互不干扰。
 
-> **失效边界：成本优化最容易踩的三个反效果**
+> **失效边界：成本优化最容易踩的四个反效果**
 > 1. **过于激进的滑动窗口压缩反噬缓存**：每跑几轮就把最早的消息裁掉重写，看似省下了一小截上下文长度，实际上每次裁剪都把 KV Cache 前缀彻底打碎，结果从 `0.1×` 缓存读退化为 `1.0×` 全价重算，总账单反而暴涨。工程上宁可攒到高水位线再做一次结构化 Compaction，也不要每轮微调历史前缀（架构推断）。
 > 2. **静态降级路由得不偿失**：把需要复杂跨文件推理的步骤硬塞给弱模型，弱模型往往要反复重试多轮才勉强收敛甚至彻底失败，不仅拉低端到端 `pass^k` 稳定性 [10]，累计花费反而高过旗舰模型一把做对。
 > 3. **单会话静态预算误杀长程异步任务**：给交互式问答设小额单会话上限很合理，但若给跨小时运行的代码重构或批量研究 Agent 设过紧的硬上限，往往在距离终点差一步时被一刀切死、前功尽弃。对长程任务，更合适的做法是“阶段软告警 + 人工/上游额度追加审批 + 绝对止损天花板”三档分级（工程经验）。
@@ -259,8 +277,8 @@ export function normalizeAnthropicUsage(raw: {
 ## 动手练习
 
 1. **实测 OTel GenAI 语义对齐与多会话并发隔离**：进入 `code-examples/` 运行 `npm test`，细读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）。接着基于 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 编写一条并发用例：在共享 `EventBus` 上交错发射根会话（`isRoot: true`）与嵌套子会话（`isRoot: false`）的事件，验证两者 `traceId` 与 `inflightTools` 互不串扰、子会话不写入 `gen_ai.agent.invocation.root`、`captureContent: false` 时 `agent.output.preview` 与工具参数严格为 `undefined`，且当会话以 `doom_loop` 结束时根 Span 自动标红为 `status: "error"`。
-2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距，并验证 5m（`1.25×`）与 1h（`2.0×`）写入档位拆算（参考 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)）；最后动手把 `asBudgetGuardHook()`（L185–L204）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
-3. **实测真实推理耗时与单渠道 HTTP 429 故障切片**：参考 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 的 `P1 #8` 用例与 [telemetry.ts](../../code-examples/src/observability/telemetry.ts)（L85–L156），使用两个命名不同的 `ModelProvider`（`channel-primary-us` 模拟 20 ms 正常响应，`channel-backup-eu` 抛出 `Provider returned HTTP 429: rate_limit_exceeded`）在共享 `EventBus` 上各跑 10 次会话（其中第 1 步记为首轮、第 2 步记为续轮），编写聚合脚本按 `agent.channel` 与 `agent.step === 1` / `> 1` 切分输出成功数、错误数及 `agent.chat.duration_ms` 的 **P75 / P80 / P95**。**期望验收结果**：`channel-primary-us` 错误率为 `0%` 且 `endTimeMs > startTimeMs`；`channel-backup-eu` 的 `chat` Span 精确带有 `status === "error"`、`http.response.status_code === 429` 与 `error.type === "http_429"`，一目了然地把单渠道限流与全局 Prompt 问题区分开来。
+2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距，并验证 5m（`1.25×`）与 1h（`2.0×`）写入档位拆算（参考 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)）；最后动手把 `asBudgetGuardHook()`（L270–L293）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
+3. **实测真实推理耗时与单渠道 HTTP 429 故障切片**：参考 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [telemetry.ts](../../code-examples/src/observability/telemetry.ts)（L85–L156），使用两个命名不同的 `ModelProvider`（`channel-primary-us` 模拟 20 ms 正常响应，`channel-backup-eu` 抛出 `Provider returned HTTP 429: rate_limit_exceeded`）在共享 `EventBus` 上各跑 10 次会话（其中第 1 步记为首轮、第 2 步记为续轮），编写聚合脚本按 `agent.channel` 与 `agent.step === 1` / `> 1` 切分输出成功数、错误数及 `agent.chat.duration_ms` 的 **P75 / P80 / P95**。**期望验收结果**：`channel-primary-us` 错误率为 `0%` 且 `endTimeMs > startTimeMs`；`channel-backup-eu` 的 `chat` Span 精确带有 `status === "error"`、`http.response.status_code === 429` 与 `error.type === "http_429"`，一目了然地把单渠道限流与全局 Prompt 问题区分开来。
 
 ---
 

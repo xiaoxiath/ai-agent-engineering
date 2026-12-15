@@ -38,20 +38,26 @@ export interface CostSummary {
 const PICODOLLARS_PER_USD = 1_000_000_000_000;
 
 function usdToPicodollars(usd: number): bigint {
-  return BigInt(Math.round(usd * PICODOLLARS_PER_USD));
+  const scaled = Math.round(usd * PICODOLLARS_PER_USD);
+  if (!Number.isSafeInteger(scaled) || scaled < 0) {
+    throw new RangeError(`USD amount out of exact picodollar range: ${usd}`);
+  }
+  return BigInt(scaled);
 }
 
 function tokenRatePicodollars(usdPerMillion: number, multiplier: number): bigint {
   // ($usdPerMillion / 1e6 tokens) * 1e12 picodollars/$ = usdPerMillion * 1e6 picodollars/token
-  return BigInt(Math.round(usdPerMillion * multiplier * 1_000_000));
+  const scaled = Math.round(usdPerMillion * multiplier * 1_000_000);
+  if (!Number.isSafeInteger(scaled) || scaled < 0) {
+    throw new RangeError(
+      `Pricing rate out of exact picodollar range: usdPerMillion=${usdPerMillion}, multiplier=${multiplier}`
+    );
+  }
+  return BigInt(scaled);
 }
 
-function finiteNonNeg(n: number | undefined): number {
-  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-function optionalFiniteNonNeg(n: number | undefined): number | undefined {
-  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined;
+function isSafeNonNegInt(n: unknown): n is number {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 }
 
 /** Converts Anthropic's native usage fields into the normalized `TokenUsage` contract. */
@@ -65,22 +71,61 @@ export function normalizeAnthropicUsage(raw: {
     readonly ephemeral_1h_input_tokens?: number;
   };
 }): TokenUsage {
-  const baseInput = finiteNonNeg(raw.input_tokens);
-  const outputTokens = finiteNonNeg(raw.output_tokens);
-  const cacheRead = finiteNonNeg(raw.cache_read_input_tokens);
-  let write5m = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_5m_input_tokens);
-  let write1h = optionalFiniteNonNeg(raw.cache_creation?.ephemeral_1h_input_tokens);
-  const declaredTotal = optionalFiniteNonNeg(raw.cache_creation_input_tokens);
+  if (!isSafeNonNegInt(raw.input_tokens) || !isSafeNonNegInt(raw.output_tokens)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+  if (raw.cache_read_input_tokens !== undefined && !isSafeNonNegInt(raw.cache_read_input_tokens)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+  if (
+    raw.cache_creation_input_tokens !== undefined &&
+    !isSafeNonNegInt(raw.cache_creation_input_tokens)
+  ) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+  const raw5m = raw.cache_creation?.ephemeral_5m_input_tokens;
+  const raw1h = raw.cache_creation?.ephemeral_1h_input_tokens;
+  if (raw5m !== undefined && !isSafeNonNegInt(raw5m)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+  if (raw1h !== undefined && !isSafeNonNegInt(raw1h)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+
+  const baseInput = raw.input_tokens;
+  const outputTokens = raw.output_tokens;
+  const cacheRead = raw.cache_read_input_tokens ?? 0;
+  let write5m = raw5m;
+  let write1h = raw1h;
+  const declaredTotal = raw.cache_creation_input_tokens;
+
   if (declaredTotal !== undefined) {
-    if (write5m !== undefined && write1h === undefined) {
-      write1h = Math.max(0, declaredTotal - write5m);
-    } else if (write1h !== undefined && write5m === undefined) {
-      write5m = Math.max(0, declaredTotal - write1h);
+    if (write5m !== undefined && write1h !== undefined) {
+      // Conflicting TTL split vs declared total -> fail-closed metering anomaly
+      if (write5m + write1h !== declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+    } else if (write5m !== undefined) {
+      if (write5m > declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+      write1h = declaredTotal - write5m;
+    } else if (write1h !== undefined) {
+      if (write1h > declaredTotal) {
+        return { inputTokens: 0, outputTokens: 0, missing: true };
+      }
+      write5m = declaredTotal - write1h;
     }
   }
-  const cacheWrite = Math.max(declaredTotal ?? 0, (write5m ?? 0) + (write1h ?? 0));
+
+  const cacheWrite = declaredTotal ?? (write5m ?? 0) + (write1h ?? 0);
+  const totalInput = baseInput + cacheRead + cacheWrite;
+  if (!Number.isSafeInteger(totalInput)) {
+    return { inputTokens: 0, outputTokens: 0, missing: true };
+  }
+
   return {
-    inputTokens: baseInput + cacheRead + cacheWrite,
+    inputTokens: totalInput,
     outputTokens,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
@@ -90,9 +135,13 @@ export function normalizeAnthropicUsage(raw: {
 }
 
 export class SessionCostTracker {
-  private readonly pricing: ModelPricingPerMillion;
   private readonly maxBudgetUsd: number;
   private readonly maxBudgetPicodollars: bigint;
+  private readonly inputRatePico: bigint;
+  private readonly outputRatePico: bigint;
+  private readonly cacheReadRatePico: bigint;
+  private readonly cacheWrite5mRatePico: bigint;
+  private readonly cacheWrite1hRatePico: bigint;
   private readonly sessionFilter?: string;
   private uncachedInput = 0;
   private cacheRead = 0;
@@ -108,12 +157,28 @@ export class SessionCostTracker {
     if (!Number.isFinite(pricing.outputUsd) || pricing.outputUsd < 0) {
       throw new RangeError(`Invalid pricing.outputUsd: ${pricing.outputUsd}`);
     }
+    const readMult = pricing.cacheReadMultiplier ?? 0.1;
+    const write5mMult = pricing.cacheWriteMultiplier ?? 1.25;
+    const write1hMult = pricing.cacheWrite1hMultiplier ?? 2.0;
+    for (const [label, val] of [
+      ["cacheReadMultiplier", readMult],
+      ["cacheWriteMultiplier", write5mMult],
+      ["cacheWrite1hMultiplier", write1hMult],
+    ] as const) {
+      if (!Number.isFinite(val) || val < 0) {
+        throw new RangeError(`Invalid pricing.${label}: ${val}`);
+      }
+    }
     if (!Number.isFinite(maxBudgetUsd) || maxBudgetUsd <= 0) {
       throw new RangeError(`maxBudgetUsd must be a finite positive number, got: ${maxBudgetUsd}`);
     }
-    this.pricing = pricing;
     this.maxBudgetUsd = maxBudgetUsd;
     this.maxBudgetPicodollars = usdToPicodollars(maxBudgetUsd);
+    this.inputRatePico = tokenRatePicodollars(pricing.inputUsd, 1);
+    this.outputRatePico = tokenRatePicodollars(pricing.outputUsd, 1);
+    this.cacheReadRatePico = tokenRatePicodollars(pricing.inputUsd, readMult);
+    this.cacheWrite5mRatePico = tokenRatePicodollars(pricing.inputUsd, write5mMult);
+    this.cacheWrite1hRatePico = tokenRatePicodollars(pricing.inputUsd, write1hMult);
     this.sessionFilter = sessionFilter;
   }
 
@@ -123,43 +188,67 @@ export class SessionCostTracker {
       return 0;
     }
 
-    const totalInput = Math.round(finiteNonNeg(usage.inputTokens));
-    const outputTokens = Math.round(finiteNonNeg(usage.outputTokens));
-    const readTokens = Math.round(finiteNonNeg(usage.cacheReadTokens));
-    const declaredWrite = Math.round(finiteNonNeg(usage.cacheWriteTokens));
+    if (
+      !isSafeNonNegInt(usage.inputTokens) ||
+      !isSafeNonNegInt(usage.outputTokens) ||
+      (usage.cacheReadTokens !== undefined && !isSafeNonNegInt(usage.cacheReadTokens)) ||
+      (usage.cacheWriteTokens !== undefined && !isSafeNonNegInt(usage.cacheWriteTokens)) ||
+      (usage.cacheWrite5mTokens !== undefined && !isSafeNonNegInt(usage.cacheWrite5mTokens)) ||
+      (usage.cacheWrite1hTokens !== undefined && !isSafeNonNegInt(usage.cacheWrite1hTokens))
+    ) {
+      this.unknownUsageTurns += 1;
+      return 0;
+    }
 
-    const opt5m = optionalFiniteNonNeg(usage.cacheWrite5mTokens);
-    const opt1h = optionalFiniteNonNeg(usage.cacheWrite1hTokens);
+    const totalInput = usage.inputTokens;
+    const outputTokens = usage.outputTokens;
+    const readTokens = usage.cacheReadTokens ?? 0;
+    const declaredWrite = usage.cacheWriteTokens;
+    const opt5m = usage.cacheWrite5mTokens;
+    const opt1h = usage.cacheWrite1hTokens;
+
     let write5mTokens: number;
     let write1hTokens: number;
     if (opt5m !== undefined && opt1h !== undefined) {
-      write5mTokens = Math.round(opt5m);
-      write1hTokens = Math.round(opt1h);
+      if (declaredWrite !== undefined && opt5m + opt1h !== declaredWrite) {
+        this.unknownUsageTurns += 1;
+        return 0;
+      }
+      write5mTokens = opt5m;
+      write1hTokens = opt1h;
     } else if (opt5m !== undefined) {
-      write5mTokens = Math.round(opt5m);
-      write1hTokens = Math.max(0, declaredWrite - write5mTokens);
+      if (declaredWrite !== undefined && opt5m > declaredWrite) {
+        this.unknownUsageTurns += 1;
+        return 0;
+      }
+      write5mTokens = opt5m;
+      write1hTokens = declaredWrite !== undefined ? declaredWrite - write5mTokens : 0;
     } else if (opt1h !== undefined) {
-      write1hTokens = Math.round(opt1h);
-      write5mTokens = Math.max(0, declaredWrite - write1hTokens);
+      if (declaredWrite !== undefined && opt1h > declaredWrite) {
+        this.unknownUsageTurns += 1;
+        return 0;
+      }
+      write1hTokens = opt1h;
+      write5mTokens = declaredWrite !== undefined ? declaredWrite - write1hTokens : 0;
     } else {
-      write5mTokens = declaredWrite;
+      write5mTokens = declaredWrite ?? 0;
       write1hTokens = 0;
     }
 
     const totalWriteTokens = write5mTokens + write1hTokens;
-    const uncached = Math.max(0, totalInput - readTokens - totalWriteTokens);
+    if (readTokens + totalWriteTokens > totalInput) {
+      this.unknownUsageTurns += 1;
+      return 0;
+    }
+    const uncached = totalInput - readTokens - totalWriteTokens;
 
-    const readMult = this.pricing.cacheReadMultiplier ?? 0.1;
-    const write5mMult = this.pricing.cacheWriteMultiplier ?? 1.25;
-    const write1hMult = this.pricing.cacheWrite1hMultiplier ?? 2.0;
-
-    // Accumulate in exact integer picodollars (1e-12 USD) to eliminate IEEE-754 drift at budget boundaries.
+    // Accumulate in exact integer picodollars (1e-12 USD) to eliminate drift within supported pricing precision.
     const turnPicodollars =
-      BigInt(uncached) * tokenRatePicodollars(this.pricing.inputUsd, 1) +
-      BigInt(readTokens) * tokenRatePicodollars(this.pricing.inputUsd, readMult) +
-      BigInt(write5mTokens) * tokenRatePicodollars(this.pricing.inputUsd, write5mMult) +
-      BigInt(write1hTokens) * tokenRatePicodollars(this.pricing.inputUsd, write1hMult) +
-      BigInt(outputTokens) * tokenRatePicodollars(this.pricing.outputUsd, 1);
+      BigInt(uncached) * this.inputRatePico +
+      BigInt(readTokens) * this.cacheReadRatePico +
+      BigInt(write5mTokens) * this.cacheWrite5mRatePico +
+      BigInt(write1hTokens) * this.cacheWrite1hRatePico +
+      BigInt(outputTokens) * this.outputRatePico;
 
     this.uncachedInput += uncached;
     this.cacheRead += readTokens;

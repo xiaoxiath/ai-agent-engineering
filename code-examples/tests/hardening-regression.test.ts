@@ -37,7 +37,7 @@ import {
 import { JsonlEventStore } from "../src/runtime/event-store.js";
 import { createApprovalGrant, createPolicyHook } from "../src/security/policy-engine.js";
 
-test("P0-1: OpenAICompatibleProvider preserves abnormal finish_reason with tool_calls and runAgentLoop executes ZERO tools", async () => {
+test("Abnormal finish_reason with tool_calls executes ZERO tools across OpenAICompatibleProvider and runAgentLoop", async () => {
   let reqIndex = 0;
   const payloads = [
     // Case 1: finish_reason = "length" WITH syntactically valid tool_calls -> must NOT overwrite to "tool_calls"
@@ -194,7 +194,7 @@ test("P0-1: OpenAICompatibleProvider preserves abnormal finish_reason with tool_
   }
 });
 
-test("P0-2: JsonlEventStore serializes concurrent multi-instance appends with zero duplicate seq and rejects non-monotonic logs", async () => {
+test("JsonlEventStore serializes concurrent multi-instance appends with zero duplicate seq and rejects non-monotonic logs", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "astra-p0-2-"));
   try {
     const storeA = new JsonlEventStore(dir);
@@ -375,7 +375,7 @@ test("P0-2: JsonlEventStore serializes concurrent multi-instance appends with ze
   }
 });
 
-test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry after isError, and reconciles post-crash pending intent", async () => {
+test("executeIdempotentEffect deduplicates across sessions, allows retry after isError, and reconciles post-crash pending intent", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "astra-p0-3-"));
   try {
     const store = new FileCheckpointStore(dir);
@@ -1012,7 +1012,7 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
   }
 });
 
-test("P1 #1: NativeModelGateway treats empty, comment-only, ping-only, and OpenAI [DONE]-only SSE streams without message_stop as premature EOF", async () => {
+test("NativeModelGateway treats empty, comment-only, ping-only, and OpenAI [DONE]-only SSE streams without message_stop as premature EOF", async () => {
   let primaryMode: "empty" | "comment" | "ping" | "done_only" = "empty";
   const primary = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
@@ -1124,7 +1124,7 @@ test("P1 #1: NativeModelGateway treats empty, comment-only, ping-only, and OpenA
   }
 });
 
-test("P1 #2: AgUiReplayBuffer requires snapshot for fresh clients once initial STATE_SNAPSHOT is evicted", () => {
+test("AgUiReplayBuffer requires snapshot for fresh clients once initial STATE_SNAPSHOT is evicted", () => {
   const buf = new AgUiReplayBuffer(2);
   buf.push(1, [
     { type: "RUN_STARTED", threadId: "t1", runId: "r1", timestamp: 1 },
@@ -1150,7 +1150,7 @@ test("P1 #2: AgUiReplayBuffer requires snapshot for fresh clients once initial S
   assert.equal(afterResnapshot.frames[0]?.event.type, "STATE_SNAPSHOT");
 });
 
-test("P1 #5: runAgentLoop totalUsage preserves 5m and 1h cache write TTL split identically to event-bus cost tracker", async () => {
+test("runAgentLoop totalUsage preserves 5m and 1h cache write TTL split identically to event-bus cost tracker", async () => {
   const pricing = { inputUsd: 1.0, outputUsd: 2.0, cacheReadMultiplier: 0.1, cacheWriteMultiplier: 1.25, cacheWrite1hMultiplier: 2.0 };
   const bus = new EventBus();
   const busTracker = new SessionCostTracker(pricing, 100);
@@ -1204,7 +1204,7 @@ test("P1 #5: runAgentLoop totalUsage preserves 5m and 1h cache write TTL split i
   assert.equal(summaryTracker.summary().totalCostUsd, 2.625);
 });
 
-test("P1 #6: MCP 2026-07-28 supports non-ASCII Mcp-Name via Base64 sentinel and validates resources/read & prompts/get", async () => {
+test("MCP 2026-07-28 supports non-ASCII Mcp-Name via Base64 sentinel and validates resources/read & prompts/get", async () => {
   const weatherTool: RegisteredTool = {
     definition: {
       name: "天气",
@@ -1306,7 +1306,7 @@ test("P1 #6: MCP 2026-07-28 supports non-ASCII Mcp-Name via Base64 sentinel and 
   }
 });
 
-test("P1 #7: Repeated Tier-2 compaction merges structured handoff state without losing prior failures or offloaded pointers", () => {
+test("Repeated Tier-2 compaction merges structured handoff state without losing prior failures or offloaded pointers", () => {
   const round1Messages: Message[] = [
     { role: "user", content: "Migrate payments webhook and preserve idempotency.", provenance: "trusted_user" },
     {
@@ -1386,7 +1386,7 @@ test("P1 #7: Repeated Tier-2 compaction merges structured handoff state without 
   assert.ok(summary2.content.includes("/tmp/trace-901.txt"));
 });
 
-test("P1 #8: GenAiTelemetryCollector records real chat span latency, channel, and model_call_failed HTTP 429 spans", async () => {
+test("GenAiTelemetryCollector records real chat span latency, channel, and model_call_failed HTTP 429 spans", async () => {
   const bus = new EventBus();
   const collector = new GenAiTelemetryCollector({ providerName: "anthropic" });
   collector.attach(bus);
@@ -1473,7 +1473,7 @@ test("P1 #8: GenAiTelemetryCollector records real chat span latency, channel, an
   }
 });
 
-test("P1 #12 & minimal starter: PolicyEngine denies expired grants and drifted business state fail-closed; minimal demo completes", async () => {
+test("PolicyEngine denies expired grants and drifted business state fail-closed; minimal starter demo completes", async () => {
   const refundDef = {
     name: "execute_refund",
     description: "Issue refund",

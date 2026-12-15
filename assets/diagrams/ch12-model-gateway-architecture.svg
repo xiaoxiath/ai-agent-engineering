@@ -92,10 +92,10 @@
 <text x="322" y="497" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#064E3B">2 档 · 单机轻量代理</text>
 <rect x="472" y="482" width="80" height="19" rx="9.5" fill="#D1FAE5" stroke="#059669" stroke-width="0.9" />
 <text x="512" y="495" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.2" font-weight="700" fill="#065F46">中小企业主力</text>
-<text x="322" y="518" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• yetone/magpie / 单实例 New API</text>
-<text x="322" y="536" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 一台小机池化官方 Key &amp; 套餐</text>
-<text x="322" y="554" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 虚拟 Key 限额 + Pace 配额调度</text>
-<text x="322" y="572" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 出网前脱敏 · 零 Redis/K8s 税</text>
+<text x="322" y="518" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• New API / Bifrost / yetone/magpie</text>
+<text x="322" y="536" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 池化官方 API Key / 团队授权计划</text>
+<text x="322" y="554" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 虚拟 Key 限额 + 个人 Pace 平滑</text>
+<text x="322" y="572" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#065F46">• 出网脱敏 · 零 Redis/K8s 税</text>
 <rect x="580" y="474" width="256" height="132" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3" filter="url(#card-shadow)" />
 <rect x="581" y="480" width="4" height="120" rx="2" fill="#2563EB" />
 <text x="596" y="497" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#1E3A8A">3 档 · 高可用集群网关</text>

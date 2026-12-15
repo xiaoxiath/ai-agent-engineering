@@ -63,7 +63,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的参考案例：[coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)。
 
 > **本案证据边界（真实 / 模拟 / 未覆盖）**
-> - **真实系统执行**：临时工作区真实磁盘读写、`LocalRestrictedSandbox` 真实子进程执行 `math.test.mjs`、循环外独立测试复验与磁盘源码断言、真实 OTel Span 采集与缓存感知费用核算。
+> - **真实系统执行**：临时工作区真实磁盘读写、`LocalRestrictedSandbox` 真实子进程执行 `math.test.mjs`、`createPolicyHook` 策略鉴权、`JsonlEventStore` 事件落盘回读、循环外独立测试复验与磁盘源码断言、真实 OTel Span 采集、缓存感知费用核算以及 `runEvalSuite` 3 轮重复评测（`pass^3`）。
 > - **确定性模拟**：模型侧使用 4 轮固定脚本的 `ScriptedModelProvider` 与模拟 Token 用量，确保离线 100% 可复现。
 > - **本演示未覆盖**：真实前沿模型的推理波动、大仓多文件重构以及多租户 MicroVM 硬件隔离（后者请按第 6、12 章接口替换）。
 
@@ -79,13 +79,13 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 | :--- | :--- | :--- |
 | **前馈与静态前缀** | `loadAgentsContract` + `buildStablePrefix`（调用见 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)） | 固定系统指令、`AGENTS.md` 契约与按 UTF-16 码点排序的工具 Schema，生成 `prefixHash` 防止 KV Cache 漂移 |
 | **ACI 与受限沙箱** | [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) + [sandbox-runner.ts](../../code-examples/src/sandbox/sandbox-runner.ts) | `read_file` / `edit_file` / `grep_files` 锁死工作区根目录；`LocalRestrictedSandbox` 白名单仅允许 `process.execPath` |
-| **循环与观测账本** | `runAgentLoop` + `EventBus` + `GenAiTelemetryCollector` + `SessionCostTracker` | 通过 `EventBus` 解耦挂接 OTel GenAI 追踪 [15] 与 `$0.50` 缓存感知预算护栏（`asBudgetGuardHook()`） |
-| **循环外独立验真** | [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)（L165–L184） | 脱离 `runAgentLoop` 独立重跑单测并直读磁盘源码断言，彻底封死「读测试文件回显字符串」导致的假绿漏洞 |
+| **循环、策略、持久化与观测** | `runAgentLoop` + `createPolicyHook` + `JsonlEventStore` + `GenAiTelemetryCollector` + `SessionCostTracker` | 串接第 8/9/11 章全部防线：最小权限策略 Hook、事件溯源落盘、OTel GenAI 追踪 [15] 与 `$0.50` 缓存感知预算护栏 |
+| **循环外验真与多轮评测** | [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)（L192–L254） | 脱离 `runAgentLoop` 独立重跑单测并直读磁盘源码断言，叠加 `runEvalSuite` 连续 3 轮试跑计算 `pass^3` 与轨迹合规 |
 
 全链路中有两处最容易被初版原型忽略的硬核细节，值得直接对照源码核验。第一处是 `run_tests` 工具的**副作用分级与取消信号透传**——执行仓库测试脚本本身可能修改临时文件或写入工作区，绝不能误标为 `read_only`：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (L64–L85)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (L75–L96)
     const runTestsTool: RegisteredTool = {
       definition: {
         name: "run_tests",
@@ -110,10 +110,10 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
     };
 ```
 
-第二处是**循环外独立终态验证（Independent Post-Loop Verification）**。演示刻意不靠在对话历史里搜索工具文本 `"ALL_TESTS_PASSED"` 来判绿——如果模型只调 `read_file("math.test.mjs")`，测试源码本身就会把 `"ALL_TESTS_PASSED"` 回显进工具消息，制造致命的**假绿漏洞**。因此 Harness 在 `runAgentLoop` 结束后脱离 Agent 独立重跑 `math.test.mjs`，同时断言退出码、标准输出与磁盘源码均达标后才算通过：
+第二处是**循环外独立终态验证（Independent Post-Loop Verification）**。演示刻意不靠在对话历史里搜索工具文本 `"ALL_TESTS_PASSED"` 来判绿——如果模型只调 `read_file("math.test.mjs")`，测试源码本身就会把 `"ALL_TESTS_PASSED"` 回显进工具消息，制造致命的**假绿漏洞**。因此 Harness 在 `runAgentLoop` 结束后脱离 Agent 独立重跑 `math.test.mjs`，同时断言退出码、标准输出与磁盘源码均达标，再经 `runEvalSuite` 连续 3 轮重复评测验证 `pass^3 = 1`：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (L165–L184)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (L188–L211)
     // Independent post-loop final-state verification (never trust model text or read_file echoes)
     const independentVerify = await sandbox.exec({
       command: process.execPath,
@@ -121,18 +121,22 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
       timeoutMs: 5000,
     });
     const finalSource = await readFile(path.join(workspace, "math.mjs"), "utf8");
-    const passed =
+    const independentVerifyOk =
       run.stopReason === "completed" &&
       independentVerify.exitCode === 0 &&
       independentVerify.stdout.includes("ALL_TESTS_PASSED") &&
       finalSource.includes("price - (price * pct) / 100");
 
     return {
-      passed,
+      passed: independentVerifyOk && persisted.length === events.length,
       steps: run.steps,
       spanCount: telemetry.spans.length,
       totalCostUsd: cost.summary().totalCostUsd,
       finalOutput: run.finalOutput,
+      persistedEvents: persisted.length,
+      result: run,
+      events,
+      independentVerifyOk,
     };
 ```
 
@@ -140,7 +144,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ![图 14-2：Coding Agent 四步修 Bug 闭环轨迹与独立终态验收](../../assets/diagrams/ch14-coding-agent-loop-trace.svg)
 
-在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本驱动确定性 `ScriptedModelProvider` 与真实的本地文件读写、子进程测试及循环外复验，得到如下实测输出：
+在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本串联策略引擎、事件落盘、本地沙箱测试、循环外复验与 `runEvalSuite` 3 轮试跑，得到如下实测输出：
 
 ```json
 {
@@ -148,6 +152,8 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
   "steps": 4,
   "spanCount": 9,
   "totalCostUsd": 0.011625,
+  "persistedEvents": 26,
+  "evalPassPower3": 1,
   "finalOutput": "Fixed discountPrice in math.mjs (changed + to -) and verified ALL_TESTS_PASSED."
 }
 ```
@@ -169,7 +175,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 - 模型输出：`225` Token → `$0.003375`
 - 合计：`0.003300 + 0.003750 + 0.001200 + 0.003375 = $0.011625`
 
-注意：这里的 `ScriptedModelProvider` 与单价配置是用于确定性离线复现的模拟基线。同时请对照序言的**「六级证据阶梯」**审视这个闭环：Step 2 修改磁盘文件只是**第 1 级（本地改动）**，Step 3 跑通沙箱内 `run_tests` 才迈过**第 3–4 级（测试与构建绿灯）**，而循环外由控制面独立重跑测试并核验最终磁盘状态与 Git Diff，才是在自动化链路内逼近**第 5–6 级（真实交付可用）**的关键分水岭。真实线上场景中，只要坚持“静态前缀不变 + 仅追加历史”，随着多轮读写排查推进，缓存读取占比会随轮次累积显著放大，从而把长程编码会话的单步输入成本压低一个数量级（架构推断，基于官方 0.1× 读倍率规则 [10]）。
+注意：这里的 `ScriptedModelProvider` 与单价配置是用于确定性离线复现的模拟基线。同时请严格对照序言与第 1 章的**「六级证据阶梯」**（本地改了 ≠ 提交了 ≠ CI 绿了 ≠ 构建成功了 ≠ 预览能开了 ≠ 真机与真实用户可用）来定位本演示的边界：Step 2 改盘与 Step 3 沙箱内 `run_tests` 仍处于**第 1 级（本地改动与本地自测）**；循环外由控制面独立重跑测试并核验最终磁盘状态，只是把关进入**第 2 级（提交前门禁）**的必要前提——要真正跨越**第 3–6 级（CI 绿 → 构建成功 → 预览可开 → 真实用户可用）**，仍必须经过后续 Git Commit/PR CI、制品构建、预发布预览与灰度观测，绝不能把本地单测通过误当成生产交付完成。真实线上场景中，只要坚持“静态前缀不变 + 仅追加历史”，随着多轮读写排查推进，缓存读取占比会随轮次累积显著放大，从而把长程编码会话的单步输入成本压低一个数量级（架构推断，基于官方 0.1× 读倍率规则 [10]）。
 
 ---
 

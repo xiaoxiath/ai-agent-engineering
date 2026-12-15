@@ -113,7 +113,16 @@ export async function runEvalSuite(
 
       const grades: GradeResult[] = [];
       for (const grader of task.graders) {
-        grades.push(await grader({ caseId: task.id, result: trialResult, events: trialEvents }));
+        try {
+          grades.push(await grader({ caseId: task.id, result: trialResult, events: trialEvents }));
+        } catch (err) {
+          grades.push({
+            graderName: "grader_error",
+            passed: false,
+            score: 0,
+            reason: `Grader threw runtime error: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
       }
       trialGrades.push(grades);
       if (grades.every((g) => g.passed)) {

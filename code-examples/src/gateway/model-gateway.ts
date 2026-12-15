@@ -151,7 +151,7 @@ export interface GatewayAttemptRecord {
   readonly deploymentId: string;
   readonly committed: boolean;
   readonly statusCode: number;
-  readonly usageSource: "upstream" | "estimated_truncated" | "none";
+  readonly usageSource: "upstream" | "estimated_truncated" | "missing" | "none";
   readonly inputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWrite5mTokens: number;
@@ -275,6 +275,12 @@ interface ParsedUsageState {
   sawMessageStart: boolean;
   sawFinalDelta: boolean;
   sawMessageStop: boolean;
+  sawUsageTelemetry: boolean;
+  usageInvalid: boolean;
+}
+
+function isSafeNonNegInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
 
 function recomputeTotalInput(state: ParsedUsageState): void {
@@ -286,42 +292,50 @@ function recomputeTotalInput(state: ParsedUsageState): void {
 }
 
 function applyCumulativeUsage(usage: Record<string, unknown>, state: ParsedUsageState): void {
-  if (typeof usage.input_tokens === "number" && Number.isFinite(usage.input_tokens)) {
-    state.baseInputTokens = Math.max(0, usage.input_tokens);
+  if (usage.input_tokens !== undefined) {
+    if (isSafeNonNegInt(usage.input_tokens)) {
+      state.baseInputTokens = usage.input_tokens;
+      state.sawUsageTelemetry = true;
+    } else {
+      state.usageInvalid = true;
+    }
   }
-  if (
-    typeof usage.cache_read_input_tokens === "number" &&
-    Number.isFinite(usage.cache_read_input_tokens)
-  ) {
-    state.cacheReadTokens = Math.max(0, usage.cache_read_input_tokens);
+  if (usage.cache_read_input_tokens !== undefined) {
+    if (isSafeNonNegInt(usage.cache_read_input_tokens)) {
+      state.cacheReadTokens = usage.cache_read_input_tokens;
+      state.sawUsageTelemetry = true;
+    } else {
+      state.usageInvalid = true;
+    }
   }
   const creation = usage.cache_creation as Record<string, unknown> | undefined;
-  const has5m =
-    typeof creation?.ephemeral_5m_input_tokens === "number" &&
-    Number.isFinite(creation.ephemeral_5m_input_tokens);
-  const has1h =
-    typeof creation?.ephemeral_1h_input_tokens === "number" &&
-    Number.isFinite(creation.ephemeral_1h_input_tokens);
-  const hasTotalWrite =
-    typeof usage.cache_creation_input_tokens === "number" &&
-    Number.isFinite(usage.cache_creation_input_tokens);
+  const raw5m = creation?.ephemeral_5m_input_tokens;
+  const raw1h = creation?.ephemeral_1h_input_tokens;
+  const rawTotalWrite = usage.cache_creation_input_tokens;
+  if (raw5m !== undefined && !isSafeNonNegInt(raw5m)) state.usageInvalid = true;
+  if (raw1h !== undefined && !isSafeNonNegInt(raw1h)) state.usageInvalid = true;
+  if (rawTotalWrite !== undefined && !isSafeNonNegInt(rawTotalWrite)) state.usageInvalid = true;
+
+  const has5m = isSafeNonNegInt(raw5m);
+  const has1h = isSafeNonNegInt(raw1h);
+  const hasTotalWrite = isSafeNonNegInt(rawTotalWrite);
 
   if (has5m || has1h) {
-    if (has5m) state.cacheWrite5mTokens = Math.max(0, creation!.ephemeral_5m_input_tokens as number);
-    if (has1h) state.cacheWrite1hTokens = Math.max(0, creation!.ephemeral_1h_input_tokens as number);
-    if (hasTotalWrite && !has5m && has1h) {
-      state.cacheWrite5mTokens = Math.max(
-        0,
-        (usage.cache_creation_input_tokens as number) - state.cacheWrite1hTokens
-      );
+    state.sawUsageTelemetry = true;
+    if (has5m) state.cacheWrite5mTokens = raw5m;
+    if (has1h) state.cacheWrite1hTokens = raw1h;
+    if (hasTotalWrite && has5m && has1h && raw5m + raw1h !== rawTotalWrite) {
+      state.usageInvalid = true;
+    } else if (hasTotalWrite && !has5m && has1h) {
+      if (raw1h > rawTotalWrite) state.usageInvalid = true;
+      else state.cacheWrite5mTokens = rawTotalWrite - raw1h;
     } else if (hasTotalWrite && has5m && !has1h) {
-      state.cacheWrite1hTokens = Math.max(
-        0,
-        (usage.cache_creation_input_tokens as number) - state.cacheWrite5mTokens
-      );
+      if (raw5m > rawTotalWrite) state.usageInvalid = true;
+      else state.cacheWrite1hTokens = rawTotalWrite - raw5m;
     }
   } else if (hasTotalWrite) {
-    const totalWrite = Math.max(0, usage.cache_creation_input_tokens as number);
+    state.sawUsageTelemetry = true;
+    const totalWrite = rawTotalWrite;
     // Preserve already-known 5m/1h tier split when cumulative delta only repeats the same total.
     if (state.cacheWrite5mTokens + state.cacheWrite1hTokens !== totalWrite) {
       state.cacheWrite5mTokens = totalWrite;
@@ -329,8 +343,13 @@ function applyCumulativeUsage(usage: Record<string, unknown>, state: ParsedUsage
     }
   }
 
-  if (typeof usage.output_tokens === "number" && Number.isFinite(usage.output_tokens)) {
-    state.outputTokens = Math.max(0, usage.output_tokens);
+  if (usage.output_tokens !== undefined) {
+    if (isSafeNonNegInt(usage.output_tokens)) {
+      state.outputTokens = usage.output_tokens;
+      state.sawUsageTelemetry = true;
+    } else {
+      state.usageInvalid = true;
+    }
   }
   recomputeTotalInput(state);
 }
@@ -585,6 +604,8 @@ export class NativeModelGateway {
         sawMessageStart: false,
         sawFinalDelta: false,
         sawMessageStop: false,
+        sawUsageTelemetry: false,
+        usageInvalid: false,
       };
 
       const upstreamHeaders: Record<string, string> = {
@@ -924,6 +945,11 @@ export class NativeModelGateway {
         }
 
         const complete = !streamErrorCode && !clientClosed && usageState.sawMessageStop;
+        const usageSource: GatewayAttemptRecord["usageSource"] = !complete
+          ? "estimated_truncated"
+          : usageState.sawUsageTelemetry && !usageState.usageInvalid
+            ? "upstream"
+            : "missing";
         this.recordAttempt({
           attemptId,
           requestId,
@@ -931,7 +957,7 @@ export class NativeModelGateway {
           deploymentId: deployment.id,
           committed,
           statusCode: 200,
-          usageSource: complete ? "upstream" : "estimated_truncated",
+          usageSource,
           inputTokens: usageState.inputTokens,
           cacheReadTokens: usageState.cacheReadTokens,
           cacheWrite5mTokens: usageState.cacheWrite5mTokens,

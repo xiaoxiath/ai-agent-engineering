@@ -86,7 +86,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 > **本案证据边界（真实 / 专项测试 / 模拟与未覆盖）**
 > - **本演示（`demo:enterprise`）真实执行**：单会话跨三个独立磁盘存储实例（`storeA` / `storeB` / `storeC`）的原子检查点落盘与重载、`JsonlEventStore` 带文件锁的 JSONL 追加、同会话成功回执的磁盘幂等重放、绑定参数摘要的一次性 `ApprovalGrant` 策略校验，以及 AG-UI 1.0 事件流翻译。
-> - **独立专项测试覆盖（未在 `demo:enterprise` 单脚本内触发）**：跨会话 `(tenantId, idempotencyKey)` 去重、跨租户分隔符防碰撞、写前 `pending` 崩溃后 `reconcile()` 对账与对账失败 Fail-Closed、真实双 OS 进程锁存活保护，以及 `expiresAt`/`expectedStateHash` 审批拒绝均由 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 独立实测；真实 `127.0.0.1` HTTP 重启与独立 OS 子进程持久化见 `demo:mcp-lab` 与 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)。
+> - **独立专项测试覆盖（未在 `demo:enterprise` 单脚本内触发）**：跨会话 `(tenantId, idempotencyKey)` 去重、跨租户分隔符防碰撞、写前 `pending` 崩溃后 `reconcile()` 对账与对账失败 Fail-Closed、真实双 OS 进程锁存活保护，以及 `expiresAt`/`expectedStateHash` 审批拒绝均由 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 独立实测；真实 `127.0.0.1` HTTP 重启与独立 OS 子进程持久化见 `demo:mcp-lab` 与 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)。
 > - **确定性模拟 / 未覆盖**：离线 CLI 演示采用脚本化的 `ScriptedModelProvider` 与内存支付回调；Browser 架构（§15.1）为蓝图剖析而非附带实测浏览器驱动；真实支付网关网络抖动、企业 SSO 身份签发与多副本 PostgreSQL 集群部署需按接口对接外部基础设施（参考建表与升级脚本见 `code-examples/infra/`）。
 
 整条退款流水线将全书五根支柱严丝合缝地拧成闭环：
@@ -99,8 +99,8 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 | :--- | :--- | :--- |
 | **策略门禁与强绑定审批** | `createPolicyHook` / `createApprovalGrant`（[policy-engine.ts](../../code-examples/src/security/policy-engine.ts)） | 放行只读 `lookup_order`，拦截 `irreversible` 的 `issue_refund` 触发 `interrupted_for_approval`；恢复时必须凭绑定 `sessionId + callId + toolName + sha256(规范化参数)`（可选附加 `expiresAt` 与 `expectedStateHash`）的单次 `ApprovalGrant` 完整穿过 `runAgentLoop` + `createPolicyHook` 核验放行，绝不绕开策略层直调工具 |
 | **原子检查点与跨实例恢复** | `FileCheckpointStore`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | Phase 1 从 `EventBus` 的真实 `tool_call_blocked` 事件动态捕获 `pendingToolCall`（零硬编码），以带 `v2.` 前缀的小写 `hex` 文件名（防大小写不敏感文件系统碰撞）经临时文件 + `fsync` + 原子 `rename` 落盘；`load` 仅在 `ENOENT` 时返回 `null`、损坏 JSON 直接抛错 Fail-Closed；Phase 2 新建 `storeB` 模拟新进程重载 |
-| **跨会话全局业务键幂等** | `executeIdempotentEffect`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | 按 `(tenantId, idempotencyKey)` 写入独立锁定的全局效应账本（`v3.effect.<sha256>.json`），执行前先写 `pending` 意图：成功才记入 `completedEffects`（跨会话重试同样零二次扣款），返回 `isError: true` 时清理 `pending` 允许安全重试，遇崩溃遗留 `pending` 则走 `reconcile()` 对账（回归测试见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)） |
-| **追加式事件溯源审计** | `JsonlEventStore`（[event-store.ts](../../code-examples/src/runtime/event-store.ts)） | 跨进程原子文件锁 + 严格单调递增序号校验，无遗漏持久化 Phase 1 与 Phase 2 全部 17 条原始 `AgentEvent` |
+| **跨会话全局业务键幂等** | `executeIdempotentEffect`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | 按 `(tenantId, idempotencyKey)` 写入独立锁定的全局效应账本（`v3.effect.<sha256>.json`），执行前先写 `pending` 意图：成功才记入 `completedEffects`（跨会话重试同样零二次扣款），返回 `isError: true` 时清理 `pending` 允许安全重试，遇崩溃遗留 `pending` 则走 `reconcile()` 对账（回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts)） |
+| **追加式事件溯源审计** | `JsonlEventStore`（[event-store.ts](../../code-examples/src/runtime/event-store.ts)） | 跨进程原子文件锁 + 严格单调递增序号校验，无遗漏持久化 Phase 1 与 Phase 2 全部 24 条原始 `AgentEvent`（含 `model_call_started` 与 `tool_call_requested`） |
 | **AG-UI 1.0 审批/拒审分道** | `createAgUiTranslator` / `encodeSseFrame`（[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)） | 遵循 **AG-UI 1.0 协议** [13]：会话启动自动补发基线 `STATE_SNAPSHOT`；将 `requiresApproval: true`（写 `/pendingApproval` 含结构化参数）与硬策略拒绝（追加 `/blockedToolCalls/-`）严格分道，并在 Phase 1 暂停时于 `RUN_FINISHED` 中发出标准 `outcome: { type: "interrupt", interrupts: [...] }` |
 
 整条流水线中，有两段最值得一线架构师盯紧的业务级防错契约。第一段位于 `issue_refund`（`sideEffect: "irreversible"`）的执行体内：**幂等键必须锚定不可变的业务工单号 `requestId`，绝不把可被篡改或重算的 `amountUsd` 拼进键名**，否则一旦模型或重试逻辑把金额改成不同数字就会穿透幂等表造成二次扣款：
@@ -155,7 +155,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
   "firstStopReason": "interrupted_for_approval",
   "secondStopReason": "completed",
   "refundExecutions": 1,
-  "storedEvents": 17,
+  "storedEvents": 24,
   "agUiFrames": 17,
   "finalCheckpointStatus": "completed"
 }
@@ -167,7 +167,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ### 生产级 HITL 审批完整生命周期（不止“点批准”一条开心路径）
 
-真实企业业务里，人工审批挂起几小时甚至隔夜是家常便饭；如果状态机只写了 `approved` 一条路径，线上迟早会撞上“批了个过期的单”“审批期间订单已被客服手动改了金额”等合规事故。生产控制面必须把 HITL 审批的六种终态/异常态全部做成确定性 Fail-Closed 转移（核心凭证过期与业务状态漂移校验已在 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 实现）：
+真实企业业务里，人工审批挂起几小时甚至隔夜是家常便饭；如果状态机只写了 `approved` 一条路径，线上迟早会撞上“批了个过期的单”“审批期间订单已被客服手动改了金额”等合规事故。生产控制面必须把 HITL 审批的六种终态/异常态全部做成确定性 Fail-Closed 转移（核心凭证过期与业务状态漂移校验已在 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 与 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 实现）：
 
 | 审批状态 / 分支 | 触发条件 | 确定性控制面动作 |
 | :--- | :--- | :--- |
@@ -177,9 +177,9 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 | **`withdrawn`（发起方撤回）** | 审批落地前客户取消工单或发起人撤销任务 | 置检查点为 `aborted`/`cancelled` 并作废未消费凭证，防后续误批触发滞后副作用 |
 | **`state_drifted`（业务状态漂移）** | 审批等待期间订单金额/状态变更，导致 `grant.expectedStateHash !== liveStateHash` | Fail-Closed 拦截执行，要求 Agent 重新查单并按最新事实重新发起审批 |
 | **`resume_failed`（恢复执行失败）** | 核销通过后下游返回可重试业务错误（`isError: true`）或调用后进程崩溃 | `isError: true` 不毒化幂等账本允许安全重试；崩溃遗留的 `pending` 状态必须先调 `reconcile()` 向外部网关对账再决定续跑还是人工介入 |
-- **`storedEvents: 17` 与 `agUiFrames: 17`**：
-  - **Phase 1 共 9 条审计事件 → 9 帧 AG-UI 1.0 SSE**：`run_started`（展开为 `RUN_STARTED` + `STATE_SNAPSHOT` 共 2 帧）、`step_started`×2（2 帧）、`model_responded`×2（仅内部记账审计，0 帧）、`tool_call_started`（`TOOL_CALL_START` 1 帧）、`tool_call_completed`（展开为 `TOOL_CALL_END` + `TOOL_CALL_RESULT` 共 2 帧）、`tool_call_blocked`（`/pendingApproval` `STATE_DELTA` 1 帧）、`run_finished`（`RUN_FINISHED` 1 帧，由 `createAgUiTranslator` 附带 AG-UI 1.0 `outcome: { type: "interrupt", interrupts: [...] }`）；
-  - **Phase 2 共 8 条审计事件 → 8 帧 AG-UI 1.0 SSE**：`run_started`（2 帧：`RUN_STARTED` + `STATE_SNAPSHOT`）、`step_started`×2（2 帧）、`model_responded`×2（0 帧）、`tool_call_started`（已批准的 `issue_refund`，1 帧）、`tool_call_completed`（2 帧：`TOOL_CALL_END` + `TOOL_CALL_RESULT`）、`run_finished`（1 帧，`outcome: { type: "success" }`）。两阶段合计仍精确保持 `storedEvents: 17`、`agUiFrames: 17` 与 `finalCheckpointStatus: "completed"`。
+- **`storedEvents: 24` 与 `agUiFrames: 17`**：
+  - **Phase 1 共 13 条持久化审计事件 → 9 帧 AG-UI 1.0 SSE**：`run_started`（展开为 `RUN_STARTED` + `STATE_SNAPSHOT` 共 2 帧）、`step_started`×2（2 帧）、`model_call_started`×2 / `model_responded`×2 / `tool_call_requested`×2（6 条内部观测与策略审计事件，0 帧）、`tool_call_started`（`TOOL_CALL_START` 1 帧）、`tool_call_completed`（展开为 `TOOL_CALL_END` + `TOOL_CALL_RESULT` 共 2 帧）、`tool_call_blocked`（`/pendingApproval` `STATE_DELTA` 1 帧）、`run_finished`（`RUN_FINISHED` 1 帧，由 `createAgUiTranslator` 附带 AG-UI 1.0 `outcome: { type: "interrupt", interrupts: [...] }`）；
+  - **Phase 2 共 11 条持久化审计事件 → 8 帧 AG-UI 1.0 SSE**：`run_started`（2 帧：`RUN_STARTED` + `STATE_SNAPSHOT`）、`step_started`×2（2 帧）、`model_call_started`×2 / `model_responded`×2 / `tool_call_requested`×1（5 条内部审计事件，0 帧）、`tool_call_started`（已批准的 `issue_refund`，1 帧）、`tool_call_completed`（2 帧：`TOOL_CALL_END` + `TOOL_CALL_RESULT`）、`run_finished`（1 帧，`outcome: { type: "success" }`）。两阶段合计精确保持 `storedEvents: 24`、`agUiFrames: 17` 与 `finalCheckpointStatus: "completed"`。
 
 > **一线手记（Keith）：把 HITL 审批与幂等搬过真实 HTTP 重启边界（零 Mock 实战进阶）**
 >

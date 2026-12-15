@@ -94,7 +94,15 @@ export async function runAgentLoop(
   const activeToolNames = activeDefinitions.map((d) => d.name);
 
   let messages: Message[] = [...initialMessages];
-  const totalUsage = {
+  const totalUsage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    cacheWrite5mTokens: number;
+    cacheWrite1hTokens: number;
+    missing?: boolean;
+  } = {
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -173,6 +181,17 @@ export async function runAgentLoop(
 
       let response;
       const modelStartedAt = Date.now();
+      await safeEmit({
+        type: "model_call_started",
+        sessionId,
+        step,
+        timestamp: modelStartedAt,
+        model: config.model,
+        channel: config.provider.name,
+      });
+      if (config.signal?.aborted) {
+        return finish("aborted", "", "Run aborted before model invocation");
+      }
       try {
         response = await config.provider.generate(
           {
@@ -225,22 +244,41 @@ export async function runAgentLoop(
       }
       const modelDurationMs = Math.max(0, Date.now() - modelStartedAt);
 
-      if (config.signal?.aborted) {
-        return finish("aborted", "", "Run aborted after model response");
-      }
+      // Settle already-received model usage & emit `model_responded` BEFORE checking AbortSignal
+      // so a cancellation racing with a completed model response NEVER erases billed spend.
+      const isSafeInt = (n: unknown): n is number =>
+        typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+      const usageValid =
+        !response.usage.missing &&
+        isSafeInt(response.usage.inputTokens) &&
+        isSafeInt(response.usage.outputTokens) &&
+        (response.usage.cacheReadTokens === undefined || isSafeInt(response.usage.cacheReadTokens)) &&
+        (response.usage.cacheWriteTokens === undefined || isSafeInt(response.usage.cacheWriteTokens)) &&
+        (response.usage.cacheWrite5mTokens === undefined || isSafeInt(response.usage.cacheWrite5mTokens)) &&
+        (response.usage.cacheWrite1hTokens === undefined || isSafeInt(response.usage.cacheWrite1hTokens));
 
-      const declaredWrite = response.usage.cacheWriteTokens ?? 0;
-      const opt5m = response.usage.cacheWrite5mTokens;
-      const opt1h = response.usage.cacheWrite1hTokens;
+      const declaredWrite = isSafeInt(response.usage.cacheWriteTokens) ? response.usage.cacheWriteTokens : 0;
+      const opt5m = isSafeInt(response.usage.cacheWrite5mTokens) ? response.usage.cacheWrite5mTokens : undefined;
+      const opt1h = isSafeInt(response.usage.cacheWrite1hTokens) ? response.usage.cacheWrite1hTokens : undefined;
       let turnWrite5m: number;
       let turnWrite1h: number;
+      let ttlConflict = false;
       if (opt5m !== undefined && opt1h !== undefined) {
+        if (response.usage.cacheWriteTokens !== undefined && opt5m + opt1h !== declaredWrite) {
+          ttlConflict = true;
+        }
         turnWrite5m = opt5m;
         turnWrite1h = opt1h;
       } else if (opt5m !== undefined) {
+        if (response.usage.cacheWriteTokens !== undefined && opt5m > declaredWrite) {
+          ttlConflict = true;
+        }
         turnWrite5m = opt5m;
         turnWrite1h = Math.max(0, declaredWrite - turnWrite5m);
       } else if (opt1h !== undefined) {
+        if (response.usage.cacheWriteTokens !== undefined && opt1h > declaredWrite) {
+          ttlConflict = true;
+        }
         turnWrite1h = opt1h;
         turnWrite5m = Math.max(0, declaredWrite - turnWrite1h);
       } else {
@@ -248,12 +286,16 @@ export async function runAgentLoop(
         turnWrite1h = 0;
       }
 
-      totalUsage.inputTokens += response.usage.inputTokens;
-      totalUsage.outputTokens += response.usage.outputTokens;
-      totalUsage.cacheReadTokens += response.usage.cacheReadTokens ?? 0;
-      totalUsage.cacheWriteTokens += Math.max(declaredWrite, turnWrite5m + turnWrite1h);
-      totalUsage.cacheWrite5mTokens += turnWrite5m;
-      totalUsage.cacheWrite1hTokens += turnWrite1h;
+      if (!usageValid || ttlConflict) {
+        totalUsage.missing = true;
+      } else {
+        totalUsage.inputTokens += response.usage.inputTokens;
+        totalUsage.outputTokens += response.usage.outputTokens;
+        totalUsage.cacheReadTokens += response.usage.cacheReadTokens ?? 0;
+        totalUsage.cacheWriteTokens += Math.max(declaredWrite, turnWrite5m + turnWrite1h);
+        totalUsage.cacheWrite5mTokens += turnWrite5m;
+        totalUsage.cacheWrite1hTokens += turnWrite1h;
+      }
 
       messages.push(response.message);
 
@@ -267,7 +309,7 @@ export async function runAgentLoop(
         channel: config.provider.name,
         durationMs: modelDurationMs,
         finishReason: response.finishReason,
-        usage: response.usage,
+        usage: !usageValid || ttlConflict ? { ...response.usage, missing: true } : response.usage,
         contentPreview: response.message.content.slice(0, 120),
         toolCallCount: toolCalls.length,
       });
@@ -348,11 +390,15 @@ export async function runAgentLoop(
             "Model output was truncated by maxTokens limit (finishReason=length)"
           );
         }
-        if (response.finishReason === "content_filter" || response.finishReason === "error") {
+        if (
+          response.finishReason === "content_filter" ||
+          response.finishReason === "error" ||
+          response.finishReason === "tool_calls"
+        ) {
           return finish(
             "error",
             response.message.content,
-            `Model terminated abnormally (finishReason=${response.finishReason})`
+            `Model terminated abnormally (finishReason=${response.finishReason}, toolCalls=0)`
           );
         }
 
@@ -457,11 +503,33 @@ export async function runAgentLoop(
         }
       };
 
-      // Doom-loop guard: identical consecutive tool calls indicate a stuck model
+      // Record every model-requested tool call BEFORE doom-loop / policy / validation checks
+      // so trajectory audit graders observe attempted forbidden or nonexistent tools identically
+      // whether inspecting `events` or `result.messages`.
+      for (const call of toolCalls) {
+        await safeEmit({
+          type: "tool_call_requested",
+          sessionId,
+          step,
+          timestamp: Date.now(),
+          toolCall: call,
+        });
+      }
+      if (config.signal?.aborted) {
+        pairAllRemainingAsAborted("[ABORTED] Operation aborted after recording requested tool calls.");
+        return finish("aborted", response.message.content, "Run aborted after recording requested tool calls");
+      }
+
+      // Doom-loop guard: identical consecutive tool calls indicate a stuck model.
+      // Pair every unexecuted tool call in this batch with an explicit error tool result
+      // so persisted/reused histories never contain orphaned tool_use IDs.
       const sig = signatureOf(toolCalls);
       if (sig === lastSignature) {
         repeatCount++;
         if (repeatCount >= maxRepeated) {
+          pairAllRemainingAsAborted(
+            `[DOOM_LOOP_ABORTED] Repeated identical tool call sequence (${repeatCount}x) halted by doom-loop guard.`
+          );
           return finish(
             "doom_loop",
             response.message.content,

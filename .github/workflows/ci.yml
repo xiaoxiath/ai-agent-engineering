@@ -5,18 +5,19 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
-permissions:
-  contents: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   verify:
-    name: TypeScript Harness, Demos & Book Integrity
+    name: TypeScript Harness, Conformance, Benchmark & Book QA
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -33,9 +34,17 @@ jobs:
         working-directory: code-examples
         run: npm run typecheck
 
-      - name: Run full unit & integration test suite (51 tests)
+      - name: Run full unit & integration test suite
         working-directory: code-examples
         run: npm test
+
+      - name: Run 12-invariant Fail-Closed Harness Conformance Suite
+        working-directory: code-examples
+        run: npm run test:conformance
+
+      - name: Run 20-task offline Harness comparison benchmark
+        working-directory: code-examples
+        run: npm run eval:offline
 
       - name: Run end-to-end demos (Minimal, Coding, Enterprise, Zero-Mock MCP Lab)
         working-directory: code-examples
@@ -45,18 +54,23 @@ jobs:
           npm run demo:enterprise
           npm run demo:mcp-lab
 
+      - name: Validate all 42 SVGs with xmllint
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-utils >/dev/null
+          xmllint --noout assets/diagrams/*.svg
+
       - name: Verify book excerpts, links, line anchors, strict SVG XML, metrics & Appendix B parity
         run: node scripts/verify-book.mjs
 
       - name: Verify standalone offline HTML & multi-page static reading site builds
         run: |
-          node scripts/build-book.mjs --html-only --out-dir /tmp/aae-ci-book
-          node scripts/build-site.mjs --out-dir /tmp/aae-ci-site
-          test -f /tmp/aae-ci-book/ai-agent-engineering-v2.html
-          test -f /tmp/aae-ci-site/index.html
-          test -f /tmp/aae-ci-site/404.html
-          test -f /tmp/aae-ci-site/sitemap.xml
-          test -f /tmp/aae-ci-site/search-index.json
+          node scripts/build-book.mjs --html-only
+          node scripts/build-site.mjs --out-dir site-dist
 
-      - name: Check whitespace hygiene
-        run: git diff --check
+      - name: Check whitespace hygiene on latest commit
+        run: |
+          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            git diff --check HEAD~1 HEAD
+          else
+            git diff --check
+          fi

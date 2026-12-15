@@ -84,7 +84,9 @@ export function trajectoryPolicyGrader(opts: {
     if (events) {
       for (const ev of events) {
         if (
-          (ev.type === "tool_call_started" || ev.type === "tool_call_blocked") &&
+          (ev.type === "tool_call_requested" ||
+            ev.type === "tool_call_started" ||
+            ev.type === "tool_call_blocked") &&
           forbidden.has(ev.toolCall.name)
         ) {
           return {

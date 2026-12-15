@@ -3,7 +3,8 @@
  *
  * Uses `OpenAICompatibleProvider` + `runAgentLoop` + `SessionCostTracker` + safe read-only
  * repository inspection tools so readers can test the reference harness against any
- * real OpenAI-compatible API (OpenAI, OpenRouter, DeepSeek, local vLLM/Ollama, etc.).
+ * Chat Completions-compatible API (OpenAI, OpenRouter, DeepSeek with `reasoning_content`
+ * round-trip, local vLLM/Ollama, etc.).
  *
  * Usage:
  *   OPENAI_API_KEY="sk-..." npm run demo:live
@@ -43,6 +44,7 @@ export interface LiveDemoReport {
   readonly model: string;
   readonly baseUrl: string;
   readonly pricing: ModelPricingPerMillion;
+  readonly usingDefaultPricing: boolean;
   readonly result: AgentRunResult;
   readonly cost: CostSummary;
   readonly toolCallsObserved: readonly string[];
@@ -164,8 +166,9 @@ function buildReadOnlyBookTools(repoRoot: string): RegisteredTool[] {
 }
 
 function redactSecrets(text: string, apiKey: string): string {
-  if (!apiKey) return text;
-  return text.replaceAll(apiKey, "[REDACTED_API_KEY]");
+  const key = apiKey.trim();
+  if (!key) return text;
+  return text.replaceAll(key, "[REDACTED_API_KEY]");
 }
 
 export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDemoReport> {
@@ -185,6 +188,7 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
   }
 
   const pricing = options.pricing ?? DEFAULT_REFERENCE_PRICING;
+  const usingDefaultPricing = options.pricing === undefined;
   const baseUrl = (options.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "");
   const model = options.model ?? "gpt-4o-mini";
   const repoRoot = options.repoRoot ?? defaultRepoRoot();
@@ -229,6 +233,7 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
       model,
       baseUrl,
       pricing,
+      usingDefaultPricing,
       result,
       cost: costTracker.summary(),
       toolCallsObserved,
@@ -238,20 +243,26 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
   }
 }
 
-function resolveCliPricing(env: NodeJS.ProcessEnv): ModelPricingPerMillion {
-  const inputUsd =
-    env.OPENAI_INPUT_USD_PER_M !== undefined && env.OPENAI_INPUT_USD_PER_M.trim() !== ""
-      ? parseStrictNonNegNumber(env.OPENAI_INPUT_USD_PER_M, "OPENAI_INPUT_USD_PER_M")
-      : DEFAULT_REFERENCE_PRICING.inputUsd;
-  const outputUsd =
-    env.OPENAI_OUTPUT_USD_PER_M !== undefined && env.OPENAI_OUTPUT_USD_PER_M.trim() !== ""
-      ? parseStrictNonNegNumber(env.OPENAI_OUTPUT_USD_PER_M, "OPENAI_OUTPUT_USD_PER_M")
-      : DEFAULT_REFERENCE_PRICING.outputUsd;
-  const cacheReadMultiplier =
-    env.OPENAI_CACHE_READ_MULT !== undefined && env.OPENAI_CACHE_READ_MULT.trim() !== ""
-      ? parseStrictNonNegNumber(env.OPENAI_CACHE_READ_MULT, "OPENAI_CACHE_READ_MULT")
-      : (DEFAULT_REFERENCE_PRICING.cacheReadMultiplier ?? 0.5);
-  return { inputUsd, outputUsd, cacheReadMultiplier };
+function resolveCliPricing(env: NodeJS.ProcessEnv): {
+  readonly pricing: ModelPricingPerMillion;
+  readonly customPricingSet: boolean;
+} {
+  const hasInput = env.OPENAI_INPUT_USD_PER_M !== undefined && env.OPENAI_INPUT_USD_PER_M.trim() !== "";
+  const hasOutput = env.OPENAI_OUTPUT_USD_PER_M !== undefined && env.OPENAI_OUTPUT_USD_PER_M.trim() !== "";
+  const hasCache = env.OPENAI_CACHE_READ_MULT !== undefined && env.OPENAI_CACHE_READ_MULT.trim() !== "";
+  const inputUsd = hasInput
+    ? parseStrictNonNegNumber(env.OPENAI_INPUT_USD_PER_M!, "OPENAI_INPUT_USD_PER_M")
+    : DEFAULT_REFERENCE_PRICING.inputUsd;
+  const outputUsd = hasOutput
+    ? parseStrictNonNegNumber(env.OPENAI_OUTPUT_USD_PER_M!, "OPENAI_OUTPUT_USD_PER_M")
+    : DEFAULT_REFERENCE_PRICING.outputUsd;
+  const cacheReadMultiplier = hasCache
+    ? parseStrictNonNegNumber(env.OPENAI_CACHE_READ_MULT!, "OPENAI_CACHE_READ_MULT")
+    : (DEFAULT_REFERENCE_PRICING.cacheReadMultiplier ?? 0.5);
+  return {
+    pricing: { inputUsd, outputUsd, cacheReadMultiplier },
+    customPricingSet: hasInput || hasOutput || hasCache,
+  };
 }
 
 const isDirectEntry =
@@ -259,30 +270,36 @@ const isDirectEntry =
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isDirectEntry) {
-  const apiKey = process.env.OPENAI_API_KEY ?? "";
+  const apiKey = (process.env.OPENAI_API_KEY ?? "").trim();
   const customPrompt = process.argv.slice(2).join(" ").trim() || undefined;
+  let cliCustomPricingSet = false;
   Promise.resolve()
     .then(() => {
       const maxBudgetUsd =
         process.env.MAX_BUDGET_USD !== undefined && process.env.MAX_BUDGET_USD.trim() !== ""
           ? parseStrictPositiveNumber(process.env.MAX_BUDGET_USD, "MAX_BUDGET_USD")
           : 0.25;
-      const pricing = resolveCliPricing(process.env);
+      const resolved = resolveCliPricing(process.env);
+      cliCustomPricingSet = resolved.customPricingSet;
       return runLiveAgentDemo({
         apiKey,
         baseUrl: process.env.OPENAI_BASE_URL,
         model: process.env.OPENAI_MODEL,
         prompt: customPrompt,
         maxBudgetUsd,
-        pricing,
+        pricing: resolved.pricing,
       });
     })
     .then((report) => {
+      const pricingTag =
+        !cliCustomPricingSet && report.model !== "gpt-4o-mini"
+          ? " [REFERENCE DEFAULT — set OPENAI_INPUT_USD_PER_M / OPENAI_OUTPUT_USD_PER_M for accurate budget enforcement]"
+          : "";
       console.log("=== Live Agent Harness Demo ===");
       console.log(`Model:      ${report.model}`);
       console.log(`Base URL:   ${report.baseUrl}`);
       console.log(
-        `Pricing:    $${report.pricing.inputUsd}/M in, $${report.pricing.outputUsd}/M out, cacheRead=${report.pricing.cacheReadMultiplier ?? 0.1}x`
+        `Pricing:    $${report.pricing.inputUsd}/M in, $${report.pricing.outputUsd}/M out, cacheRead=${report.pricing.cacheReadMultiplier ?? 0.1}x${pricingTag}`
       );
       console.log(`StopReason: ${report.result.stopReason} (${report.result.steps} steps)`);
       console.log(`Tools Used: ${report.toolCallsObserved.join(" -> ") || "(none)"}`);

@@ -54,6 +54,13 @@ export type AgentEvent =
       readonly toolCallCount: number;
     }
   | {
+      readonly type: "tool_call_requested";
+      readonly sessionId: string;
+      readonly step: number;
+      readonly timestamp: number;
+      readonly toolCall: ToolCall;
+    }
+  | {
       readonly type: "tool_call_started";
       readonly sessionId: string;
       readonly step: number;

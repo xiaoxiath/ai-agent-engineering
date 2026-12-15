@@ -165,9 +165,9 @@ export interface SubagentDispatcherConfig {
 
 ---
 
-### 概念纠偏与治理纪律：别把五种模式混为一谈
+### 概念纠偏与治理纪律：四条硬原语与五种常见架构词汇对照
 
-工程团队在画架构图时，最常把 **Subagent、Handoff、Agent Team、Skill、Router** 五个概念混着叫，导致该用轻量工具的地方硬拆了一堆 Agent。下表给出清晰的分界尺（架构推断）：
+上文 7.2 节提炼了落地多 Agent 的**四条核心编排原语**（只读隔离 Subagent、`git worktree` 并行写隔离、Handoff 专员交棒、Generator-Verifier 独立验收），而团队日常画架构图时还常把 **Subagent、Handoff、Agent Team、Skill、Router** 这五个词汇混为一谈，导致该用轻量工具的地方硬拆了一堆 Agent。下表给出清晰的分界尺（架构推断）：
 
 | 模式 | 核心用途 | 控制权归属 | 上下文关系 | 是否直接与用户对话 |
 |---|---|---|---|---|
@@ -217,34 +217,19 @@ export interface SubagentDispatcherConfig {
 
 ---
 
-## 7.4 实战协议：多模型异构对抗评审（Triad Adversarial Review）
+## 7.4 实践边界：多 Agent 工程里的正反经验与选型收口
 
-7.2 节的 Generator-Verifier 原语看起来很美，但上线后团队很快会撞上一堵隐蔽的墙：**同模型自审失灵。** 让同一个前沿模型写完代码，再新开一个对话窗口让它“扮演严格架构师审查一遍”，表面上隔开了上下文，底层却共享同一套训练分布、偏好与盲区——更糟的是，模型对符合自身行文习惯的代码自带“礼貌迎合（sycophancy）”，动不动吐出两段“整体设计很清晰，建议补充少量注释”的温吞好评，把最致命的并发竞态、安全旁路与边界碰撞原封不动放进主干。
-
-破局的办法不是把审查提示词写得更凶，而是把“单模型自检”升级为**跨模型家族的异构对抗评审（Triad Adversarial Review）**——刻意把不同训练谱系的前沿模型摆上同一张盲审桌，用彼此不同的推理侧重去捅穿对方的盲区。下面这套四步协议无需重型框架，任何团队今天就能直接抄走复用：
-
-1. **并行只读盲审（Parallel Read-Only Blind Review）**：将待审 Diff、关联源码与核心安全/一致性不变量并行分发给三款异构前沿模型（例如 **Gemini + Claude + Codex**）。所有评审者一律只读、绝不改代码，且**彼此完全看不见其他评审者的输出**，从机制上掐死“第一位发言者锚定全场”的从众惯性。
-2. **严苛证据契约（零客套输出协议）**：在评审任务书里写死四要素硬格式——每条问题必须同时给出 **`file:line` 精确锚点 + 可复现反例输入（reproducible counterexample）+ 严重级别（P0 / P1 / P2）+ 最小修复补丁思路**。禁止客套夸奖，也拒收“这里可能存在性能隐患”之类给不出反例的空话；拿不出具体反例的担忧，一律降级不阻断主干。
-3. **窄化分歧表决（Narrowed `A/B + 一句话理由`）**：对于确定性 Bug，有反例就直接修；但遇到“该选兼容旧格式还是强制破坏性升级”这类架构权衡，**严禁放任三个模型互发五轮长文辩论烧 Token**。由主协调者把分歧收敛成一个干净的二选一命题，要求各方严格按 **`A / B + 一句话硬理由`** 限时投票，一轮定音。
-4. **定点复审至全票 `APPROVED`、叠加 `NO-GO` 否决与显式收敛上限**：修完实证缺陷后，只把修复补丁和新增回归测试交给评审组做窄范围复审（Scoped Re-check），直到全部评审者给出 `APPROVED`。这里有两条必须同时立住的治理底线：① **带实证 `NO-GO` 优先级高于既定自动交付指令**——哪怕人类此前预授权“审完直接合并”，只要存在未闭环的 P0/P1 可复现反例，就必须硬刹车修复；② **必须配置硬终止条件与人工终裁出口（呼应第 2 章防死循环哲学）**——设定最大复审轮次上限（通常 2–3 轮）与评审预算上限，一旦达到轮次/预算上限仍未全票收敛，或某评审者出现无复现反例的顽固误报，自动挂起并把“争议点 + 复现实验结果”升级交由人类工程师做最终裁决，绝不允许三个随机模型陷入无限互审拉锯。
-
-### 一个直观反例：为什么单模型自审容易放过“跨编码碰撞”
-
-这套协议最值钱的地方，在于它能抓出单模型怎么复读都容易放过的精确反例。以本书配套事件库 [event-store.ts](../../code-examples/src/runtime/event-store.ts) 从 `base64url` 文件名向大小写不敏感磁盘安全的 `hex` 文件名迁移为例：单模型自查多遍均认为“两种编码互不干扰”，而异构盲审直接甩出了一个无法辩驳的数学反例——`base64url("wO4") === hex("Ѐ") === "d080"`。如果不给新版文件名加上与 `base64url` 字符集互斥的 `v2.` 前缀，两个毫不相干的会话就会撞进同一个磁盘文件。类似地，同一轮异构盲审还抓出了 [ptc-runner.ts](../../code-examples/src/tools/ptc-runner.ts) 在程序内先读私有数据再外发邮件时的污点旁路。两处反例最终都沉淀为了永久回归测试（分别见 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) `L179–L201` 与 [tools-skills-memory.test.ts](../../code-examples/tests/tools-skills-memory.test.ts) `L283–L336`）。
-
-这套协议同样有清晰的**投入边界**（工程经验）：异构对抗评审往往需要多倍评审算力，只适合用在**安全策略、持久化存储、并发锁与协议解析**这类核心关键模块上；平时改个文案或补几条注释不必杀鸡用牛刀。
-
-> **一线手记（Keith）：多 Agent 里回报率最高的是“只读对抗评审”，最容易翻车的是“无契约并行写代码”**
+> **一线手记（Keith）：多 Agent 里回报率最高的是“只读并行调研/盲审”，最容易翻车的是“无契约并行写代码”**
 >
 > 真正把多 Agent 放进日常软件工程流水线后，我发现一正一反两条差距悬殊的实践经验：
 >
-> - **回报率最高的是“并行只读盲审”，但也必须严守轮次预算**：写这本书与配套参考工程的过程中，我把安全策略、跨进程文件锁、原生 SSE 网关与事件存储全部交给了三款异构前沿模型做并行只读盲审，抓出了多处单模型自查三遍仍放行的边界竞态与协议逃逸（如上文反例）。但实战也同样提醒了我另一面：**异构盲审绝不能无限复审**——一旦进入第 3 轮还在围绕极窄的边缘假设反复拉扯，边际收益断崖下跌、Token 账单却线性翻倍，此时果断由人类拍板收口并锁进回归测试，才是务实的工程止损。
+> - **回报率最高的是“并行只读探索与异构盲审”，但也必须严守轮次预算**：调研、溯源、安全审计与只读盲审天然无共享写状态，并行收益极高；在核心模块（安全策略、持久化锁、协议解析）上线前，用不同家族的前沿模型/代理做并行只读盲审，往往能抓出单模型自查多遍仍放行的边界反例（完整四步人机协作工作法详见 [附录 E：多模型异构对抗评审工作法](../../appendix/appendix-e-snapshots-and-triad.md)）。但必须设死最大 2–3 轮上限与预算封顶，防止陷入无限拉锯。
 > - **最容易翻车的是“没冻结接口就并发开写”**：早期试过同时派三个编码子 Agent 各自改同一套内核的不同模块，表面上进度条齐头并进，结果合并时发现三个 Agent 各自发明了不兼容的类型字段和错误码，人工擦屁股花的时间比单线程老老实实写还多一倍。
-> - **最终收敛出来的铁律**：调研、溯源、审计、Blind Review 大胆并行；强耦合核心写入守单线程主干；确需多人/多 Agent 并行开发多个独立特性时，必须按 **“先锁死共享类型与契约 → 每个写者独占一个 `git worktree` → 回到主干前跑通统一终态测试门禁”** 三步走，一步都不能省。
+> - **最终收敛出来的铁律**：调研、溯源、审计大胆并行；强耦合核心写入守单线程主干；确需并行开发多个独立特性时，必须按 **“先锁死共享类型与契约 → 每个写者独占一个 `git worktree` → 回到主干前跑通统一终态测试门禁”** 三步走，一步都不能省。
 
 > **2026 生态版本快照**
 >
-> 截至 2026 年底，Multi-Agent 工程已从早期炫技拓扑收敛为四条硬原语：**强耦合写入守单线程主干**（Cognition 2025-06）、**只读上下文隔离 Subagent**（Anthropic 2025 研究系统较单 Opus 4 提升 90.2%，消耗约普通聊天 15× Token）、**`git worktree` 并行写隔离**（需叠加第 6 章沙箱防护共享 `.git`）与**独立验证器 / 异构对抗评审**。选型侧形成薄 Harness（含 Vercel AI SDK 与极简可嵌入内核 Pi）、单生态托管 SDK（Claude Agent SDK / OpenAI Agents SDK 含 `RunState` 审批恢复）、显式状态图/类型框架（LangGraph / Mastra / Pydantic AI）与跨组织 **A2A** 互操作（Google ADK 原生集成）四条清晰赛道。完整文献与规范索引见 [附录 B](../../appendix/appendix-b-references.md)。
+> 截至 2026 年底，Multi-Agent 工程已收敛为四条核心编排原语（强耦合单线程主干、只读隔离 Subagent、`git worktree` 并行写隔离与独立终态验收），对应薄 Harness、托管 SDK、显式状态图与跨组织 A2A 四条选型赛道。详细生态版本基线见 [附录 E](../../appendix/appendix-e-snapshots-and-triad.md)，完整文献索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 多 Agent 解决的是“单窗口注意力稀释”和“并行吞吐”，但它解决不了一个更底层的问题：当整个进程在执行到一半时崩溃重启、或者需要休眠 12 小时等待人工批复，内存里所有的消息历史、子任务状态与外部扣款记录该怎么办？下一章，我们从单会话执行循环跨进真正的生产级骨架——Control Plane 与持久执行。
 
@@ -254,7 +239,7 @@ export interface SubagentDispatcherConfig {
 
 1. **验证只读 Subagent 的污点不可洗白与预取消短路**：阅读 [subagent-runner.ts](../../code-examples/src/multi-agent/subagent-runner.ts) 中 `parentTainted` 的输入与回传污点传播（L92、L109–L119）以及预取消分支（L66–L77），在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中新增两条回归断言：（a）开启 `parentTainted: true`，确认即便子 Agent 未调用任何外部工具，返回的 `SubagentReport.provenance` 仍必须保持 `"untrusted_external"`；（b）传入一个已经 `abort()` 的 `AbortSignal`，确认所有子任务直接返回 `stopReason: "aborted"` 且 `provider.recordedRequests.length === 0`。运行 `cd code-examples && npm test` 验证。
 2. **演练 Worktree 的无碰撞 Slug 与共享 `.git` 安全边界**：打开 [worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 查看 `makeUniqueSlug`（L34–L41）与双独立 `try/catch` 清理（L93–L106），在 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 中新增测试：并发调用 `coord.create("worker 1")` 与 `coord.create("worker-1")`，断言二者的 `branchName` 与 `worktreePath` 互不碰撞、各自改动后 `diff()` 互不串扰且 `cleanup()` 都能干净回收。顺手读取其中一个 worktree 根目录的 `.git` 文件内容，亲眼确认它指向父仓库 `.git/worktrees/`，体会为什么 Worktree 只是编辑隔间而非安全沙箱。
-3. **在真实 PR 上跑通一次轻量 Triad 异构对抗评审**：挑选你手头最近一个涉及鉴权、状态持久化或并发控制的代码变更，按 7.4 节的四步协议执行一次盲审——把只读 Diff 与 3 条核心不变量并行发给两到三款不同家族的模型，硬性要求输出 `file:line + 可复现反例 + 严重级别 + 最小修复`（拒收无反例客套点评），将挖出的最高优先级真实缺陷补成一条永久回归单测，并对照记录单模型自检为什么漏掉了它。
+3. **在真实 PR 上实践一次轻量异构盲审**：挑选你手头最近一个涉及鉴权、状态持久化或并发控制的代码变更，参照 [附录 E.2](../../appendix/appendix-e-snapshots-and-triad.md) 的四步工作法执行一次并行只读盲审，将挖出的最高优先级可复现缺陷补成一条永久回归单测。
 
 ---
 

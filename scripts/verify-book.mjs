@@ -21,6 +21,7 @@ import {
   createRenderContext,
   extractSectionSearchChunks,
   loadBookSections,
+  renderInline,
   renderMarkdown,
 } from "./book-core.mjs";
 
@@ -61,12 +62,18 @@ function validateSvgXml(raw, relPath) {
     if (between.includes("<") || between.includes(">")) {
       return `Unescaped angle bracket outside tag in ${relPath}`;
     }
+    if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(between)) {
+      return `Unescaped '&' in XML text node in ${relPath}`;
+    }
     lastEnd = m.index + m[0].length;
 
     const isClose = m[1] === "/";
     const tagName = m[2];
     const attrs = m[3] ?? "";
     const isSelfClose = m[4] === "/";
+    if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(attrs)) {
+      return `Unescaped '&' in XML attribute of <${tagName}> in ${relPath}`;
+    }
 
     if (isClose && isSelfClose) {
       return `Malformed tag </${tagName}/> in ${relPath}`;
@@ -185,7 +192,7 @@ for (const mdPath of docFiles) {
     if (/^https?:\/\//.test(targetHref)) continue;
     const resolved = path.resolve(path.dirname(mdPath), targetHref);
     if (!existsSync(resolved) || statSync(resolved).isDirectory()) continue;
-    const maxLine = readFileSync(resolved, "utf8").split(/\r?\n/).length;
+    const maxLine = readFileSync(resolved, "utf8").replace(/\r?\n$/, "").split(/\r?\n/).length;
     const start = Number(match[3]);
     const end = match[4] ? Number(match[4]) : start;
     lineRefsChecked++;
@@ -256,9 +263,14 @@ for (const chPath of chapterFiles) {
   }
 }
 
-// 6. Rendered prose emphasis integrity (zero stray `**` outside code/svg) & search identifier check
+// 6. Rendered prose integrity: zero stray `**`, code-inside-link preservation, and search anchor parity
 const sections = loadBookSections();
 const allSearchChunks = [];
+const probeCtx = createRenderContext({ preferPrintCidFonts: false });
+const probeHtml = renderInline("[`name`](foo.md)", path.join(ROOT, "README.md"), probeCtx);
+if (!probeHtml.includes("<code>name</code>")) {
+  errors.push(`[RENDER] Code-inside-link regression: rendered "${probeHtml}"`);
+}
 for (const sec of sections) {
   const ctx = createRenderContext({ preferPrintCidFonts: false });
   const rendered = renderMarkdown(sec.md, sec.absPath, ctx);
@@ -269,7 +281,13 @@ for (const sec of sections) {
   if (proseOnly.includes("**")) {
     errors.push(`[RENDER] Stray raw '**' emphasis artifact found in rendered ${sec.file}`);
   }
-  allSearchChunks.push(...extractSectionSearchChunks(sec));
+  const secChunks = extractSectionSearchChunks(sec);
+  for (const ch of secChunks) {
+    if (ch.hash && !rendered.includes(`id="${ch.hash.slice(1)}"`)) {
+      errors.push(`[SEARCH] Search anchor ${ch.slug}/${ch.hash} missing from rendered HTML of ${sec.file}`);
+    }
+  }
+  allSearchChunks.push(...secChunks);
 }
 
 const searchCorpus = allSearchChunks.map((c) => c.body).join(" ").toLowerCase();
@@ -279,7 +297,7 @@ for (const ident of ["allowedprincipals", "lease_epoch", "read_file", "openai_ap
   }
 }
 
-// 7. Cross-file metric consistency against live repository stats
+// 7. Cross-file metric consistency: whenever a doc states an explicit `NN 项` test count, it must match live tests.
 const stats = computeBookStats();
 const metricDocs = [
   "README.md",
@@ -290,8 +308,13 @@ const metricDocs = [
 ];
 for (const rel of metricDocs) {
   const text = readFileSync(path.join(ROOT, rel), "utf8");
-  if (!text.includes(`${stats.testCount} 项`)) {
-    errors.push(`[METRICS] ${rel} does not match live test count (${stats.testCount} 项)`);
+  const explicitCounts = [...text.matchAll(/\b(\d+)\s*项(?:自动化|单元|离线可复现|全量)?测试/g)];
+  for (const m of explicitCounts) {
+    if (Number(m[1]) !== stats.testCount) {
+      errors.push(
+        `[METRICS] ${rel} states "${m[0]}" but live code-examples/tests has ${stats.testCount} tests`
+      );
+    }
   }
 }
 

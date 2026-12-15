@@ -276,17 +276,25 @@ test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accu
   // (1000*1 + 10000*0.1 + 2000*1.25 + 4000*2.0)/1e6 * $3 + 500/1e6 * $15 = 12500/1e6*3 + 0.0075 = 0.0375 + 0.0075 = 0.045
   assert.equal(Number(cost.toFixed(6)), 0.045);
 
-  // Partial cache split + NaN guard: NaN tier must be treated as missing (not 0), filling remainder from total
+  // Valid partial cache split: remainder of cacheWriteTokens bills at 1h (2.0x)
   const partialTracker = new SessionCostTracker({ inputUsd: 3, outputUsd: 15 }, 10);
   const partial = partialTracker.record({
     inputTokens: 10_000,
-    outputTokens: Number.NaN,
+    outputTokens: 0,
     cacheWriteTokens: 6_000,
     cacheWrite5mTokens: 2_000,
   });
   // uncached=4000 (1x), 5m=2000 (1.25x), remaining 1h=4000 (2.0x) => 14500/1e6 * 3 = 0.0435
   assert.equal(Number(partial.toFixed(6)), 0.0435);
-  assert.equal(Number.isFinite(partialTracker.summary().totalCostUsd), true);
+  assert.equal(partialTracker.summary().unknownUsageTurns, 0);
+
+  // Invalid/NaN required or optional metering fields MUST fail closed (never silently bill $0)
+  const badTracker = new SessionCostTracker({ inputUsd: 3, outputUsd: 15 }, 10);
+  assert.equal(
+    badTracker.record({ inputTokens: 10_000, outputTokens: Number.NaN, cacheWriteTokens: 0 }),
+    0
+  );
+  assert.equal(badTracker.summary().unknownUsageTurns, 1);
 
   const nanTierUsage = normalizeAnthropicUsage({
     input_tokens: 1_000,
@@ -294,11 +302,7 @@ test("Ch11: SessionCostTracker splits 5m (1.25x) and 1h (2.0x) cache writes accu
     cache_creation_input_tokens: 100,
     cache_creation: { ephemeral_5m_input_tokens: Number.NaN, ephemeral_1h_input_tokens: 30 },
   });
-  assert.equal(nanTierUsage.cacheWrite5mTokens, 70);
-  assert.equal(nanTierUsage.cacheWrite1hTokens, 30);
-  const nanTierTracker = new SessionCostTracker({ inputUsd: 1_000_000, outputUsd: 0 }, 10_000);
-  // uncached=1000*1 + 5m=70*1.25(87.5) + 1h=30*2.0(60) = 1147.5
-  assert.equal(nanTierTracker.record(nanTierUsage), 1147.5);
+  assert.equal(nanTierUsage.missing, true);
 });
 
 test("Ch13: AgUiReplayBuffer replays frame-exact Last-Event-ID cursors across multi-frame events", () => {

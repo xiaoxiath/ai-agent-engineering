@@ -228,8 +228,21 @@ function runCliAsync(
   envOverrides: Record<string, string>
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    // Strip host OPENAI_* / MAX_BUDGET_USD variables so local user config never pollutes regression tests.
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of [
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL",
+      "OPENAI_MODEL",
+      "OPENAI_INPUT_USD_PER_M",
+      "OPENAI_OUTPUT_USD_PER_M",
+      "OPENAI_CACHE_READ_MULT",
+      "MAX_BUDGET_USD",
+    ]) {
+      delete cleanEnv[key];
+    }
     const child = spawn(process.execPath, [LIVE_CLI_JS], {
-      env: { ...process.env, ...envOverrides },
+      env: { ...cleanEnv, ...envOverrides },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

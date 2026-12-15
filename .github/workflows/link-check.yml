@@ -1,0 +1,60 @@
+name: Scheduled — Appendix B Canonical Reference Link Check
+
+on:
+  schedule:
+    - cron: "0 3 1 * *"
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  link-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Probe Appendix B canonical URLs for hard 404/410 link rot
+        run: |
+          node - <<'EOF'
+          import fs from "node:fs";
+          const md = fs.readFileSync("appendix/appendix-b-references.md", "utf8");
+          const urls = [...new Set([...md.matchAll(/https?:\/\/[^\s)>`"'，。；]+/g)].map((m) => m[0].replace(/[.,;]+$/, "")))];
+          console.log(`Checking ${urls.length} unique Appendix B URLs...`);
+          const broken = [];
+          const warned = [];
+          const conc = 8;
+          let idx = 0;
+          async function worker() {
+            while (idx < urls.length) {
+              const url = urls[idx++];
+              try {
+                const res = await fetch(url, {
+                  method: "HEAD",
+                  redirect: "follow",
+                  signal: AbortSignal.timeout(12000),
+                  headers: { "user-agent": "ai-agent-engineering-link-check/2.1" },
+                });
+                if (res.status === 404 || res.status === 410) {
+                  const g = await fetch(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(12000) });
+                  if (g.status === 404 || g.status === 410) broken.push(`${g.status} ${url}`);
+                } else if (res.status >= 400 && res.status !== 403 && res.status !== 405 && res.status !== 429) {
+                  warned.push(`${res.status} ${url}`);
+                }
+              } catch (err) {
+                warned.push(`ERR ${url} (${err.message})`);
+              }
+            }
+          }
+          await Promise.all(Array.from({ length: conc }, worker));
+          console.log(`Done: ${broken.length} hard 404/410, ${warned.length} transient/bot-blocked warnings.`);
+          for (const w of warned) console.log("  WARN:", w);
+          for (const b of broken) console.error("  BROKEN:", b);
+          if (broken.length > 0) process.exit(1);
+          EOF

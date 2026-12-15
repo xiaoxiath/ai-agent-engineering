@@ -16,7 +16,7 @@
  *   node scripts/build-site.mjs --out-dir site-dist
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -29,10 +29,13 @@ import {
   renderMarkdown,
   ROOT,
 } from "./book-core.mjs";
+import { EN_PAGES } from "./site-en.mjs";
+import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
-const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2-2026-12";
+const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.1.0";
+const OG_IMAGE_URL = `${SITE_ORIGIN}/assets/og-cover.png`;
 const BUILD_MARKER = ".aae-site-build";
 
 const FAVICON_DATA_URI =
@@ -79,6 +82,10 @@ const SITE_CSS = `
   --tok-prop: #0369a1;
   --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
   --header-h: 58px;
+  --fg: var(--text);
+  --surface: var(--bg-soft);
+  --muted: var(--text-muted);
+  --mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 }
 [data-theme="dark"] {
   --bg: #0b1120;
@@ -116,8 +123,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 15.5px;
-  line-height: 1.75;
+  font-size: 16.5px;
+  line-height: 1.78;
   -webkit-font-smoothing: antialiased;
 }
 a { color: var(--accent); text-decoration: none; }
@@ -235,9 +242,83 @@ a:hover { text-decoration: underline; }
   padding-top: 14px;
   border-top: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding-left: 8px;
 }
+.labs-wrap { max-width: 1120px; margin: 0 auto; padding: 32px 24px 72px 24px; }
+.home-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin: 0 0 32px 0;
+}
+.home-feature-card {
+  display: block;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-soft);
+  color: var(--text);
+  transition: border-color 0.15s, transform 0.15s;
+}
+.home-feature-card:hover { border-color: var(--accent); text-decoration: none; transform: translateY(-1px); }
+.home-feature-card strong { display: block; font-size: 15px; color: var(--accent); margin-bottom: 5px; }
+.home-feature-card span { display: block; font-size: 13.2px; color: var(--text-muted); line-height: 1.55; }
+.chapter-actions {
+  margin-top: 34px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.chapter-actions-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.svg-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(11, 17, 32, 0.84);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.svg-lightbox.open { display: flex; }
+.svg-lightbox-inner {
+  position: relative;
+  width: min(1220px, 96vw);
+  max-height: 92vh;
+  overflow: auto;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 12px;
+  padding: 18px 20px 14px 20px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+.svg-lightbox-inner svg { width: 100%; height: auto; display: block; }
+.svg-lightbox-cap { margin-top: 10px; text-align: center; font-size: 13.5px; font-weight: 600; color: #334155; }
+.svg-lightbox-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  z-index: 2;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.svg-lightbox-close:hover { border-color: #2563eb; color: #2563eb; }
 
 .content-wrap {
   min-width: 0;
@@ -349,7 +430,7 @@ figure.diagram {
   text-align: center;
 }
 [data-theme="dark"] figure.diagram svg.diagram-svg { filter: brightness(0.95) contrast(1.02); }
-svg.diagram-svg { width: 100%; height: auto; display: block; margin: 0 auto; }
+svg.diagram-svg { width: 100%; height: auto; display: block; margin: 0 auto; cursor: zoom-in; }
 figure.diagram figcaption { margin-top: 9px; font-size: 13px; color: var(--diagram-cap); font-weight: 600; }
 
 /* References & Math */
@@ -581,12 +662,13 @@ p.ref-item { font-size: 13.8px; line-height: 1.6; padding-left: 28px; text-inden
   .content-wrap { padding: 24px 18px 56px 18px; }
   .hero-card { grid-template-columns: 1fr; padding: 26px 22px; }
   .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+  .home-feature-grid { grid-template-columns: 1fr; }
   .home-toc-grid { grid-template-columns: 1fr; }
   .pager { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .topbar { padding: 0 12px; gap: 6px; }
-  .brand-badge, .hide-mobile, .search-trigger kbd { display: none; }
+  .topbar { padding: 0 10px; gap: 6px; }
+  .brand-badge, .hide-mobile, .search-trigger kbd, .star-label { display: none; }
   .btn-icon, .search-trigger { padding: 0 9px; font-size: 12.5px; height: 32px; }
 }
 `;
@@ -609,17 +691,58 @@ const SITE_JS = `
     });
   }
 
-  // Mobile sidebar drawer
+  // Mobile sidebar drawer (with aria-expanded & Escape close)
   var menuBtn = document.getElementById("menu-toggle");
   var sidebar = document.getElementById("sidebar");
+  function setDrawerOpen(open) {
+    if (!sidebar) return;
+    sidebar.classList.toggle("open", open);
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
   if (menuBtn && sidebar) {
-    menuBtn.addEventListener("click", function () { sidebar.classList.toggle("open"); });
+    menuBtn.setAttribute("aria-expanded", "false");
+    menuBtn.addEventListener("click", function () { setDrawerOpen(!sidebar.classList.contains("open")); });
     document.addEventListener("click", function (e) {
       if (sidebar.classList.contains("open") && !sidebar.contains(e.target) && !menuBtn.contains(e.target)) {
-        sidebar.classList.remove("open");
+        setDrawerOpen(false);
       }
     });
   }
+
+  // Click-to-zoom SVG Lightbox for all 42 inline vector diagrams
+  var lightbox = null;
+  function closeLightbox() {
+    if (lightbox) lightbox.classList.remove("open");
+  }
+  function openLightbox(svgEl, captionText) {
+    if (!lightbox) {
+      lightbox = document.createElement("div");
+      lightbox.className = "svg-lightbox";
+      lightbox.setAttribute("role", "dialog");
+      lightbox.setAttribute("aria-modal", "true");
+      lightbox.setAttribute("aria-label", "架构图放大视图");
+      lightbox.innerHTML = '<div class="svg-lightbox-inner"><button type="button" class="svg-lightbox-close" aria-label="关闭大图">关闭 (Esc)</button><div class="svg-lightbox-stage"></div><div class="svg-lightbox-cap"></div></div>';
+      lightbox.addEventListener("click", function (e) { if (e.target === lightbox) closeLightbox(); });
+      lightbox.querySelector(".svg-lightbox-close").addEventListener("click", closeLightbox);
+      document.body.appendChild(lightbox);
+    }
+    var stage = lightbox.querySelector(".svg-lightbox-stage");
+    var cap = lightbox.querySelector(".svg-lightbox-cap");
+    stage.innerHTML = "";
+    var clone = svgEl.cloneNode(true);
+    clone.removeAttribute("style");
+    stage.appendChild(clone);
+    cap.textContent = captionText || "";
+    lightbox.classList.add("open");
+  }
+  document.querySelectorAll("figure.diagram svg.diagram-svg").forEach(function (svgEl) {
+    svgEl.setAttribute("title", "点击放大查看高清矢量图");
+    svgEl.addEventListener("click", function () {
+      var fig = svgEl.closest("figure");
+      var cap = fig ? fig.querySelector("figcaption") : null;
+      openLightbox(svgEl, cap ? cap.textContent : "");
+    });
+  });
 
   // Add 1-click copy buttons to all code blocks
   document.querySelectorAll("pre.code-block").forEach(function (pre) {
@@ -687,7 +810,8 @@ const SITE_JS = `
   // Highlight raw text BEFORE escaping each segment so HTML entities (&amp;, &lt;, &gt;) are NEVER corrupted!
   function highlightPlain(raw, terms) {
     if (!terms.length) return escapeText(raw);
-    var re = new RegExp("(" + terms.map(escapeRe).join("|") + ")", "gi");
+    var sorted = terms.slice().sort(function (a, b) { return b.length - a.length; });
+    var re = new RegExp("(" + sorted.map(escapeRe).join("|") + ")", "gi");
     var parts = String(raw).split(re);
     var out = "";
     for (var i = 0; i < parts.length; i++) {
@@ -707,17 +831,43 @@ const SITE_JS = `
     items[selectedIdx].scrollIntoView({ block: "nearest" });
   }
 
+  var SEARCH_SYNONYMS = {
+    "kv缓存": ["kv cache", "kv", "前缀缓存"],
+    "致命三要素": ["lethal trifecta", "trifecta"],
+    "混合检索": ["rrf", "bm25", "hybrid"],
+    "模型选型": ["cost per solved task", "四档", "tier"],
+    "权限": ["acl", "allowedprincipals", "pre-filter"],
+    "网关": ["gateway", "中转", "magpie"],
+    "引导": ["steering", "followup", "steer"],
+    "幂等": ["idempotency", "effectively-once"],
+    "租约": ["lease_epoch", "fencing"]
+  };
+
+  function expandTerm(t) {
+    var set = [t];
+    if (SEARCH_SYNONYMS[t]) {
+      SEARCH_SYNONYMS[t].forEach(function (a) { if (set.indexOf(a) === -1) set.push(a); });
+    }
+    Object.keys(SEARCH_SYNONYMS).forEach(function (k) {
+      if (SEARCH_SYNONYMS[k].indexOf(t) !== -1 && set.indexOf(k) === -1) set.push(k);
+    });
+    return set;
+  }
+
   function runSearch(q) {
     var seq = ++querySeq;
     selectedIdx = -1;
     var trimmed = q.trim();
     if (!trimmed) {
-      results.innerHTML = '<div class="search-empty">输入关键词搜索全书小节（支持 <code>lease_epoch</code>、<code>allowedPrincipals</code>、<code>KV Cache</code>、<code>MCP</code> 等，支持 ↑↓ 回车跳转）</div>';
+      results.innerHTML = '<div class="search-empty">输入关键词搜索全书小节（支持中英同义词如 <code>KV缓存</code>、<code>致命三要素</code>、<code>模型选型</code>、<code>lease_epoch</code>、<code>MCP</code>，↑↓ 回车跳转）</div>';
       return;
     }
     loadIndex().then(function (docs) {
       if (seq !== querySeq) return; // drop stale out-of-order response
       var terms = trimmed.toLowerCase().split(/\\s+/).filter(Boolean);
+      var termGroups = terms.map(expandTerm);
+      var highlightTerms = [];
+      termGroups.forEach(function (g) { g.forEach(function (a) { if (highlightTerms.indexOf(a) === -1) highlightTerms.push(a); }); });
       var hits = [];
       for (var d = 0; d < docs.length; d++) {
         var doc = docs[d];
@@ -727,15 +877,23 @@ const SITE_JS = `
         var hay = hayChap + " " + hayTitle + " " + hayBody;
         var ok = true;
         var score = 0;
-        for (var i = 0; i < terms.length; i++) {
-          var t = terms[i];
-          if (hay.indexOf(t) === -1) { ok = false; break; }
-          if (hayTitle.indexOf(t) !== -1) score += 10;
-          if (hayChap.indexOf(t) !== -1) score += 4;
-          score += 1;
+        var firstIdx = -1;
+        for (var i = 0; i < termGroups.length; i++) {
+          var group = termGroups[i];
+          var matchedAlias = null;
+          for (var g = 0; g < group.length; g++) {
+            if (hay.indexOf(group[g]) !== -1) { matchedAlias = group[g]; break; }
+          }
+          if (!matchedAlias) { ok = false; break; }
+          if (hayTitle.indexOf(matchedAlias) !== -1) score += 10;
+          if (hayChap.indexOf(matchedAlias) !== -1) score += 4;
+          score += (matchedAlias === group[0] ? 2 : 1);
+          if (firstIdx === -1) {
+            var bi = hayBody.indexOf(matchedAlias);
+            if (bi >= 0) firstIdx = bi;
+          }
         }
         if (!ok) continue;
-        var firstIdx = hayBody.indexOf(terms[0]);
         var start = firstIdx >= 0 ? Math.max(0, firstIdx - 34) : 0;
         var snippet = doc.body.slice(start, start + 145);
         if (start > 0) snippet = "…" + snippet;
@@ -750,9 +908,9 @@ const SITE_JS = `
       results.innerHTML = hits.slice(0, 14).map(function (h) {
         var href = basePath + h.doc.slug + "/" + (h.doc.hash || "");
         return '<a class="search-hit" href="' + escapeText(href) + '">' +
-          '<div class="search-hit-chapter">' + highlightPlain(h.doc.chapterTitle, terms) + '</div>' +
-          '<div class="search-hit-title">' + highlightPlain(h.doc.sectionTitle, terms) + '</div>' +
-          '<div class="search-hit-snippet">' + highlightPlain(h.snippet, terms) + '</div></a>';
+          '<div class="search-hit-chapter">' + highlightPlain(h.doc.chapterTitle, highlightTerms) + '</div>' +
+          '<div class="search-hit-title">' + highlightPlain(h.doc.sectionTitle, highlightTerms) + '</div>' +
+          '<div class="search-hit-snippet">' + highlightPlain(h.snippet, highlightTerms) + '</div></a>';
       }).join("");
       updateSelection(0);
     }).catch(function () {
@@ -762,20 +920,33 @@ const SITE_JS = `
     });
   }
 
+  var lastFocusedEl = null;
   function openSearch() {
     if (!backdrop) return;
+    lastFocusedEl = document.activeElement;
     backdrop.classList.add("open");
     input.focus();
     runSearch(input.value);
     loadIndex();
   }
   function closeSearch() {
-    if (backdrop) backdrop.classList.remove("open");
+    if (!backdrop || !backdrop.classList.contains("open")) return;
+    backdrop.classList.remove("open");
+    if (lastFocusedEl && typeof lastFocusedEl.focus === "function") lastFocusedEl.focus();
   }
 
   if (searchBtn) searchBtn.addEventListener("click", openSearch);
   if (backdrop) {
     backdrop.addEventListener("click", function (e) { if (e.target === backdrop) closeSearch(); });
+    backdrop.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab") return;
+      var focusables = Array.from(backdrop.querySelectorAll("input, a[href], button"));
+      if (!focusables.length) return;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
   }
   if (input) {
     input.addEventListener("input", function () { runSearch(input.value); });
@@ -801,37 +972,69 @@ const SITE_JS = `
       openSearch();
     } else if (e.key === "Escape") {
       closeSearch();
+      closeLightbox();
+      setDrawerOpen(false);
     }
   });
 })();
 `;
 
-function renderHeadMeta({ title, description, canonicalPath, base }) {
-  const canonicalUrl = `${SITE_ORIGIN}${canonicalPath}`;
+function renderHeadMeta({ title, description, canonicalPath, base, noindex = false }) {
+  const canonicalUrl = canonicalPath ? `${SITE_ORIGIN}${canonicalPath}` : "";
   return `<meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}" />
+${noindex ? '<meta name="robots" content="noindex, nofollow" />' : `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`}
 <link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
-<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="${escapeHtml(title)}" />
 <meta property="og:description" content="${escapeHtml(description)}" />
-<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />
-<meta name="twitter:card" content="summary" />
+${!noindex && canonicalUrl ? `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />\n` : ""}<meta property="og:image" content="${OG_IMAGE_URL}" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="640" />
+<meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${escapeHtml(title)}" />
 <meta name="twitter:description" content="${escapeHtml(description)}" />
+<meta name="twitter:image" content="${OG_IMAGE_URL}" />
 ${THEME_INIT_HEAD_SCRIPT}
 <link rel="stylesheet" href="${base}assets/style.css" />`;
+}
+
+function extractChapterDescription(md, fallback) {
+  const lines = md.split(/\r?\n/);
+  const parts = [];
+  let inFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    if (/^(#|!\[|\||---|>|\$\$)/.test(trimmed)) continue;
+    const clean = trimmed
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[`*_~]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (clean.length >= 24) {
+      parts.push(clean);
+      if (parts.join(" ").length >= 120) break;
+    }
+  }
+  const combined = parts.join(" ").trim();
+  if (!combined) return fallback;
+  return combined.length > 135 ? `${combined.slice(0, 134)}…` : combined;
 }
 
 function renderTopbar(base, showMenuBtn) {
   return `<header class="topbar">
   <div class="topbar-left">
-    ${showMenuBtn ? '<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="展开目录">目录</button>' : ""}
+    ${showMenuBtn ? '<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="展开目录" aria-controls="sidebar" aria-expanded="false">目录</button>' : ""}
     <a class="brand" href="${base}">
       <span>AI Agent 工程</span>
-      <span class="brand-badge">v2 · 2026</span>
+      <span class="brand-badge">v2.1 · 2026</span>
     </a>
   </div>
   <div class="topbar-actions">
@@ -839,11 +1042,33 @@ function renderTopbar(base, showMenuBtn) {
       <span>搜索</span>
       <kbd>⌘K</kbd>
     </button>
+    <a class="btn-icon hide-mobile" href="${base}labs/">实验室</a>
+    <a class="btn-icon hide-mobile" href="${base}en/">EN</a>
     <a class="btn-icon hide-mobile" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a>
-    <a class="btn-icon hide-mobile" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库"><span aria-hidden="true">★</span><span class="star-label"> GitHub</span></a>
     <button id="theme-toggle" class="btn-icon" type="button" aria-label="切换主题">深色</button>
   </div>
 </header>`;
+}
+
+function renderChapterActions(sec, base) {
+  const labHash =
+    sec.slug === "ch03" || sec.slug === "ch11" || sec.slug === "ch12"
+      ? "#cost"
+      : sec.slug === "ch05" || sec.slug === "ch09"
+        ? "#acl"
+        : "#trace";
+  const issueUrl = `${REPO_URL}/issues/new?template=errata-and-feedback.yml&title=${encodeURIComponent(`[勘误] ${sec.title}`)}`;
+  const sourceUrl = `${GITHUB_BASE}${sec.file}`;
+  return `<div class="chapter-actions">
+  <span>觉得本章有启发，或发现了细节问题？</span>
+  <div class="chapter-actions-btns">
+    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub 点 Star</a>
+    <a class="btn-icon" href="${escapeHtml(issueUrl)}" target="_blank" rel="noopener noreferrer">提交本章勘误</a>
+    <a class="btn-icon" href="${base}labs/${labHash}">互动实验室</a>
+    <a class="btn-icon" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">查看源码</a>
+  </div>
+</div>`;
 }
 
 function renderSearchModal() {
@@ -872,9 +1097,25 @@ function renderSidebar(sections, activeSlug, base) {
     chunks.push(`<a class="${cls}" href="${base}${sec.slug}/">${escapeHtml(sec.title)}</a>`);
   }
   chunks.push(
-    `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF 下载</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
+    `<div class="sidebar-ext"><a class="btn-icon" href="${base}labs/">实验室</a><a class="btn-icon" href="${base}en/">EN</a><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
   );
   return `<aside id="sidebar" class="sidebar" aria-label="全书目录">${chunks.join("\n")}</aside>`;
+}
+
+function renderEnSidebar(activeSlug, base) {
+  const chunks = ['<div class="nav-part">English Preview (v2.1)</div>'];
+  for (const page of EN_PAGES) {
+    const href = `${base}en/${page.slug ? `${page.slug}/` : ""}`;
+    const cls = page.slug === activeSlug ? "nav-link active" : "nav-link";
+    chunks.push(`<a class="${cls}" href="${href}">${escapeHtml(page.navTitle)}</a>`);
+  }
+  chunks.push(
+    `<div class="nav-part">Resources</div>` +
+      `<a class="nav-link" href="${base}labs/">Interactive Labs (Browser)</a>` +
+      `<a class="nav-link" href="${base}">中文原版（15 章完整版）</a>` +
+      `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
+  );
+  return `<aside id="sidebar" class="sidebar" aria-label="English Preview Navigation">${chunks.join("\n")}</aside>`;
 }
 
 function renderHomeEmblemSvg() {
@@ -974,6 +1215,11 @@ function buildSite(outDir) {
     writeFileSync(path.join(stageDir, BUILD_MARKER), "ai-agent-engineering-site\n", "utf8");
     writeFileSync(path.join(stageDir, "assets", "style.css"), SITE_CSS.trim() + "\n", "utf8");
     writeFileSync(path.join(stageDir, "assets", "app.js"), SITE_JS.trim() + "\n", "utf8");
+    const socialPreviewSrc = path.join(ROOT, "assets", "social-preview.png");
+    if (!existsSync(socialPreviewSrc)) {
+      throw new Error(`Missing social preview PNG asset: ${socialPreviewSrc}`);
+    }
+    copyFileSync(socialPreviewSrc, path.join(stageDir, "assets", "og-cover.png"));
 
     const stats = computeBookStats();
     const sections = loadBookSections();
@@ -1021,12 +1267,17 @@ function buildSite(outDir) {
             </aside>`
           : `<aside class="toc-rail"></aside>`;
 
+      const pageDesc = extractChapterDescription(
+        sec.md,
+        `《AI Agent 工程（第 2 版 / 2026）》${sec.part ? `${sec.part} · ` : ""}${sec.title}`
+      );
+
       const pageHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 ${renderHeadMeta({
   title: `${sec.title} — AI Agent 工程（第 2 版 / 2026）`,
-  description: `《AI Agent 工程（第 2 版 / 2026）》${sec.part ? `${sec.part} · ` : ""}${sec.title}`,
+  description: pageDesc,
   canonicalPath: `/${sec.slug}/`,
   base,
 })}
@@ -1040,6 +1291,7 @@ ${renderTopbar(base, true)}
       ${sec.part ? `<div class="part-kicker">${escapeHtml(sec.part)}</div>` : ""}
       ${articleHtml}
     </article>
+    ${renderChapterActions(sec, base)}
     ${pagerHtml}
   </main>
   ${tocRailHtml}
@@ -1056,6 +1308,75 @@ ${renderSearchModal()}
 
     writeFileSync(path.join(stageDir, "search-index.json"), JSON.stringify(searchChunks), "utf8");
 
+    // Zero-backend Interactive Engineering Labs (`/labs/`)
+    const labsHtml = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+${renderHeadMeta({
+  title: "互动工程实验室 — AI Agent 工程（v2.1）",
+  description: "零后端浏览器内互动实验：KV Cache 与模型选型 Cost per Solved Task 模拟器、Hybrid RRF + 文档级 ACL 隔离实验室、Agent 执行轨迹回放器与 pass@k / pass^k 计算器。",
+  canonicalPath: "/labs/",
+  base: "../",
+})}
+</head>
+<body data-base="../">
+${renderTopbar("../", false)}
+<main class="labs-wrap">
+  <div style="margin-bottom:14px;font-size:13.5px;color:var(--text-muted)">
+    <a href="../">← 返回《AI Agent 工程》首页</a> · <a href="../en/">English Preview</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">配套 TypeScript 源码</a>
+  </div>
+  ${renderInteractiveLabsBody()}
+</main>
+${renderSearchModal()}
+<script src="../assets/app.js"></script>
+</body>
+</html>
+`;
+    const labsDir = path.join(stageDir, "labs");
+    mkdirSync(labsDir, { recursive: true });
+    writeFileSync(path.join(labsDir, "index.html"), labsHtml, "utf8");
+
+    // Curated English Preview Edition (`/en/` and `/en/<slug>/`)
+    for (let i = 0; i < EN_PAGES.length; i++) {
+      const page = EN_PAGES[i];
+      const base = page.slug ? "../../" : "../";
+      const canonicalPath = page.slug ? `/en/${page.slug}/` : "/en/";
+      const prev = i > 0 ? EN_PAGES[i - 1] : null;
+      const next = i + 1 < EN_PAGES.length ? EN_PAGES[i + 1] : null;
+      const enPager = `<nav class="pager" aria-label="English Preview Pagination">
+        ${prev ? `<a class="pager-card prev" href="${base}en/${prev.slug ? `${prev.slug}/` : ""}"><div class="pager-label">← Previous</div><div class="pager-title">${escapeHtml(prev.navTitle)}</div></a>` : "<div></div>"}
+        ${next ? `<a class="pager-card next" href="${base}en/${next.slug ? `${next.slug}/` : ""}"><div class="pager-label">Next →</div><div class="pager-title">${escapeHtml(next.navTitle)}</div></a>` : "<div></div>"}
+      </nav>`;
+      const enHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+${renderHeadMeta({
+  title: `${page.title} — AI Agent Engineering (v2.1)`,
+  description: page.description,
+  canonicalPath,
+  base,
+})}
+</head>
+<body data-base="${base}">
+${renderTopbar(base, true)}
+<div class="layout">
+  ${renderEnSidebar(page.slug, base)}
+  <main class="content-wrap">
+    <article>${page.bodyHtml}</article>
+    ${enPager}
+  </main>
+  <aside class="toc-rail"></aside>
+</div>
+${renderSearchModal()}
+<script src="${base}assets/app.js"></script>
+</body>
+</html>
+`;
+      const enOutDir = page.slug ? path.join(stageDir, "en", page.slug) : path.join(stageDir, "en");
+      mkdirSync(enOutDir, { recursive: true });
+      writeFileSync(path.join(enOutDir, "index.html"), enHtml, "utf8");
+    }
+
     const partGroups = [];
     for (const sec of sections) {
       const groupName = sec.part ?? "序言与导读";
@@ -1067,7 +1388,7 @@ ${renderSearchModal()}
       group.items.push(sec);
     }
 
-    const homeDesc = `开源中文 AI Agent 生产工程技术书：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程与 ${stats.testCount} 项自动化测试。`;
+    const homeDesc = `开源中文 AI Agent 生产工程技术书（v2.1）：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 3 个互动实验室。`;
     const homeHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1083,7 +1404,7 @@ ${renderTopbar("./", false)}
 <main class="home-wrap">
   <section class="hero-card">
     <div>
-      <div class="hero-kicker">SECOND EDITION · v2-2026-12 · KEITH 著</div>
+      <div class="hero-kicker">SECOND EDITION · v2.1 (2026) · KEITH 著</div>
       <h1>AI Agent 工程</h1>
       <p class="hero-sub">从 Model + Harness 到生产级控制面——写给一线软件工程师与架构师的开源工程专著</p>
       <div class="hero-formula">
@@ -1091,9 +1412,10 @@ ${renderTopbar("./", false)}
       </div>
       <div class="hero-ctas">
         <a class="cta-primary" href="./preface/">开始阅读（序言） →</a>
-        <a class="cta-secondary" href="./ch01/">直奔第 1 章</a>
+        <a class="cta-secondary" href="./labs/">互动工程实验室</a>
+        <a class="cta-secondary" href="./en/">English Preview</a>
         <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">免费下载矢量 PDF</a>
-        <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub 源码</a>
+        <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub 源码</a>
       </div>
     </div>
     <div>${renderHomeEmblemSvg()}</div>
@@ -1106,16 +1428,31 @@ ${renderTopbar("./", false)}
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.testCount}<span>测试</span></div>
-      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS 参考工程 · 4 套实战 + Live 接入</div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS · 12 项合规套件 · 20 题基准</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${totalSvgs}<span>矢量图</span></div>
-      <div class="metric-desc">全书定制原生 SVG 架构图 · 亮/暗主题清晰可读</div>
+      <div class="metric-desc">原生 SVG 架构图 · 点击放大 · 亮/暗主题适配</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.refCount}<span>出处</span></div>
       <div class="metric-desc">一手论文、协议规范与开源源码 1:1 自动化溯源</div>
     </div>
+  </section>
+
+  <section class="home-feature-grid" aria-label="v2.1 工程扩展入口">
+    <a class="home-feature-card" href="./labs/">
+      <strong>零后端互动实验室 (/labs/) →</strong>
+      <span>在浏览器里直接调参 KV Cache 与模型选型 Cost per Solved Task、验证 ACL 前置过滤与后置过滤差异、单步回放 Agent 执行轨迹。</span>
+    </a>
+    <a class="home-feature-card" href="./en/">
+      <strong>English Preview Edition (/en/) →</strong>
+      <span>面向国际读者的 7 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行与上线检查清单。</span>
+    </a>
+    <a class="home-feature-card" href="${REPO_URL}/tree/main/code-examples/cases" target="_blank" rel="noopener noreferrer">
+      <strong>12 项合规套件 &amp; 4 个失败案例 →</strong>
+      <span>运行 <code>npm run test:conformance</code> 与 <code>npm run eval:offline</code>，实测同模型下 <code>GuardedHarness (100%)</code> vs <code>NaiveLoop (20%)</code>。</span>
+    </a>
   </section>
 
   <section>
@@ -1142,15 +1479,16 @@ ${renderSearchModal()}
 `;
     writeFileSync(path.join(stageDir, "index.html"), homeHtml, "utf8");
 
-    // 404.html (uses absolute site paths so nested missing URLs render cleanly on GitHub Pages)
+    // 404.html (uses absolute site paths and noindex, omitting canonical)
     const notFoundHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 ${renderHeadMeta({
   title: "页面未找到 (404) — AI Agent 工程（第 2 版 / 2026）",
   description: "请求的页面不存在，请返回《AI Agent 工程》目录页。",
-  canonicalPath: "/404.html",
+  canonicalPath: "",
   base: `${SITE_ORIGIN}/`,
+  noindex: true,
 })}
 </head>
 <body data-base="${SITE_ORIGIN}/">
@@ -1167,27 +1505,41 @@ ${renderSearchModal()}
 `;
     writeFileSync(path.join(stageDir, "404.html"), notFoundHtml, "utf8");
 
-    // robots.txt & sitemap.xml for search engine indexing
+    // robots.txt & sitemap.xml (with <lastmod>, labs, and EN preview routes)
     writeFileSync(
       path.join(stageDir, "robots.txt"),
       `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
       "utf8"
     );
-    const urls = [`${SITE_ORIGIN}/`, ...sections.map((s) => `${SITE_ORIGIN}/${s.slug}/`)];
+    const buildDate = new Date().toISOString().slice(0, 10);
+    const urls = [
+      `${SITE_ORIGIN}/`,
+      ...sections.map((s) => `${SITE_ORIGIN}/${s.slug}/`),
+      `${SITE_ORIGIN}/labs/`,
+      ...EN_PAGES.map((p) => `${SITE_ORIGIN}/en/${p.slug ? `${p.slug}/` : ""}`),
+    ];
     const sitemapXml =
       `<?xml version="1.0" encoding="UTF-8"?>\n` +
       `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-      urls.map((u) => `  <url><loc>${escapeHtml(u)}</loc></url>`).join("\n") +
+      urls.map((u) => `  <url><loc>${escapeHtml(u)}</loc><lastmod>${buildDate}</lastmod></url>`).join("\n") +
       `\n</urlset>\n`;
     writeFileSync(path.join(stageDir, "sitemap.xml"), sitemapXml, "utf8");
 
-    // Atomic swap into final destination after staging succeeds completely
-    if (existsSync(resolvedOutDir)) {
-      rmSync(resolvedOutDir, { recursive: true, force: true });
+    // Ensure world-readable permissions (mkdtempSync uses 0700) and perform rollback-safe swap
+    chmodSync(stageDir, 0o755);
+    const backupDir = existsSync(resolvedOutDir)
+      ? `${resolvedOutDir}.bak-${process.pid}-${Date.now()}`
+      : null;
+    if (backupDir) renameSync(resolvedOutDir, backupDir);
+    try {
+      renameSync(stageDir, resolvedOutDir);
+    } catch (swapErr) {
+      if (backupDir && existsSync(backupDir)) renameSync(backupDir, resolvedOutDir);
+      throw swapErr;
     }
-    renameSync(stageDir, resolvedOutDir);
+    if (backupDir) rmSync(backupDir, { recursive: true, force: true });
     console.log(
-      `Built multi-page online reading site (${sections.length} pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
+      `Built multi-page online reading site (${sections.length} zh pages + 1 labs + ${EN_PAGES.length} en pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
     );
   } catch (err) {
     rmSync(stageDir, { recursive: true, force: true });

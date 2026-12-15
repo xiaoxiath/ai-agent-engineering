@@ -21,7 +21,7 @@
 
 Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构浓缩为一句话：模型在循环中使用工具，并依据环境反馈持续调整 [2]。真正拉开原型与生产差距的，从来不是把 `for` 循环写得有多花哨，而是围绕这个极简循环建立的四道工程护栏：**稳定前缀、防失控熔断、错误分层与可组合扩展点**。
 
-> **入门先跑 55 行骨架，再掀完整生产引擎盖**：如果你第一次亲手写 Agent 循环，建议先打开配套入门文件 [minimal-50-line-loop.ts](../../code-examples/src/examples/minimal-50-line-loop.ts)（在 `code-examples/` 下运行 `npm run demo:minimal`）。它剥离了 Hook、压缩与审批，只保留最纯粹的 4 步闭环——**调模型 → 无工具则结束 → 拒执行异常终态批次 → 跑工具并追加 `role: "tool"` 观测**。读懂这 55 行骨架之后，再看下面 ~780 行的生产级 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，每一道新增护栏的来历都会一目了然。
+> **入门先读极简核心骨架，再掀完整生产引擎盖**：如果你第一次亲手写 Agent 循环，建议先打开配套入门文件 [minimal-50-line-loop.ts](../../code-examples/src/examples/minimal-50-line-loop.ts)（核心函数 `runMinimalLoop` 仅 44 行，整文件含示例 107 行；在 `code-examples/` 下运行 `npm run demo:minimal`）。它剥离了 Hook、压缩与审批，只保留最纯粹的 4 步闭环——**调模型 → 无工具则结束 → 拒执行异常终态批次 → 跑工具并追加 `role: "tool"` 观测**。读懂这 44 行核心骨架之后，再看下面约 850 行的生产级 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，每一道新增护栏的来历都会一目了然。
 
 ---
 
@@ -41,7 +41,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 2. 主循环骨架、全链路协同取消与生命周期兜底
 
-整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L142–L789`）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（`finish()` 内部 `L120–L130` 还对收尾事件派发加了二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。进入 `for (let step = 1; step <= maxSteps; step++)`（`L151–L231`）后，每步按「取消检查 → `step_started` → `beforeModelCall` → `provider.generate`（记录真实耗时与失败遥测 `model_call_failed`）→ 响应后取消检查」推进，并守住三条肌肉记忆：
+整个主循环（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）被包裹在一个外层 `try/catch` 之内，确保即使某个用户自定义 Hook（`beforeModelCall`、`preToolUse`、`postToolUse`、`onTurnEnd`）或监听器抛出意外异常，循环也会经由 `finish("error", ...)` 照常发射 `run_finished` 终态事件（且 `finish()` 内部自带二次 `try/catch` 保护），绝不会让会话在未闭合的状态下静默崩溃。进入主步进循环后，每步按「取消检查 → `step_started` → `beforeModelCall` → `model_call_started` → `provider.generate` → 结算用量与 `model_responded` → 取消检查」推进（完整逐行索引见 [附录 A](../../appendix/appendix-a-reference-harness.md)），并守住三条肌肉记忆：
 
 - **显式上界 `for (let step = 1; step <= maxSteps; step++)`**：永远不要写裸 `while (true)`。代码中默认 `maxSteps = 12` 属于**工程经验**基线——简单客服查询可以收紧到 5–8 步，复杂多文件编码任务可放宽至 30–50 步，但无论如何必须存在硬天花板。
 - **跨所有异步边界检查并透传 `AbortSignal`（并杜绝孤儿工具调用）**：取消信号不仅在每轮入口（`L152`）、模型调用异常捕获分支内（`L187`，确保推理中途取消被准确归类为 `"aborted"` 而非误报 `"error"`）、模型返回后（`L228`）被检查，还在模型响应事件后（`L275`）、Phase A 预鉴权前后（`L489`、`L499`）、Phase B 每次工具执行与复检前后（`L548`、`L576`、`L664`）、工具执行异常捕获分支内（`L678`）以及批次与外层 `catch`（`L726`、`L751`）被检查，同时向下透传给 `provider.generate` 与工具适配器/沙箱的 `ctx.signal`（`L184`、`L674`）。尤为关键的是，只要在多调用批次任意异步挂起点（包括 `model_responded` / `preToolUse` / `execute` / `postToolUse`）触发 `AbortSignal`，循环都会为所有尚未配对的工具调用统一补齐 `[ABORTED]` 错误 `tool` 消息（`L276–L285`、`L445–L457`、`L754–L779`），避免留下悬空的 `tool_call_id` 导致下次续聊报 `400`。
@@ -49,10 +49,10 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 3. 截断与异常终态工具防线、精准终态判定与 Doom-Loop 哈希守卫
 
-收到模型响应并按 5 分钟 / 1 小时缓存写入 TTL 分开累加 `totalUsage`、将助手消息追加进 `messages`（`L232–L273`）后，循环必须先守住两道**极其隐蔽的生产安全暗礁**：第一，模型在流式输出工具参数时触发 `maxTokens` 截断（`finishReason === "length"`），底层流式 JSON 兜底解析器可能把半截参数“补全”成一个恰好通过 Schema 校验、但内容只写了一半的危险调用；第二，模型因安全策略截停（`finishReason === "content_filter"`）或上游异常（`"error"`）中止时，部分兼容网关仍可能把缓冲中的半成品 `tool_calls` 一并带回！因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时覆盖异常 `finish_reason`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L289–L339`）在进入任何工具执行前对这两类异常批次全部零执行拦截（`length` 回填 `[TRUNCATED_TOOL_CALL]` 引导重试；`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接以 `"error"` 熔断）：
+收到模型响应并按 5 分钟 / 1 小时缓存写入 TTL 分开累加 `totalUsage`、将助手消息追加进 `messages`（即使并发取消也会先结算已收到的用量）后，循环必须先守住两道**极其隐蔽的生产安全暗礁**：第一，模型在流式输出工具参数时触发 `maxTokens` 截断（`finishReason === "length"`），底层流式 JSON 兜底解析器可能把半截参数“补全”成一个恰好通过 Schema 校验、但内容只写了一半的危险调用；第二，模型因安全策略截停（`finishReason === "content_filter"`）或上游异常（`"error"`）中止时，部分兼容网关仍可能把缓冲中的半成品 `tool_calls` 一并带回！因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时覆盖异常 `finish_reason`，而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`）在进入任何工具执行前对这两类异常批次全部零执行拦截（`length` 回填 `[TRUNCATED_TOOL_CALL]` 引导重试；`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接以 `"error"` 熔断；对应失败案例见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)）：
 
 ```ts
-// code-examples/src/core/agent-loop.ts (L289-L339)
+// code-examples/src/core/agent-loop.ts (L331-L381)
       // Truncated tool-call safety guard (Ch02): when `finishReason === "length"`,
       // streamed tool-call JSON may have been salvaged into a syntactically valid
       // but semantically incomplete payload. Reject the entire batch with paired
@@ -106,9 +106,9 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
       }
 ```
 
-当 `toolCalls.length === 0`（`L343–L436`）时，同样绝不能闭着眼睛一律返回 `completed`——如果触及 `maxTokens` 上限被硬截断（`finishReason === "length"`），返回专属终态 **`"truncated"`**；如果触发内容安全拦截或上游异常（`finishReason === "content_filter"` 或 `"error"`），返回 **`"error"`**；只有正常收口且经过 §2.5 的运行中引导队列与 `onTurnEnd` 检查后，才返回 `"completed"`，彻底告别解析脆弱的 `"FINAL ANSWER:"` 魔术字符串。
+当 `toolCalls.length === 0` 时，同样绝不能闭着眼睛一律返回 `completed`——如果触及 `maxTokens` 上限被硬截断（`finishReason === "length"`），返回专属终态 **`"truncated"`**；如果触发内容安全拦截、上游异常或声称 `finishReason === "tool_calls"` 却返回空调用数组，返回 **`"error"`**；只有正常收口且经过 §2.5 的运行中引导队列与 `onTurnEnd` 检查后，才返回 `"completed"`，彻底告别解析脆弱的 `"FINAL ANSWER:"` 魔术字符串。
 
-如果模型继续发起工具调用，就必须经过 **Doom-Loop（死循环）守卫**（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，`L48–L70`、`L460–L474`）。现实里模型经常卡在同一个报错上，连续三轮用完全相同的参数调用同一个工具期望出现不同结果。由于 JSON 对象在语义上无序（第 1 轮 `{"path":"a.ts","line":10}` 与第 2 轮 `{"line":10,"path":"a.ts"}` 直接序列化会得到不同字符串），`signatureOf` 先调用 `sortKeys` 以确定性的 `compareCodePoint` 对嵌套参数键递归码点排序，再计算 SHA-256 的 16 位十六进制指纹；一旦相同签名连续命中 `maxRepeated`（默认 3 次，属**工程经验**值），主循环立刻以 `"doom_loop"` 熔断。
+如果模型继续发起工具调用，主循环先为每条调用发射 `tool_call_requested` 事件（确保轨迹评测无论读取 `events` 还是 `messages` 都能完整观测到模型尝试），再经过 **Doom-Loop（死循环）守卫**（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）。由于 JSON 对象在语义上无序，`signatureOf` 先以确定性的 `compareCodePoint` 对嵌套参数键递归码点排序并计算 SHA-256 指纹；一旦相同签名连续命中 `maxRepeated`（默认 3 次，工程经验），主循环为当前批次补齐配对的 `[DOOM_LOOP_ABORTED]` 工具错误结果后立即以 `"doom_loop"` 熔断，保证历史记录零孤儿 `tool_call_id`。
 
 **Doom-Loop 哈希守卫的失效边界**：精准签名检测几乎零开销，但它只能抓住「连续完全相同」的卡死。如果模型陷入**周期振荡**（第 1 轮查 `page=1`、第 2 轮查 `page=2`、第 3 轮又查 `page=1`），或者每次在参数里微调一个无关空格，相邻两轮签名就不相等。因此哈希守卫只是第一道快速保险丝，生产环境必须把它与 `maxSteps` 上限、Token 预算钩子（第 11 章）以及更宽窗口的历史重复检测组合使用。
 
@@ -221,7 +221,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | `postToolUse` | 工具执行完成后（`toolCall`, `result`, `durationMs`） | 返回变换后的 `ToolResult` | 大输出落盘回填 `offloadedPath`、凭据脱敏、写入 `provenance` 污点标签、自动附加测试诊断 |
 | `onTurnEnd` | 助手给出无工具调用的 `stop` 回复时（含 `stopHookActive` 防环标志） | `TurnEndDecision`：`end` 或 `continue`（可附 `injectMessage`） | Stop Hook 自校验循环（防过早交差）、基于 `stopHookActive` 限制最大自检续跑次数 |
 
-生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制 + 自检 Stop Hook」）。[hooks.ts](../../code-examples/src/core/hooks.ts)（`L77–L127`）中的 `composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义：
+生产环境往往需要同时挂载多个独立职责的钩子（例如「路径规范化 + 最小权限策略 + 输出落盘脱敏 + 预算控制 + 自检 Stop Hook」）。[hooks.ts](../../code-examples/src/core/hooks.ts)（`L77–L126`）中的 `composeHooks` 按注册顺序将它们串联成管道，其中最核心的 `preToolUse` 组合逻辑体现了一条至关重要的安全语义：
 
 ```ts
 // code-examples/src/core/hooks.ts (L79-L95)
@@ -266,7 +266,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | `context_compacted` | `beforeTokens`, `afterTokens`, `strategy` | 上下文压缩效果追踪与质量回归排查（第 3 章） |
 | `run_finished` | `stopReason`, `steps` | 会话终态落库、评测结果归档与 OTel 根 Span 结束 |
 
-**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；虽然外层 `try/catch`（`agent-loop.ts` L142–L789）已确保监听器抛错时仍会闭合发射 `run_finished`（`stopReason: "error"`），但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛错，依然会拖慢或中断本次执行。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
+**`EventBus` 当前实现的失效边界**：上面的 `emit` 顺序 `await` 每一个订阅者，优点是严格保序、离线单测无需处理并发竞态；虽然外层 `try/catch`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）已确保监听器抛错时仍会闭合发射 `run_finished`（`stopReason: "error"`），但放在高并发生产服务里，如果一个非核心监听器（例如发往外部平台的遥测上报或 Webhook 通知）发生网络抖动甚至抛错，依然会拖慢或中断本次执行。**架构推断**：生产化演进时应将订阅者拆为两类——**关键同步通道**（如本地事件日志落盘，失败需感知）与**异步容错通道**（内部 `try/catch` 隔离异常并配合有界内存队列，绝不反噬执行主干）。
 
 ### 3. 对照 2026 主流框架的架构取舍
 
@@ -277,7 +277,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | **Claude Agent SDK** [10] | 封装 Claude Code 同源执行 Harness（极简循环 + MCP 工具生态） | 原生提供 `PreToolUse` / `PostToolUse` 等生命周期 Hook | 快速复用成熟编码与工具执行 Harness，Hook 扩展心智极轻 | 深度绑定 Claude 生态与默认执行范式，高度定制底层调度时受限 |
 | **OpenAI Agents SDK** [11] | 轻量级 Agent、显式 `Handoff` 移交与内置循环 | 独立输入/输出 `Guardrails` 护栏（支持并行前置校验） [12]；支持工具审批中断与序列化 `RunState` 恢复 [13] | 多角色轻路由、清晰护栏与审批暂停/恢复、上手门槛极低 | SDK 内置的是单会话审批态的暂停与序列化恢复，跨机长时持久工作流调度与复杂有向图编排仍需外接工作流引擎 |
 | **LangGraph** [14] | 显式有向状态图（节点 + 条件边 + 状态归约器） | 内置 `Checkpointer` 状态快照与 `interrupt()` 原生挂起恢复 | 确定性业务步骤与自主探索深度混排、需要跨天挂起审批的企业流 | 简单单 Agent 场景引入图状态机样板偏重，调试需理解图执行生命周期 |
-| **自建薄 Harness**（本书 `runAgentLoop`） | ~700 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` / `onTurnEnd` 组合管道 | 需要 100% 掌控前缀缓存、运行中引导、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–13 章覆盖） |
+| **自建薄 Harness**（本书 `runAgentLoop`） | 约 850 行显式循环 + `HarnessHooks` + `EventBus` | `beforeModelCall` / `preToolUse`（Phase A 预鉴权 + Phase B 多调用实时复检）/ `postToolUse` / `onTurnEnd` 组合管道 | 需要 100% 掌控前缀缓存、运行中引导、错误格式、安全门禁与零厂商锁定的核心产品 | 持久化、队列调度、协议网关需按需逐层拼装（第 7–13 章覆盖） |
 
 > **一线手记（Keith）：底层工具像乐高一样中立，上层按模型强弱分层供给**
 >
@@ -328,7 +328,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 以下练习均可在 `code-examples/` 目录下零 API 费用离线完成，每完成一项请运行 `npm test` 核对验收结果：
 
 1. **编写并挂载脱敏 `postToolUse` 钩子**：查阅 [hooks.ts](../../code-examples/src/core/hooks.ts)（`L46–L104`）与 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L563–L574`、`L695–L724`），理解为何被 `preToolUse` 拒绝的调用会直接跳过 `postToolUse`。利用 `composeHooks` 编写一个自定义 `postToolUse` 钩子，将工具输出中匹配 `sk-[A-Za-z0-9]+` 或 `SSN=[0-9-]+` 的敏感片段替换为 `[REDACTED]`；在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增测试，分别验证：（a）工具正常返回敏感字符串时，落入 `messages` 的最终 `tool` 消息已完成脱敏；（b）工具调用在 Phase A 被 `preToolUse` 拒绝时，该 `postToolUse` 钩子的调用计数严格为 `0`。**验收目标**：执行 `npm test` 全绿。
-2. **验证截断/异常终态工具拒执行、双队列引导与 Stop Hook**：打开 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)（`L18–L185`）与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)（`L34–L180`），对照 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L289–L360`），运行 `npm test` 亲自观察核心不变量：（a）`finishReason` 为 `"length"`、`"content_filter"` 或异常错误且带 `tool_calls` 时，工具执行次数严格为 `0` 且配对回填错误消息；（b）工具批次执行中入队的 `steer()` 在同批 `tool_a` / `tool_b` 全部闭合后才注入；（c）`onTurnEnd` 借助 `stopHookActive` 只触发一轮自检；（d）批中触发 `AbortSignal` 时剩余调用自动补齐 `[ABORTED]` 零孤儿。
+2. **验证截断/异常终态工具拒执行、双队列引导与 Stop Hook**：打开 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 与 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts)，对照 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`），运行 `npm test` 亲自观察核心不变量：（a）`finishReason` 为 `"length"`、`"content_filter"` 或异常错误且带 `tool_calls` 时，工具执行次数严格为 `0` 且配对回填错误消息；（b）工具批次执行中入队的 `steer()` 在同批 `tool_a` / `tool_b` 全部闭合后才注入；（c）`onTurnEnd` 借助 `stopHookActive` 只触发一轮自检；（d）批中触发 `AbortSignal` 或 `doom_loop` 时剩余调用自动补齐错误工具消息零孤儿。
 3. **追踪两阶段批处理预鉴权（`phase: "precheck"` vs `"execute"`）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L476–L625`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L132–L240`）。在测试中写一个包裹 `createPolicyHook` 的侦听型 `preToolUse` 钩子，把每次调用的 `(toolCall.name, phase)` 记入数组，并分别跑通两类 2-call 批次：（a）`[local_write, refund]` 触发挂起审批，断言 `stopReason === "interrupted_for_approval"`、`writeCount === 0`，且整个记录数组里从未出现过 `"execute"` 阶段（证明一次性审批凭证绝不会在预检阶段被白白消耗）；（b）在带 `untrusted_external` 来源的消息后运行 `[read_crm, http_post]`，断言 `http_post` 在 Phase B 的 `phase === "execute"` 实时复检中被阻断，外部请求执行计数为 `0`。**验收目标**：执行 `npm test` 全绿。
 
 ---

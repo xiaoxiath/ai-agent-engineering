@@ -363,15 +363,15 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     color: #0f172a;
   }
   .toc-part {
-    font-size: 9.8pt;
+    font-size: 9.6pt;
     font-weight: 700;
     color: #1e3a8a;
-    margin: 12px 0 3px 0;
+    margin: 10px 0 2.5px 0;
     letter-spacing: 0.02em;
   }
   .toc-item {
-    font-size: 9.4pt;
-    line-height: 1.56;
+    font-size: 9.2pt;
+    line-height: 1.5;
     padding-left: 12px;
   }
   .toc-item.toc-front { padding-left: 0; font-weight: 600; margin-bottom: 4px; }
@@ -650,7 +650,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     <div class="cover-content">
       <div>
         <div class="cover-eyebrow">
-          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2-2026-12</span>
+          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2.1 (2026)</span>
           <span>OPEN-SOURCE ENGINEERING MONOGRAPH</span>
         </div>
 
@@ -761,26 +761,26 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
         <div class="cover-metrics">
           <div class="cover-metric">
             <div class="cover-metric-num">${stats.chapterCount}<span class="unit">章</span></div>
-            <div class="cover-metric-label">6 大部分 · ${stats.appendixCount} 篇附录<br />${escapeHtml(stats.hanziWanLabel)}全栈架构</div>
+            <div class="cover-metric-label">6 大部分 · ${stats.appendixCount} 篇附录<br />${escapeHtml(stats.hanziWanLabel)}全栈体系</div>
           </div>
           <div class="cover-metric">
             <div class="cover-metric-num">${stats.testCount}<span class="unit">测试</span></div>
-            <div class="cover-metric-label">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS<br />4 套实战 + Live 接入</div>
+            <div class="cover-metric-label">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS<br />12 项合规 + 20 题评测</div>
           </div>
           <div class="cover-metric">
             <div class="cover-metric-num">${stats.svgCount}<span class="unit">矢量图</span></div>
-            <div class="cover-metric-label">全书定制 SVG 架构图<br />XML 与可读字号门禁</div>
+            <div class="cover-metric-label">全书定制 SVG 架构图<br />纯矢量无限清晰缩放</div>
           </div>
           <div class="cover-metric">
             <div class="cover-metric-num">${stats.refCount}<span class="unit">出处</span></div>
-            <div class="cover-metric-label">一手论文 · 协议 · 源码<br />HTTP 200 1:1 溯源</div>
+            <div class="cover-metric-label">一手论文 · 规范 · 源码<br />完整溯源索引与快照</div>
           </div>
         </div>
 
         <div class="cover-footer">
           <div>
             <div class="cover-author">Keith 著</div>
-            <div>2026 年 12 月 · 第 2 版</div>
+            <div>2026 年 12 月 · v2.1</div>
           </div>
           <div style="text-align:right">
             <div class="cover-repo">github.com/xiaoxiath/ai-agent-engineering</div>
@@ -1049,6 +1049,7 @@ function extractSectionPageNumbers(pdfAbsPath, sections) {
 // Parse CLI args
 const args = process.argv.slice(2);
 const htmlOnly = args.includes("--html-only");
+const strictMode = args.includes("--strict");
 const outDirIdx = args.indexOf("--out-dir");
 const outDir = path.resolve(ROOT, outDirIdx >= 0 && args[outDirIdx + 1] ? args[outDirIdx + 1] : "dist");
 
@@ -1059,6 +1060,9 @@ const pdfPath = path.join(outDir, "ai-agent-engineering-v2.pdf");
 const chromeBin = htmlOnly ? null : findChromeBinary();
 
 if (htmlOnly || !chromeBin) {
+  if (!htmlOnly && !chromeBin && strictMode) {
+    throw new Error("Strict PDF build failed: Chrome/Chromium binary not found. Set CHROME_PATH.");
+  }
   const { html, svgCount } = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: false });
   writeFileSync(htmlPath, html, "utf8");
   const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
@@ -1079,6 +1083,9 @@ if (htmlOnly || !chromeBin) {
     await printPdfWithOutline(chromeBin, pass1HtmlPath, pass1PdfPath);
 
     const extracted = extractSectionPageNumbers(pass1PdfPath, pass1.sections);
+    if (!extracted && strictMode) {
+      throw new Error("Strict PDF build failed: pdftotext missing or failed to match all section start pages.");
+    }
     const pageNumbers = extracted?.pageMap ?? null;
 
     // Pass 2: Build final PDF (CID fonts + pure vector SVGs + exact TOC page numbers + /Outlines)

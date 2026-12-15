@@ -69,11 +69,12 @@ POST /mcp HTTP/1.1
 Host: 127.0.0.1:3877
 Content-Type: application/json
 Accept: application/json, text/event-stream
+Content-Length: 162
 MCP-Protocol-Version: 2026-07-28
 Mcp-Method: tools/call
 Mcp-Name: audit_workspace
 
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"audit_workspace","arguments":{"root":"."}}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"audit_workspace","arguments":{}}}
 ```
 
 正常响应直接返回 `HTTP 200`（带 `MCP-Protocol-Version: 2026-07-28` 响应头与 `resultType: "complete"` 载荷）；而一旦请求头缺失或与 Body 矛盾，在触及业务逻辑之前就会被当场拦截返回 `400 / -32020`。

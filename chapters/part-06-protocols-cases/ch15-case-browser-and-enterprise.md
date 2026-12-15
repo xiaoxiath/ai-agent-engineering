@@ -84,10 +84,10 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 我们通过 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 看一次完整的生产级总装。
 
-> **本案证据边界（真实 / 模拟 / 未覆盖）**
-> - **真实系统执行**：跨实例原子磁盘检查点落盘与重载、`JsonlEventStore` 跨进程文件锁追加、跨会话 `(tenantId, idempotencyKey)` 独立幂等账本与写前 `pending` 恢复、绑定参数摘要的一次性 `ApprovalGrant` 策略校验、AG-UI 1.0 事件流翻译（外加 `demo:mcp-lab` 中的真实 `127.0.0.1` HTTP 重启与独立 OS 子进程测试）。
-> - **确定性模拟**：离线 CLI 演示采用脚本化的 `ScriptedModelProvider` 与内存支付回调；Browser 架构（§15.1）为蓝图剖析而非附带实测浏览器驱动。
-> - **本演示未覆盖**：真实支付网关外部网络抖动对账接口、企业 SSO 身份签发与多副本 PostgreSQL 集群部署（建表脚手架见 `code-examples/infra/`）。
+> **本案证据边界（真实 / 专项测试 / 模拟与未覆盖）**
+> - **本演示（`demo:enterprise`）真实执行**：单会话跨三个独立磁盘存储实例（`storeA` / `storeB` / `storeC`）的原子检查点落盘与重载、`JsonlEventStore` 带文件锁的 JSONL 追加、同会话成功回执的磁盘幂等重放、绑定参数摘要的一次性 `ApprovalGrant` 策略校验，以及 AG-UI 1.0 事件流翻译。
+> - **独立专项测试覆盖（未在 `demo:enterprise` 单脚本内触发）**：跨会话 `(tenantId, idempotencyKey)` 去重、跨租户分隔符防碰撞、写前 `pending` 崩溃后 `reconcile()` 对账与对账失败 Fail-Closed、真实双 OS 进程锁存活保护，以及 `expiresAt`/`expectedStateHash` 审批拒绝均由 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 独立实测；真实 `127.0.0.1` HTTP 重启与独立 OS 子进程持久化见 `demo:mcp-lab` 与 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts)。
+> - **确定性模拟 / 未覆盖**：离线 CLI 演示采用脚本化的 `ScriptedModelProvider` 与内存支付回调；Browser 架构（§15.1）为蓝图剖析而非附带实测浏览器驱动；真实支付网关网络抖动、企业 SSO 身份签发与多副本 PostgreSQL 集群部署需按接口对接外部基础设施（参考建表与升级脚本见 `code-examples/infra/`）。
 
 整条退款流水线将全书五根支柱严丝合缝地拧成闭环：
 

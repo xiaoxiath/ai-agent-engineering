@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { compactContext } from "../src/context/compactor.js";
 import { runAgentLoop } from "../src/core/agent-loop.js";
 import { EventBus } from "../src/core/events.js";
 import { OpenAICompatibleProvider, ScriptedModelProvider } from "../src/core/mock-provider.js";
 import type { Message, ModelProvider, RegisteredTool } from "../src/core/types.js";
+import { createWorkspaceHygieneTools } from "../src/examples/local-hygiene-mcp-demo.js";
 import { runMinimalDemo } from "../src/examples/minimal-50-line-loop.js";
 import {
   NativeModelGateway,
@@ -230,6 +233,107 @@ test("P0-2: JsonlEventStore serializes concurrent multi-instance appends with ze
       "utf8"
     );
     await assert.rejects(() => new JsonlEventStore(dir).readAll(badSession), /Corrupt event log/);
+
+    // Real two-OS-process live-lock survival (> staleLockMs even during a frozen event loop)
+    // AND dead-PID lock reclamation test!
+    const distRuntimeDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/runtime");
+    const eventStoreMod = path.join(distRuntimeDir, "event-store.js");
+    const durableMod = path.join(distRuntimeDir, "durable-runner.js");
+    const fileLockMod = path.join(distRuntimeDir, "file-lock.js");
+    const procDir = await mkdtemp(path.join(os.tmpdir(), "astra-p0-2-proc-"));
+    try {
+      const lockOpts = { staleLockMs: 250, lockTimeoutMs: 6000, heartbeatIntervalMs: 80 };
+      const runChild = (script: string): Promise<{ code: number; stdout: string; stderr: string }> =>
+        new Promise((resolve, reject) => {
+          const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", (d) => (stdout += d.toString()));
+          child.stderr.on("data", (d) => (stderr += d.toString()));
+          child.on("error", reject);
+          child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
+        });
+
+      const procScriptA = `
+        import { writeFile } from "node:fs/promises";
+        import { withCrossProcessFileLock } from ${JSON.stringify(fileLockMod)};
+        import { JsonlEventStore } from ${JSON.stringify(eventStoreMod)};
+        import { executeIdempotentEffect, FileCheckpointStore } from ${JSON.stringify(durableMod)};
+        const dir = ${JSON.stringify(procDir)};
+        const opts = ${JSON.stringify(lockOpts)};
+        const evStore = new JsonlEventStore(dir, opts);
+        const cpStore = new FileCheckpointStore(dir, opts);
+        const cp = { sessionId: "proc-sess", status: "running", messages: [], completedEffects: {}, updatedAt: new Date().toISOString() };
+        const res = await executeIdempotentEffect(cpStore, cp, "proc-key-1", async () => {
+          await writeFile(dir + "/a-acquired", "1");
+          // Synchronously block event loop for 650ms (> 2.5x staleLockMs=250ms) so even heartbeat
+          // timers cannot fire; Process B MUST still detect our live PID and wait!
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 650);
+          await evStore.append({ type: "step_started", sessionId: "proc-sess", step: 1, timestamp: 1 });
+          return { output: "from-A", isError: false };
+        });
+        console.log(JSON.stringify({ who: "A", replayed: res.replayed, output: res.result.output }));
+      `;
+      const procScriptB = `
+        import { access } from "node:fs/promises";
+        import { JsonlEventStore } from ${JSON.stringify(eventStoreMod)};
+        import { executeIdempotentEffect, FileCheckpointStore } from ${JSON.stringify(durableMod)};
+        const dir = ${JSON.stringify(procDir)};
+        const opts = ${JSON.stringify(lockOpts)};
+        while (true) {
+          try { await access(dir + "/a-acquired"); break; } catch { await new Promise((r) => setTimeout(r, 10)); }
+        }
+        // Enter after staleLockMs (250ms) has elapsed while Process A is still holding the lock!
+        await new Promise((r) => setTimeout(r, 320));
+        const evStore = new JsonlEventStore(dir, opts);
+        const cpStore = new FileCheckpointStore(dir, opts);
+        const cp = { sessionId: "proc-sess", status: "running", messages: [], completedEffects: {}, updatedAt: new Date().toISOString() };
+        const res = await executeIdempotentEffect(cpStore, cp, "proc-key-1", async () => {
+          return { output: "DUPLICATE-FROM-B", isError: false };
+        });
+        await evStore.append({ type: "step_started", sessionId: "proc-sess", step: 2, timestamp: 2 });
+        console.log(JSON.stringify({ who: "B", replayed: res.replayed, output: res.result.output }));
+      `;
+
+      const [resA, resB] = await Promise.all([runChild(procScriptA), runChild(procScriptB)]);
+      assert.equal(resA.code, 0, `Child A failed: ${resA.stderr}`);
+      assert.equal(resB.code, 0, `Child B failed: ${resB.stderr}`);
+      const outA = JSON.parse(resA.stdout.trim()) as { replayed: boolean; output: string };
+      const outB = JSON.parse(resB.stdout.trim()) as { replayed: boolean; output: string };
+      assert.equal(outA.replayed, false);
+      assert.equal(outA.output, "from-A");
+      assert.equal(outB.replayed, true);
+      assert.equal(outB.output, "from-A");
+
+      const procEvents = await new JsonlEventStore(procDir, lockOpts).readAll("proc-sess");
+      assert.deepEqual(
+        procEvents.map((e) => e.seq),
+        [1, 2]
+      );
+
+      // Dead-PID lock reclamation: simulate a SIGKILL-orphaned lock file from a guaranteed dead PID
+      const deadSess = "dead-lock-sess";
+      const deadLockFile = path.join(
+        procDir,
+        `v2.${Buffer.from(deadSess, "utf8").toString("hex")}.events.jsonl.lock`
+      );
+      await writeFile(
+        deadLockFile,
+        JSON.stringify({ pid: 999_999, host: os.hostname(), token: "dead-token", createdAt: Date.now() }),
+        "utf8"
+      );
+      const recoveredEnv = await new JsonlEventStore(procDir, lockOpts).append({
+        type: "run_started",
+        sessionId: deadSess,
+        timestamp: 42,
+        model: "m",
+      });
+      assert.equal(recoveredEnv.seq, 1);
+    } finally {
+      await rm(procDir, { recursive: true, force: true });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -350,7 +454,28 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     );
     assert.equal(remoteRefundExecutions, 1);
 
-    // Retrying WITH reconcile() adopts remote receipt with ZERO second execution
+    // Retrying WITH a failing/indeterminate reconcile() (`isError: true`) MUST keep "pending"
+    // intact and NEVER re-execute effectFn()!
+    await assert.rejects(
+      () =>
+        executeIdempotentEffect(
+          store,
+          cpB,
+          "refund-req:REQ-CRASH",
+          async () => {
+            remoteRefundExecutions++;
+            return { output: "DOUBLE_CHARGE_ON_RECONCILE_ERROR", isError: false };
+          },
+          {
+            tenantId: "tenant-acme",
+            reconcile: async () => ({ output: "gateway timeout", isError: true }),
+          }
+        ),
+      /Reconciliation failed/
+    );
+    assert.equal(remoteRefundExecutions, 1);
+
+    // Retrying WITH a healthy reconcile() adopts remote receipt with ZERO second execution
     const reconciled = await executeIdempotentEffect(
       store,
       cpB,
@@ -368,19 +493,61 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     assert.equal(reconciled.replayed, true);
     assert.equal(reconciled.reconciled, true);
     assert.equal(reconciled.result.output, '{"refundId":"rf_crash_adopted"}');
+
+    // 4. Cross-tenant delimiter collision guard: ("foo", "bar::k") vs ("foo::bar", "k") MUST be disjoint
+    const delimA = await executeIdempotentEffect(
+      store,
+      cpA,
+      "bar::k",
+      async () => ({ output: "receipt-foo", isError: false }),
+      { tenantId: "foo" }
+    );
+    const delimB = await executeIdempotentEffect(
+      store,
+      cpB,
+      "k",
+      async () => ({ output: "receipt-foo-bar", isError: false }),
+      { tenantId: "foo::bar" }
+    );
+    assert.equal(delimA.replayed, false);
+    assert.equal(delimA.result.output, "receipt-foo");
+    assert.equal(delimB.replayed, false);
+    assert.equal(delimB.result.output, "receipt-foo-bar");
+
+    // 5. Same session switching tenant MUST NOT replay prior tenant's receipt via checkpoint fallback
+    const sameSessT1 = await executeIdempotentEffect(
+      store,
+      cpA,
+      "shared-order-key",
+      async () => ({ output: "tenant-1-receipt", isError: false }),
+      { tenantId: "tenant-1" }
+    );
+    const sameSessT2 = await executeIdempotentEffect(
+      store,
+      cpA,
+      "shared-order-key",
+      async () => ({ output: "tenant-2-receipt", isError: false }),
+      { tenantId: "tenant-2" }
+    );
+    assert.equal(sameSessT1.replayed, false);
+    assert.equal(sameSessT1.result.output, "tenant-1-receipt");
+    assert.equal(sameSessT2.replayed, false);
+    assert.equal(sameSessT2.result.output, "tenant-2-receipt");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("P1 #1: NativeModelGateway treats empty, comment-only, and ping-only SSE streams without message_stop as premature EOF", async () => {
-  let primaryMode: "empty" | "comment" | "ping" = "empty";
+test("P1 #1: NativeModelGateway treats empty, comment-only, ping-only, and OpenAI [DONE]-only SSE streams without message_stop as premature EOF", async () => {
+  let primaryMode: "empty" | "comment" | "ping" | "done_only" = "empty";
   const primary = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
     if (primaryMode === "comment") {
       res.write(": proxy-keepalive\n\n");
     } else if (primaryMode === "ping") {
       res.write('event: ping\ndata: {"type":"ping"}\n\n');
+    } else if (primaryMode === "done_only") {
+      res.write("data: [DONE]\n\n");
     }
     res.end();
   });
@@ -426,7 +593,7 @@ test("P1 #1: NativeModelGateway treats empty, comment-only, and ping-only SSE st
   const { url: zeroUrl } = await gwZero.listen();
 
   try {
-    for (const mode of ["empty", "comment", "ping"] as const) {
+    for (const mode of ["empty", "comment", "ping", "done_only"] as const) {
       primaryMode = mode;
       // Pin session onto primary-eof first so every test iteration hits primary-eof -> failover
       routerFailover.repin({
@@ -471,7 +638,8 @@ test("P1 #1: NativeModelGateway treats empty, comment-only, and ping-only SSE st
     }
 
     const failedAttempts = gwZero.getLedger().filter((a) => a.errorCode === "premature_eof_before_message_stop");
-    assert.equal(failedAttempts.length, 3);
+    assert.equal(failedAttempts.length, 4);
+    assert.ok(failedAttempts.every((a) => a.committed === false));
   } finally {
     await gwFailover.close();
     await gwZero.close();
@@ -621,6 +789,47 @@ test("P1 #6: MCP 2026-07-28 supports non-ASCII Mcp-Name via Base64 sentinel and 
   );
   assert.equal(badPrompt.status, 400);
   assert.equal((badPrompt.body.error as { code: number }).code, -32020);
+
+  // 3. Verify Ch13 raw HTTP/1.1 POST /mcp wire example returns HTTP 200 + resultType:"complete"
+  const wsDir = await mkdtemp(path.join(os.tmpdir(), "astra-ch13-wire-"));
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "astra-ch13-state-"));
+  const wireServer = await startMcpHttpServer({
+    serverName: "hygiene-mcp",
+    serverVersion: "1.0.0",
+    tools: createWorkspaceHygieneTools({ workspaceRoot: wsDir, stateDir, enableStaging: false }),
+  });
+  try {
+    const wireUrl = new URL(wireServer.url);
+    const body =
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"audit_workspace","arguments":{}}}';
+    assert.equal(Buffer.byteLength(body, "utf8"), 162);
+    const rawHttp =
+      `POST /mcp HTTP/1.1\r\n` +
+      `Host: 127.0.0.1:${wireUrl.port}\r\n` +
+      `Content-Type: application/json\r\n` +
+      `Accept: application/json, text/event-stream\r\n` +
+      `Content-Length: 162\r\n` +
+      `MCP-Protocol-Version: 2026-07-28\r\n` +
+      `Mcp-Method: tools/call\r\n` +
+      `Mcp-Name: audit_workspace\r\n` +
+      `Connection: close\r\n\r\n` +
+      body;
+    const rawResp = await new Promise<string>((resolve, reject) => {
+      const sock = net.createConnection({ host: "127.0.0.1", port: Number(wireUrl.port) }, () => {
+        sock.write(rawHttp);
+      });
+      let acc = "";
+      sock.on("data", (c) => (acc += c.toString("utf8")));
+      sock.on("end", () => resolve(acc));
+      sock.on("error", reject);
+    });
+    assert.ok(rawResp.startsWith("HTTP/1.1 200 OK"), `Unexpected HTTP response: ${rawResp.slice(0, 200)}`);
+    assert.ok(rawResp.includes('"resultType":"complete"'));
+  } finally {
+    await wireServer.close();
+    await rm(wsDir, { recursive: true, force: true });
+    await rm(stateDir, { recursive: true, force: true });
+  }
 });
 
 test("P1 #7: Repeated Tier-2 compaction merges structured handoff state without losing prior failures or offloaded pointers", () => {
@@ -752,11 +961,42 @@ test("P1 #8: GenAiTelemetryCollector records real chat span latency, channel, an
   });
   assert.equal(errRes.stopReason, "error");
 
-  const errChat = collector.spans.find((s) => s.name === "chat claude-sonnet" && s.status === "error");
-  assert.ok(errChat);
-  assert.equal(errChat.attributes["http.response.status_code"], 429);
-  assert.equal(errChat.attributes["agent.channel"], "channel-backup-eu");
-  assert.equal(errChat.attributes["error.type"], "http_429");
+  // Real OpenAICompatibleProvider against local HTTP server returning 429 & 503
+  let nextStatus = 429;
+  const errServer = http.createServer((_req, res) => {
+    res.writeHead(nextStatus, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: `Simulated upstream ${nextStatus}` } }));
+  });
+  await new Promise<void>((resolve) => errServer.listen(0, "127.0.0.1", resolve));
+  const errPort = (errServer.address() as AddressInfo).port;
+  try {
+    const httpProvider = new OpenAICompatibleProvider({
+      baseUrl: `http://127.0.0.1:${errPort}`,
+      apiKey: "test-key",
+    });
+
+    for (const status of [429, 503] as const) {
+      nextStatus = status;
+      const httpBus = new EventBus();
+      const httpCollector = new GenAiTelemetryCollector({ providerName: "openai" });
+      httpCollector.attach(httpBus);
+      const r = await runAgentLoop([{ role: "user", content: "hi", provenance: "trusted_user" }], {
+        model: "gpt-test",
+        systemPrompt: "sys",
+        provider: httpProvider,
+        tools: [],
+        eventBus: httpBus,
+      });
+      assert.equal(r.stopReason, "error");
+      const failedSpan = httpCollector.spans.find((s) => s.name === "chat gpt-test" && s.status === "error");
+      assert.ok(failedSpan);
+      assert.equal(failedSpan.attributes["http.response.status_code"], status);
+      assert.equal(failedSpan.attributes["error.type"], `http_${status}`);
+    }
+  } finally {
+    errServer.closeAllConnections?.();
+    await new Promise<void>((resolve) => errServer.close(() => resolve()));
+  }
 });
 
 test("P1 #12 & minimal starter: PolicyEngine denies expired grants and drifted business state fail-closed; minimal demo completes", async () => {

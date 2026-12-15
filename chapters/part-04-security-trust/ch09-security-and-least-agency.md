@@ -251,7 +251,7 @@ function canonicalJsonStringify(value: unknown): string {
 
 [10] OpenAI (2025). *A Practical Guide to Building Agents*. https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf — 支撑第 9.5 节关于安全护栏分层与针对高影响动作设置人机介入（HITL）触发条件的工程原则。
 
-[11] Ping Labs. *T3 Code (`pingdotgg/t3code@42444929`)*. https://github.com/pingdotgg/t3code/tree/42444929 — 支撑第 9.5 节关于开源控制面架构中零侵入外挂审批、`sha256` 完整参数签名防尾部藏毒、Fail-Closed 能力诚实与路径/RPC 鉴权边界的工程实践参考。
+[11] Ping Labs. *T3 Code (`pingdotgg/t3code@42444929`)*. https://github.com/pingdotgg/t3code/tree/42444929 — 支撑第 9.5 节关于开源控制面架构中零侵入外挂审批、`sha256` 完整参数摘要绑定防尾部藏毒、Fail-Closed 能力诚实与路径/RPC 鉴权边界的工程实践参考。
 
 [12] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`)*. https://github.com/earendil-works/pi — 支撑第 9.5 节关于无内置权限内核通过阻塞式 `tool_call` 钩子将安全策略干净让渡给外部控制面的架构边界实例。
 

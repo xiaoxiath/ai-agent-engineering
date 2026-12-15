@@ -358,8 +358,8 @@ function observeSseBlock(rawBlock: string, state: ParsedUsageState): {
   if (!dataStr) {
     return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
+  // Anthropic /v1/messages SSE terminates strictly with `message_stop`, NOT OpenAI's `data: [DONE]`.
   if (dataStr === "[DONE]") {
-    state.sawMessageStop = true;
     return { isSemanticDelta: false, isErrorEvent: false, isRetryableError: false };
   }
 

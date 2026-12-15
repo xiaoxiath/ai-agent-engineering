@@ -1,6 +1,6 @@
 # 附录 B：全书权威参考文献与规范总索引
 
-本附录汇总全书第 1–15 章引用的全部一手学术论文、工程技术报告、开放协议规范、安全框架与开源项目。全书全部 144 条规范链接（Canonical URL）的**链接可达性（HTTP 200）**均已完成批量复核（最新增补 13 条工程实践与标准出处复核于 **2026 年 12 月 15 日**，第 12–13 章 34 条复核于 **2026 年 12 月 11 日**，其余 97 条复核于 **2026 年 12 月 10 日**）；对于持续演进的协议规范、预印本与开源仓库，已在对应条目与正文引用中明确标注所锚定的版本号、修订版或提交记录（如 MCP `2026-07-28`、A2UI `v1.0`、`arXiv:2612.02442v2`、`arXiv:2503.18813v2`、`pi@cb45898`、`t3code@42444929`）。各条目末尾括号中的章节号与第 1–15 章章末参考文献列表严格 1:1 反向索引一致。
+本附录汇总全书第 1–15 章引用的全部一手学术论文、工程技术报告、开放协议规范、安全框架与开源项目。全书全部 145 条规范链接（Canonical URL）的**链接可达性（HTTP 200）**均已完成批量复核（最新增补 14 条工程实践与标准出处复核于 **2026 年 12 月 15 日**，第 12–13 章 34 条复核于 **2026 年 12 月 11 日**，其余 97 条复核于 **2026 年 12 月 10 日**）；对于持续演进的协议规范、预印本与开源仓库，已在对应条目与正文引用中明确标注所锚定的版本号、修订版或提交记录（如 MCP `2026-07-28`、A2UI `v1.0`、`arXiv:2612.02442v2`、`arXiv:2503.18813v2`、`pi@cb45898`、`t3code@42444929`）。各条目末尾括号中的章节号与第 1–15 章章末参考文献列表严格 1:1 反向索引一致。
 
 ---
 
@@ -97,71 +97,72 @@
 84. **Karpathy, A.** *LLM Wiki (Compiled Markdown Knowledge Base Pattern).* https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f （第 5 章）
 85. **Fly.io.** *Sprites: Design and Implementation (Stateful Persistent MicroVMs & Checkpoints).* https://fly.io/blog/design-and-implementation/ （第 6、12 章）
 86. **Google Firebase.** *Firebase MCP Server Documentation.* https://firebase.google.com/docs/cli/mcp-server （第 13 章）
+87. **OpenClaw Docs.** *Heartbeat Migration to Automations.* https://docs.openclaw.ai/gateway/heartbeat （第 8 章）
 
 ---
 
 ## B.3 开放协议、行业标准、治理公告、RFC 与安全/观测规范
 
-87. **Linux Foundation — Agentic AI Foundation (AAIF).** *Homepage.* https://aaif.io （第 4、14 章）
-88. **Agentic AI Foundation (2026-10-22).** *AAIF Announces Four New Projects: Agent Skills, Open Responses, OpenEnv, and OpenSandbox (10 hosted projects incl. MCP & A2A).* https://aaif.io/news/agentic-ai-foundation-announces-four-new-projects （第 4、13 章）
-89. **Model Context Protocol (MCP) Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28 （第 1、8、13 章）
-90. **Model Context Protocol (MCP) Authorization Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization （第 9 章）
-91. **Agent2Agent (A2A) Protocol Specification.** https://a2a-protocol.org/latest/ （第 7、13 章）
-92. **Agent Client Protocol (ACP) — Zed & JetBrains.** https://agentclientprotocol.com/get-started/introduction （第 1、13、14 章）
-93. **Agent-User Interaction (AG-UI) Protocol (CopilotKit).** https://docs.ag-ui.com/introduction （第 1、2、8、13、15 章）
-94. **Agent-User Interaction (AG-UI) Protocol — Architecture Concepts.** https://docs.ag-ui.com/concepts/architecture （第 13 章）
-95. **Google — A2UI (Agent to User Interface) Specification (v1.0).** https://a2ui.org （第 13 章）
-96. **Chrome for Developers — WebMCP.** https://developer.chrome.com/docs/ai/webmcp （第 13、15 章）
-97. **Agent Skills Open Specification (`SKILL.md`).** https://agentskills.io/specification （第 4、5、13、14 章）
-98. **`AGENTS.md` Open Standard.** https://agents.md （第 1、4、5、14 章）
-99. **OWASP GenAI Security Project (published 2025-12-09).** *OWASP Top 10 for Agentic Applications for 2026.* https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ （第 1、5、6、9、15 章）
-100. **OWASP Foundation (2025 Edition).** *OWASP MCP Top 10 — Canonical GitHub Project Repository.* https://github.com/OWASP/www-project-mcp-top-10 （第 9 章）
-101. **OWASP Foundation.** *OWASP MCP Top 10 Project Portal.* https://owasp.org/projects/mcp-top-10 （第 13 章）
-102. **OpenTelemetry GenAI Semantic Conventions (`semantic-conventions-genai`).** https://github.com/open-telemetry/semantic-conventions-genai （第 2、11、14、15 章）
-103. **IETF RFC 9207.** *OAuth 2.0 Authorization Server Issuer Identification.* https://datatracker.ietf.org/doc/html/rfc9207 （第 9、13 章）
-104. **IETF RFC 8707.** *Resource Indicators for OAuth 2.0.* https://datatracker.ietf.org/doc/html/rfc8707 （第 9、13 章）
-105. **NIST CSRC.** *Computer Security Resource Center Glossary: Digital Signature.* https://csrc.nist.gov/glossary/term/digital_signature （第 9 章）
+88. **Linux Foundation — Agentic AI Foundation (AAIF).** *Homepage.* https://aaif.io （第 4、14 章）
+89. **Agentic AI Foundation (2026-10-22).** *AAIF Announces Four New Projects: Agent Skills, Open Responses, OpenEnv, and OpenSandbox (10 hosted projects incl. MCP & A2A).* https://aaif.io/news/agentic-ai-foundation-announces-four-new-projects （第 4、13 章）
+90. **Model Context Protocol (MCP) Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28 （第 1、8、13 章）
+91. **Model Context Protocol (MCP) Authorization Specification (`2026-07-28`).** https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization （第 9 章）
+92. **Agent2Agent (A2A) Protocol Specification.** https://a2a-protocol.org/latest/ （第 7、13 章）
+93. **Agent Client Protocol (ACP) — Zed & JetBrains.** https://agentclientprotocol.com/get-started/introduction （第 1、13、14 章）
+94. **Agent-User Interaction (AG-UI) Protocol (CopilotKit).** https://docs.ag-ui.com/introduction （第 1、2、8、13、15 章）
+95. **Agent-User Interaction (AG-UI) Protocol — Architecture Concepts.** https://docs.ag-ui.com/concepts/architecture （第 13 章）
+96. **Google — A2UI (Agent to User Interface) Specification (v1.0).** https://a2ui.org （第 13 章）
+97. **Chrome for Developers — WebMCP.** https://developer.chrome.com/docs/ai/webmcp （第 13、15 章）
+98. **Agent Skills Open Specification (`SKILL.md`).** https://agentskills.io/specification （第 4、5、13、14 章）
+99. **`AGENTS.md` Open Standard.** https://agents.md （第 1、4、5、14 章）
+100. **OWASP GenAI Security Project (published 2025-12-09).** *OWASP Top 10 for Agentic Applications for 2026.* https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ （第 1、5、6、9、15 章）
+101. **OWASP Foundation (2025 Edition).** *OWASP MCP Top 10 — Canonical GitHub Project Repository.* https://github.com/OWASP/www-project-mcp-top-10 （第 9 章）
+102. **OWASP Foundation.** *OWASP MCP Top 10 Project Portal.* https://owasp.org/projects/mcp-top-10 （第 13 章）
+103. **OpenTelemetry GenAI Semantic Conventions (`semantic-conventions-genai`).** https://github.com/open-telemetry/semantic-conventions-genai （第 2、11、14、15 章）
+104. **IETF RFC 9207.** *OAuth 2.0 Authorization Server Issuer Identification.* https://datatracker.ietf.org/doc/html/rfc9207 （第 9、13 章）
+105. **IETF RFC 8707.** *Resource Indicators for OAuth 2.0.* https://datatracker.ietf.org/doc/html/rfc8707 （第 9、13 章）
+106. **NIST CSRC.** *Computer Security Resource Center Glossary: Digital Signature.* https://csrc.nist.gov/glossary/term/digital_signature （第 9 章）
 
 ---
 
 ## B.4 框架、沙箱、持久执行与评测开源仓库
 
-106. **Anthropic Claude Agent SDK (TypeScript):** https://github.com/anthropics/claude-agent-sdk-typescript （第 2、7 章）
-107. **OpenAI Agents SDK (JS/TS):** https://github.com/openai/openai-agents-js （第 2、7 章）
-108. **OpenAI Agents SDK (Python):** https://github.com/openai/openai-agents-python （第 2、7 章）
-109. **LangGraph:** https://github.com/langchain-ai/langgraph （第 2、7、8、15 章）
-110. **Mastra:** https://github.com/mastra-ai/mastra （第 7 章）
-111. **Vercel AI SDK:** https://github.com/vercel/ai （第 7 章）
-112. **Google Agent Development Kit (ADK):** https://github.com/google/adk-python （第 7 章）
-113. **Pydantic AI:** https://github.com/pydantic/pydantic-ai （第 7 章）
-114. **Firecracker MicroVM:** https://github.com/firecracker-microvm/firecracker （第 6 章）
-115. **E2B Sandbox Runtime:** https://github.com/e2b-dev/e2b （第 6、14 章）
-116. **Google gVisor:** https://github.com/gvisor/gvisor （第 6、14 章）
-117. **Daytona:** https://github.com/daytonaio/daytona （第 6、14 章）
-118. **Temporal Server:** https://github.com/temporalio/temporal （第 8、15 章）
-119. **Temporal TypeScript SDK:** https://github.com/temporalio/sdk-typescript （第 8、15 章）
-120. **Restate:** https://github.com/restatedev/restate （第 8、15 章）
-121. **DBOS TypeScript SDK:** https://github.com/dbos-inc/dbos-transact-ts （第 8、15 章）
-122. **CaMeL Reference Implementation:** https://github.com/google-research/camel-prompt-injection （第 9、15 章）
-123. **Terminal-Bench (Laude Institute & Stanford, hosted on Harbor Framework):** https://github.com/harbor-framework/terminal-bench （第 10、14 章）
-124. **Langfuse:** https://github.com/langfuse/langfuse （第 11、15 章）
-125. **Arize Phoenix:** https://github.com/Arize-ai/phoenix （第 11、15 章）
-126. **Microsoft Playwright MCP:** https://github.com/microsoft/playwright-mcp （第 4、15 章）
-127. **Microsoft FreeHand:** https://github.com/microsoft/FreeHand （第 1、14 章）
-128. **SWE-agent `mini-swe-agent`:** https://github.com/SWE-agent/mini-swe-agent （第 14 章）
-129. **Pi Coding Agent (`earendil-works/pi`, anchored at commit `cb45898`):** https://github.com/earendil-works/pi （第 4、7、8、9 章）
-130. **T3 Code (`pingdotgg/t3code`):** https://github.com/pingdotgg/t3code （第 8 章）
-131. **T3 Code Commit Snapshot (`pingdotgg/t3code@42444929`):** https://github.com/pingdotgg/t3code/tree/42444929 （第 9 章）
-132. **Microsoft OmniParser:** https://github.com/microsoft/OmniParser （第 15 章）
-133. **Microsoft Set-of-Mark (SoM):** https://github.com/microsoft/SoM （第 15 章）
-134. **Daniel Miessler LifeOS (原 PAI / Personal AI Infrastructure):** https://github.com/danielmiessler/LifeOS （第 5 章）
-135. **yetone — `magpie` (Local AI Gateway & Multi-Account Proxy Manager, MIT):** https://github.com/yetone/magpie （第 12 章）
-136. **QuantumNous — New API (Channel Affinity & Multi-Protocol AI Gateway):** https://github.com/QuantumNous/new-api （第 12 章）
-137. **Kubernetes SIG Apps — Agent Sandbox (`kubernetes-sigs/agent-sandbox`):** https://github.com/kubernetes-sigs/agent-sandbox （第 12 章）
-138. **Google — A2UI Open-Source Repository (Apache 2.0):** https://github.com/google/A2UI （第 13 章）
-139. **Vercel Labs — `agent-browser` (Headless Browser Automation CLI for AI Agents):** https://github.com/vercel-labs/agent-browser （第 4、15 章）
-140. **Microsoft — Playwright CLI (`microsoft/playwright-cli`):** https://github.com/microsoft/playwright-cli （第 4、15 章）
-141. **Steve Yegge / Gas Town Hall — `Beads` (Git-Backed Graph Issue Memory for Coding Agents):** https://github.com/gastownhall/beads （第 5 章）
-142. **Turso — `AgentFS` (SQLite-Backed Auditable Filesystem for AI Agents):** https://github.com/tursodatabase/agentfs （第 6 章）
-143. **OpenClaw — Proactive Personal Agent & Heartbeat Daemon:** https://github.com/openclaw/openclaw （第 8、9 章）
-144. **Sierra Research — τ-bench Official Repository (`sierra-research/tau-bench`):** https://github.com/sierra-research/tau-bench （第 15 章）
+107. **Anthropic Claude Agent SDK (TypeScript):** https://github.com/anthropics/claude-agent-sdk-typescript （第 2、7 章）
+108. **OpenAI Agents SDK (JS/TS):** https://github.com/openai/openai-agents-js （第 2、7 章）
+109. **OpenAI Agents SDK (Python):** https://github.com/openai/openai-agents-python （第 2、7 章）
+110. **LangGraph:** https://github.com/langchain-ai/langgraph （第 2、7、8、15 章）
+111. **Mastra:** https://github.com/mastra-ai/mastra （第 7 章）
+112. **Vercel AI SDK:** https://github.com/vercel/ai （第 7 章）
+113. **Google Agent Development Kit (ADK):** https://github.com/google/adk-python （第 7 章）
+114. **Pydantic AI:** https://github.com/pydantic/pydantic-ai （第 7 章）
+115. **Firecracker MicroVM:** https://github.com/firecracker-microvm/firecracker （第 6 章）
+116. **E2B Sandbox Runtime:** https://github.com/e2b-dev/e2b （第 6、14 章）
+117. **Google gVisor:** https://github.com/gvisor/gvisor （第 6、14 章）
+118. **Daytona:** https://github.com/daytonaio/daytona （第 6、14 章）
+119. **Temporal Server:** https://github.com/temporalio/temporal （第 8、15 章）
+120. **Temporal TypeScript SDK:** https://github.com/temporalio/sdk-typescript （第 8、15 章）
+121. **Restate:** https://github.com/restatedev/restate （第 8、15 章）
+122. **DBOS TypeScript SDK:** https://github.com/dbos-inc/dbos-transact-ts （第 8、15 章）
+123. **CaMeL Reference Implementation:** https://github.com/google-research/camel-prompt-injection （第 9、15 章）
+124. **Terminal-Bench (Laude Institute & Stanford, hosted on Harbor Framework):** https://github.com/harbor-framework/terminal-bench （第 10、14 章）
+125. **Langfuse:** https://github.com/langfuse/langfuse （第 11、15 章）
+126. **Arize Phoenix:** https://github.com/Arize-ai/phoenix （第 11、15 章）
+127. **Microsoft Playwright MCP:** https://github.com/microsoft/playwright-mcp （第 4、15 章）
+128. **Microsoft FreeHand:** https://github.com/microsoft/FreeHand （第 1、14 章）
+129. **SWE-agent `mini-swe-agent`:** https://github.com/SWE-agent/mini-swe-agent （第 14 章）
+130. **Pi Coding Agent (`earendil-works/pi`, anchored at commit `cb45898`):** https://github.com/earendil-works/pi （第 4、7、8、9 章）
+131. **T3 Code (`pingdotgg/t3code`):** https://github.com/pingdotgg/t3code （第 8 章）
+132. **T3 Code Commit Snapshot (`pingdotgg/t3code@42444929`):** https://github.com/pingdotgg/t3code/tree/42444929 （第 9 章）
+133. **Microsoft OmniParser:** https://github.com/microsoft/OmniParser （第 15 章）
+134. **Microsoft Set-of-Mark (SoM):** https://github.com/microsoft/SoM （第 15 章）
+135. **Daniel Miessler LifeOS (原 PAI / Personal AI Infrastructure):** https://github.com/danielmiessler/LifeOS （第 5 章）
+136. **yetone — `magpie` (Local AI Gateway & Multi-Account Proxy Manager, MIT):** https://github.com/yetone/magpie （第 12 章）
+137. **QuantumNous — New API (Channel Affinity & Multi-Protocol AI Gateway):** https://github.com/QuantumNous/new-api （第 12 章）
+138. **Kubernetes SIG Apps — Agent Sandbox (`kubernetes-sigs/agent-sandbox`):** https://github.com/kubernetes-sigs/agent-sandbox （第 12 章）
+139. **Google — A2UI Open-Source Repository (Apache 2.0):** https://github.com/google/A2UI （第 13 章）
+140. **Vercel Labs — `agent-browser` (Headless Browser Automation CLI for AI Agents):** https://github.com/vercel-labs/agent-browser （第 4、15 章）
+141. **Microsoft — Playwright CLI (`microsoft/playwright-cli`):** https://github.com/microsoft/playwright-cli （第 4、15 章）
+142. **Steve Yegge / Gas Town Hall — `Beads` (Dolt-Backed Graph Issue Memory with Optional Git Integration):** https://github.com/gastownhall/beads （第 5 章）
+143. **Turso — `AgentFS` (SQLite-Backed Auditable Filesystem for AI Agents):** https://github.com/tursodatabase/agentfs （第 6 章）
+144. **OpenClaw — Local-First Multi-Channel Personal Agent & Automation Gateway:** https://github.com/openclaw/openclaw （第 8、9 章）
+145. **Sierra Research — τ-bench Official Repository (`sierra-research/tau-bench`):** https://github.com/sierra-research/tau-bench （第 15 章）

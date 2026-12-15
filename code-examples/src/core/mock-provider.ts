@@ -113,7 +113,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`Model API error ${res.status}: ${text.slice(0, 400)}`);
+      throw Object.assign(new Error(`Model API HTTP ${res.status}: ${text.slice(0, 400)}`), {
+        status: res.status,
+        statusCode: res.status,
+        code: `http_${res.status}`,
+      });
     }
 
     const json = (await res.json()) as {

@@ -72,7 +72,7 @@ npm run mcp:server      # 启动本机 127.0.0.1:3877 HTTP MCP 服务端（默�
 | 第 5 章 | `src/memory/memory-store.ts`, `src/memory/hybrid-search.ts` | 文件系统优先记忆、并发写入序列化、防投毒写门禁、时效窗口、BM25（剔除零分项）+ 向量余弦 + RRF 混合检索 |
 | 第 6 章 | `src/sandbox/sandbox-runner.ts` | `SandboxProvider` 隔离抽象、白名单命令、`realpath` cwd 校验、脱敏环境变量（默认省略 `HOME`）、进程组超时/取消 `SIGKILL` 与输出截断 |
 | 第 7 章 | `src/multi-agent/subagent-runner.ts`, `src/multi-agent/worktree-coordinator.ts` | 上下文隔离只读 Subagent 并发派发与错误隔离、真实 `git worktree` 创建、锚定 `baseSha`（含已提交改动与未跟踪新文件）Diff 与两步清理 |
-| 第 8 章 | `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts` | 跨进程原子文件锁追加写 JSONL 事件溯源（严格单调递增序号）、原子检查点（`temp + fsync + rename`，损坏文件 Fail-Closed）与跨会话 `(tenantId, key)` 全局幂等账本及 `reconcile` 崩溃对账 |
+| 第 8 章 | `src/runtime/file-lock.ts`, `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts` | 带心跳续租与 PID 存活校验的跨进程文件锁、追加写 JSONL 事件溯源（严格单调递增序号）、原子检查点（`temp + fsync + rename`，损坏文件 Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本及 Fail-Closed `reconcile` 崩溃对账 |
 | 第 9 章 | `src/security/policy-engine.ts`, `src/security/tool-pinning.ts` | Fail-Closed 最小代理权策略引擎、单调 Lethal Trifecta 外发阻断、参数摘要/时效/状态哈希绑定单次消费 `ApprovalGrant`、MCP 工具 SHA-256 指纹固定防 Rug Pull |
 | 第 10 章 | `src/eval/graders.ts`, `src/eval/eval-runner.ts` | 确定性外部状态断言 `stateAssertionGrader`、读取未压缩事件流的 `trajectoryPolicyGrader`、文本检查 `finalOutputContains`、防浮点溢出 `pass@k` 与 `pass^k` 计算 |
 | 第 11 章 | `src/observability/telemetry.ts`, `src/observability/cost-tracker.ts` | OpenTelemetry GenAI (`gen_ai.*`) 追踪采集（真实调用耗时、`channel` 与 `model_call_failed`）、Anthropic 用量归一化 `normalizeAnthropicUsage`、Prompt Caching 0.1× / 5m(1.25×) / 1h(2.0×) 成本账本与轮后预算熔断 |

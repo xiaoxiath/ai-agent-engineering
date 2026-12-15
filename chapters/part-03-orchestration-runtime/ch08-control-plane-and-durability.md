@@ -72,11 +72,11 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
 回忆第 2 章我们在 `code-examples/src/core/events.ts` 里定义的统一事件流：`run_started`、`step_started`、`model_responded`、`tool_call_started`、`tool_call_blocked`、`tool_call_completed`、`context_compacted`、`run_finished`。Harness 只管把事件丢进 `EventBus`，完全不关心下游是谁。
 
-控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。本书配套工程的崩溃安全实现位于 [event-store.ts](../../code-examples/src/runtime/event-store.ts)（完整 226 行，配合图 8-1 底部存储层结构阅读），它落下了五条生产级硬细节，也划清了日志的能力边界：
+控制面只需订阅同一个 `EventBus`，把每条事件按严格递增序号追加写进持久化日志。本书配套工程的崩溃安全实现位于 [event-store.ts](../../code-examples/src/runtime/event-store.ts)（配合跨进程文件锁 [file-lock.ts](../../code-examples/src/runtime/file-lock.ts) 与图 8-1 底部存储层结构阅读），它落下了五条生产级硬细节，也划清了日志的能力边界：
 
 - **不相交 `v2.<hex>` 命名空间与逐条验权迁移**：`fileFor()`（L35–L40）采用带 `v2.` 前缀的无损小写 **`hex` 编码**（`v2.${hex}.events.jsonl`）。由于 `.` 不在 `base64url` 字符集中，新格式在数学上与任何旧 `base64url` 文件名完全不相交（避免类似 `base64url("wO4") === hex("Ѐ") === "d080"` 的跨编码碰撞），也在 macOS APFS / Windows 等大小写不敏感文件系统上彻底消除了 `AbC` 与 `abc` 的覆盖风险。升级迁移时，`readVerifiedRaw()`（L94–L120）在回读旧 `base64url` 文件时会逐条校验 `event.sessionId === sessionId`，若混入异会话记录立即 Fail-Closed 拒迁移。
-- **跨进程原子文件锁 + 严格单调 `seq` 校验**：仅靠进程内队列拦不住同一宿主机上两个独立进程/实例同时写同一日志文件（会读到相同尾序号、产出重复 `seq`）。为此，`withSessionFileLock()`（L152–L196）使用操作系统原子排他创建 `open(lockPath, "wx")` + `PID:UUID` 持有者令牌（并带 30 秒过期锁回收）把“完整性恢复 → 读尾序号 → 追加写入”包进单机跨进程临界区；同时 `parseRawLog()`（L47–L92）强制校验 `seq > prevSeq`，一旦磁盘日志出现重复或倒退序号立即报错，绝不静默接受损坏序列。
-- **未换行半行原子裁切 vs 完整坏行报错**：`append()`（L199–L218）在锁内先调用 `recoverSession()`（L138–L150）检查磁盘完整性：仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行（torn trailing line），并在追加新事件前用 `atomicWrite()`（L122–L136，临时文件 + `handle.sync()` + 原子 `rename`）将半行原子裁切干净并补齐换行；反之，只要遇到**已以换行符结尾但 JSON 无效**的记录（即使后面跟有尾随空格）或中间行损坏，无论是 `readAll()`（L220–L225）还是存活实例再次 `append()` 都立即抛出 `Corrupt event log` 报错（全套边界已由 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 回归验证）。
+- **带心跳续租与存活校验的跨进程文件锁 + 严格单调 `seq` 校验**：仅靠进程内队列拦不住同一宿主机上两个独立进程/实例同时写同一日志文件（会读到相同尾序号、产出重复 `seq`）；而单纯按文件 `mtime` 过期回收锁，又会在老进程短暂卡顿超过阈值时把存活持有者的锁误删导致双写。为此，`withSessionFileLock()`（L152–L156）复用 [file-lock.ts](../../code-examples/src/runtime/file-lock.ts) 的跨进程锁实现：通过临时文件 + 原子 `link()` 发布含 `{ pid, host, token }` 的非空锁文件，持锁期间定时 `utimes` 续租，竞争者在考虑回收前必查本机 `process.kill(pid, 0)`——**只要持有者进程仍存活就绝不抢锁**，仅在 `ESRCH` 确认进程已死时经串行 `.reclaim` 守卫与原文核对后安全回收；同时 `parseRawLog()`（L47–L92）强制校验 `seq > prevSeq`，一旦磁盘日志出现重复或倒退序号立即报错。
+- **未换行半行原子裁切 vs 完整坏行报错**：`append()`（L158–L177）在锁内先调用 `recoverSession()`（L138–L150）检查磁盘完整性：仅容忍**最后一行且未以 `\n` 结尾**的骤停截断半行（torn trailing line），并在追加新事件前用 `atomicWrite()`（L122–L135，临时文件 + `handle.sync()` + 原子 `rename`）将半行原子裁切干净并补齐换行；反之，只要遇到**已以换行符结尾但 JSON 无效**的记录（即使后面跟有尾随空格）或中间行损坏，无论是 `readAll()`（L179–L183）还是存活实例再次 `append()` 都立即抛出 `Corrupt event log` 报错（全套边界含真实双 OS 进程实测，见 [sandbox-multiagent-runtime.test.ts](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)）。
 - **明确日志边界与前端帧级游标分工**：`JsonlEventStore` 承载的是**事件级审计与重放基线（以单调 `seq` 索引）**——注意 `model_responded` 按设计仅落盘 `contentPreview` 预览与 Token `usage`，不保存完整 Prompt/回复全文（若需 100% 确定性离线 LLM 回放排障，应在 Provider 层单独录制脱敏夹具）。当事件流进一步翻译为前端 AG-UI 帧（单个 `AgentEvent` 可能展开为多个前端帧，如 `TOOL_CALL_END` + `TOOL_CALL_RESULT`）时，断线重连游标由第 13 章 `AgUiReplayBuffer` 细化为**帧级 `${seq}:${frameIndex}`**，与事件库 `seq` 形成清晰的上下两层映射。
 - **单机 vs 多机集群边界（架构推断）**：带文件锁的 `JsonlEventStore` 能安全守住**单宿主机本地盘**上的多实例并发写入，但 NFS/SMB 网络盘的文件锁与重命名语义并不可靠；部署到多机集群时，必须替换为支持事务唯一约束 `(session_id, seq)` 的共享存储（如 [schema.sql](../../code-examples/infra/schema.sql) 的 PostgreSQL `agent_events` 表、Kafka/NATS，或后文持久引擎内置的 History Store），并叠加会话级独占租约。
 
@@ -88,10 +88,10 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
 ![图 8-2：持久执行生命周期状态机与双写窗口等效一次语义](../../assets/diagrams/ch08-durable-state-machine.svg)
 
-下面只摘取 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 中决定崩溃安全与跨会话幂等语义的两段最关键代码。第一段是 `FileCheckpointStore` 的底层原子落盘实现 `atomicWriteJson()` 与 `save()`（L71–L90），通过“随机临时文件 + `handle.sync()` 刷盘 + 原子 `rename`”保证检查点与副作用账本绝不留下半截损坏 JSON：
+下面只摘取 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 中决定崩溃安全与跨会话幂等语义的两段最关键代码。第一段是 `FileCheckpointStore` 的底层原子落盘实现 `atomicWriteJson()` 与 `save()`（L85–L104），通过“随机临时文件 + `handle.sync()` 刷盘 + 原子 `rename`”保证检查点与副作用账本绝不留下半截损坏 JSON：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L71–L90)
+// 来源: code-examples/src/runtime/durable-runner.ts (L85–L104)
   private async atomicWriteJson(target: string, payload: unknown): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     const tmp = `${target}.${randomUUID()}.tmp`;
@@ -114,10 +114,10 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
   }
 ```
 
-第二段是 `executeIdempotentEffect()`（L225–L330）在 `(tenantId, idempotencyKey)` 级跨进程文件锁内执行的核心写入路径（L291–L328）——先写前持久化 `"pending"` 意图，把瞬时失败（`isError: true`）与已成功回执彻底劈开，再在独立的短会话锁内安全合并检查点，避免并发异键互相覆盖：
+第二段是 `executeIdempotentEffect()`（L211–L339）在规范无歧义键 `JSON.stringify([tenantId, idempotencyKey])` 跨进程文件锁内执行的核心写入路径（L299–L337）——先写前持久化 `"pending"` 意图，把瞬时失败（`isError: true`）与已成功回执彻底劈开，再在独立的短会话锁内安全合并检查点，避免并发异键或跨租户互相覆盖：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L291–L328)
+// 来源: code-examples/src/runtime/durable-runner.ts (L299–L337)
     // 3. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
     //    If `effectFn()` throws (e.g., crash or unknown network outcome), `"pending"` stays
     //    on disk so recovery must reconcile before retrying.
@@ -152,6 +152,7 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
     const updated = await store.recordCompletedEffectOnSession(
       fallbackCheckpoint,
+      tenantId,
       idempotencyKey,
       freshResult
     );
@@ -160,10 +161,10 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
 盯紧 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 与图 8-2 如何把五类最容易在线上酿成重复扣款的脆弱环节一一封死：
 
-1. **无碰撞 `v2.<hex>` 命名 + 原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.pathFor()`（L52–L56）采用带 `v2.` 前缀的小写 **`hex` 编码**（`v2.${hex}.checkpoint.json`），与旧 `base64url` 文件完全不相交并在大小写不敏感磁盘上杜绝碰撞；`load()`（L93–L110）仅在 `ENOENT` 时返回 `null`，遇到损坏 JSON 直接抛出，绝不抹零账本。
+1. **无碰撞 `v2.<hex>` 命名 + 原子落盘 + Fail-Closed 读取**：`FileCheckpointStore.pathFor()`（L66–L70）采用带 `v2.` 前缀的小写 **`hex` 编码**（`v2.${hex}.checkpoint.json`），与旧 `base64url` 文件完全不相交并在大小写不敏感磁盘上杜绝碰撞；`load()`（L107–L124）仅在 `ENOENT` 时返回 `null`，遇到损坏 JSON 直接抛出，绝不抹零账本。
 2. **零资源占用的跨进程 HITL + 批次预授权无残留**：在 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L476–L544）中，主循环先在 **Phase A 对整批调用跑完 `preToolUse` 预授权**——只要任一不可逆工具（如 `issue_refund`）返回 `ask_human`，循环立刻发射 `tool_call_blocked` 并以 `interrupted_for_approval` 干净终止，确保同批次兄弟副作用一个都没提前执行。控制面将 `status: "waiting_human_approval"` 与 `pendingToolCall` 原子落盘后，当前 Worker 即可彻底释放内存；审批通过后新进程重载即可无缝续跑。
-3. **跨会话 `(tenantId, idempotencyKey)` 独立账本 + 失败不毒化重试**：旧版仅把 `completedEffects` 挂在单会话检查点里，有两个致命漏洞——同一业务单号换个新 `sessionId` 提交仍会重复扣款，且下游瞬时超时返回 `isError: true` 若被一并缓存会把合法重试永久锁死。现在 `executeIdempotentEffect()`（L225–L330）改为按 `(tenantId, idempotencyKey)` 的 SHA-256 键落盘独立效应记录并加跨进程文件锁（对应 [schema.sql](../../code-examples/infra/schema.sql) `L37–L47` 的 `PRIMARY KEY (tenant_id, idempotency_key)`）：跨会话提交同一不可变业务单号 `refund-req:REQ-9042` 依然精确命中去重；结构化工具报错（`isError: true`）会清除 `"pending"` 意图且不污染成功账本，允许安全重试；而提交会话检查点时再走独立的短会话锁 `recordCompletedEffectOnSession()`（L185–L205），让同一会话内的不同业务键既能并行执行又绝不互相覆盖。
-4. **写前 `"pending"` 意图 + 双写窗口对账（`reconcile()`）**：如果 `effectFn()` 刚刚在支付网关完成扣款、尚未落盘 `"succeeded"` 前进程就断电或抛出未知网络异常，磁盘上会留下 `status: "pending"` 意图记录。重启恢复再次进入 `executeIdempotentEffect()` 时（L265–L289）：若未提供 `reconcile()`，引擎直接 **Fail-Closed 拒盲目重试**；若提供了 `reconcile()`，则先查询下游支付网关真实回执——查到已成功即直接采纳远端回执（`reconciled: true, replayed: true`），真正实现**零重复扣款**。
+3. **跨会话规范 `(tenantId, idempotencyKey)` 独立账本 + 失败不毒化重试**：旧版仅把 `completedEffects` 挂在单会话检查点里，有两个致命漏洞——同一业务单号换个新 `sessionId` 提交仍会重复扣款，且下游瞬时超时返回 `isError: true` 若被一并缓存会把合法重试永久锁死。现在 `executeIdempotentEffect()`（L211–L339）用单射编码 `JSON.stringify([tenantId, idempotencyKey])`（杜绝 `("foo","bar::k")` 与 `("foo::bar","k")` 分隔符碰撞）取 SHA-256 落盘独立效应记录并加带存活校验的跨进程文件锁（对应 [schema.sql](../../code-examples/infra/schema.sql) `L37–L47` 的 `PRIMARY KEY (tenant_id, idempotency_key)` 与 `02-init-app-role.sh` 存量表升级迁移）：跨会话提交同一不可变业务单号依然精确命中去重，而同会话切换租户绝不会经旧检查点回退路径串租户重放；结构化工具报错（`isError: true`）会清除 `"pending"` 意图且不污染成功账本，允许安全重试；提交会话检查点时再走独立的短会话锁 `recordCompletedEffectOnSession()`（L151–L189），让同一会话内的不同业务键既能并行执行又绝不互相覆盖。
+4. **写前 `"pending"` 意图 + 双写窗口 Fail-Closed 对账（`reconcile()`）**：如果 `effectFn()` 刚刚在支付网关完成扣款、尚未落盘 `"succeeded"` 前进程就断电或抛出未知网络异常，磁盘上会留下 `status: "pending"` 意图记录。重启恢复再次进入 `executeIdempotentEffect()` 时（L266–L297）：若未提供 `reconcile()`，引擎直接 **Fail-Closed 拒盲目重试**；若 `reconcile()` 探测本身报错或返回 `{ isError: true }`（例如对账超时、远端结果仍未知），引擎同样**保留 `"pending"` 并立即报错停止、绝不重放 `effectFn()`**；只有当 `reconcile()` 拿到远端成功回执时直接采纳（`reconciled: true, replayed: true`），或权威确认远端从未执行（返回 `null`）才允许重新执行，真正实现**零重复扣款**。
 5. **端到端「等效一次（Effectively-Once）」的完整契约**：靠本地账本自己永远无法 100% 消灭“外部动作完成至本地状态落盘之间”的物理时间窗（即图 8-2 底部的 **Dual-Write 双写崩溃窗口**）。只有把三件事串在一起——**控制面按 `(tenantId, idempotencyKey)` 写前登记 `"pending"` + 透传同一不可变业务 `Idempotency-Key` 给下游网关 + 崩溃恢复时经 `reconcile()` 查账确认**——才能把控制面的“至少一次投递”真正收束为端到端**「等效一次（Effectively-Once）」**语义（完整回归验证见 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `P0-3` 用例；端到端两进程退款闭环见第 15 章 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts)）。
 
 ---
@@ -246,8 +247,8 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
      - **路由优先级**：已有活跃 turn 时优先 **`active_steering`**（Codex 用 `turn/steer` + `expectedTurnId` 乐观锁，Claude 用先登记 `pendingSteers` 再 `offer` + 回显确认，OpenCode v2 用稳定 inbox ID），次选排队，**最后才走 `interrupt_restart`**——因为中断重启不仅损失已生成的流式上下文，还会**直接杀掉该 turn 下正在跑的原生 Subagent**；走 `interrupt_restart` 时则在投影里新建 `attemptOrdinal + 1`，原轨迹完整留存审计。
      - **三条高频并发竞态红线**：① **`/compact` 压缩期间严禁插队**（强制排队为独立后续 turn）；② **目标 turn 在命令落库后、adapter 投递前恰好自然结束**，控制面必须识别拒收并用原 `messageId` 与确定性命令 ID 自动改投新轮，避免用户指令人间蒸发；③ **中断 RPC 返回 ≠ 旧 turn 已经终止**，重启必须等待旧 turn/attempt 投影真正退出运行态后再启动新 attempt，否则新旧事件流会互相踩踏。
    - 当这套控制面进一步迁往云端多机调度时，检查点还需与工作区增量快照绑定并配合优雅排水与孤儿回收，我们将在[第 12 章 §12.3](../part-05-eval-observability/ch12-production-platform.md)继续沿这条主线收口。
-5. **从被动对话到主动事件/心跳守护（Local-First Gateway 演进）**
-   - 除了人发一句才动一下的交互式控制面，2026 年还涌现出以 **`OpenClaw`** [15] 为代表的本地优先常驻守护网关：通过多渠道适配器（Slack / Telegram / WhatsApp 等）统一接入外部消息，并由后台定时心跳循环（如驱动 `HEARTBEAT.md` 巡检任务）主动拉起 Agent 检查收件箱、日志或异步队列 [15]。工程上落这类主动控制面必须同时盯紧两条红线：**一是成本红线**（避免高频无条件心跳空转，用零 Token 前置过滤 + 异常静默哨兵，见第 11 章）；**二是安全红线**（外部聊天通道直接连上本机 Shell 与私密文件天然构成「致命三要素」，见第 9 章）。
+5. **从被动对话到主动事件/定时守护（Local-First Gateway 演进）**
+   - 除了人发一句才动一下的交互式控制面，2026 年还涌现出以 **`OpenClaw`** [15] 为代表的本地优先常驻守护网关：通过多渠道适配器（Slack / Telegram / WhatsApp 等）统一接入外部消息，并由后台定时/自动化任务主动拉起 Agent 检查收件箱、日志或异步队列（注：早期版本以 `HEARTBEAT.md` 驱动周期巡检，按官方迁移说明 [16] 现已演化为结构化自动化任务，运行时不再读取 `HEARTBEAT.md`）。工程上落这类主动控制面必须同时盯紧两条红线：**一是成本红线**（避免高频无条件轮询空转，用零 Token 前置过滤 + 异常静默哨兵，见第 11 章）；**二是安全红线**（外部聊天通道直接连上本机 Shell 与私密文件天然构成「致命三要素」，见第 9 章）。
 
 > **一线手记（Keith）：凌晨 3 点无人值守切流的 5 道确定性保险与租约围栏**
 >
@@ -308,4 +309,6 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 
 [14] Ping Labs. *T3 Code (`pingdotgg/t3code`, commit `42444929`)*. https://github.com/pingdotgg/t3code — 开源多 Provider Agent Control Plane，支撑第 8.5 节关于 SQLite 事件溯源、Transactional Outbox、借助隔离 `GIT_INDEX_FILE` + `write-tree` + `commit-tree` + `update-ref` 写入隐藏 Git Ref 检查点（`apps/server/src/vcs/GitVcsDriver.ts`）、Provider-First 回滚及流式背压熔断的源码级对照。
 
-[15] OpenClaw. *Open-Source Local-First Personal AI Agent Gateway*. https://github.com/openclaw/openclaw — 代表 2026 年本地优先多渠道适配器与主动心跳守护（Heartbeat Daemon）控制面范式，支撑第 8.5 节关于主动驱动控制面及其成本/安全边界的分析。
+[15] OpenClaw. *Open-Source Local-First Personal AI Agent Gateway*. https://github.com/openclaw/openclaw — 代表 2026 年本地优先多渠道适配器与主动自动化守护控制面范式，支撑第 8.5 节关于主动驱动控制面及其成本/安全边界的分析。
+
+[16] OpenClaw Docs. *Heartbeat Migration to Automations*. https://docs.openclaw.ai/gateway/heartbeat — 官方迁移文档，说明早期 `HEARTBEAT.md` 周期巡检已迁移至结构化自动化任务（运行时不再读取 `HEARTBEAT.md`）。

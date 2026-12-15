@@ -11,12 +11,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "../core/events.js";
-
-const STALE_LOCK_MS = 30_000;
-const LOCK_TIMEOUT_MS = 10_000;
+import { withCrossProcessFileLock, type FileLockOptions } from "./file-lock.js";
 
 export interface StoredEnvelope {
   readonly seq: number;
@@ -25,11 +23,13 @@ export interface StoredEnvelope {
 
 export class JsonlEventStore {
   private readonly baseDir: string;
+  private readonly lockOptions: FileLockOptions;
   private readonly seqMap = new Map<string, number>();
   private readonly writeChains = new Map<string, Promise<unknown>>();
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, lockOptions: FileLockOptions = {}) {
     this.baseDir = path.resolve(baseDir);
+    this.lockOptions = lockOptions;
   }
 
   private fileFor(sessionId: string): string {
@@ -152,48 +152,7 @@ export class JsonlEventStore {
   private async withSessionFileLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
     await mkdir(this.baseDir, { recursive: true });
     const lockPath = `${this.fileFor(sessionId)}.lock`;
-    const token = `${process.pid}:${randomUUID()}`;
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
-    let delayMs = 4;
-
-    while (true) {
-      try {
-        const handle = await open(lockPath, "wx");
-        try {
-          await handle.writeFile(token, "utf8");
-        } finally {
-          await handle.close();
-        }
-        break;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-        try {
-          const info = await stat(lockPath);
-          if (Date.now() - info.mtimeMs > STALE_LOCK_MS) {
-            await unlink(lockPath).catch(() => undefined);
-            continue;
-          }
-        } catch {
-          // Lock vanished between EEXIST and stat; retry immediately.
-          continue;
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`Timed out acquiring event log lock for session "${sessionId}"`);
-        }
-        await new Promise((r) => setTimeout(r, delayMs));
-        delayMs = Math.min(delayMs * 2, 40);
-      }
-    }
-
-    try {
-      return await fn();
-    } finally {
-      // Remove lock ONLY if we still own the lock token.
-      const current = await readFile(lockPath, "utf8").catch(() => "");
-      if (current === token) {
-        await unlink(lockPath).catch(() => undefined);
-      }
-    }
+    return withCrossProcessFileLock(lockPath, `event-log:${sessionId}`, fn, this.lockOptions);
   }
 
   async append(event: AgentEvent): Promise<StoredEnvelope> {

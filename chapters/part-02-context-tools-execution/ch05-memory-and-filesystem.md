@@ -63,7 +63,7 @@
 2026 年文件优先记忆范式还衍生出两条极具参考价值的进阶形态，正好分别补齐“知识沉淀”与“长程任务状态”两块短板：
 
 - **摄入优先的复利知识库（LLM Wiki，Andrej Karpathy，2026-04 [15]）**：传统 Query-time RAG 每次提问才临时切块检索原始文档，既重复消耗推理又容易遗漏跨文档关联；Karpathy 提出的 **LLM Wiki** 思路反转了时机——在新资料进入时，让 Agent 主动编纂并持续维护一组跨链接 Markdown 专题页、索引与矛盾标注，把“每次临时翻原始资料”变成“持续复利的清晰 Wiki”。它的工程代价同样明确：摄入端会消耗额外整理 Token，且源文档撤回或更正时必须触发下文 5.4 节的**派生页失效传播**，否则过时结论会在 Wiki 里长期残留。
-- **Git 化结构任务图谱（`Beads`，Steve Yegge [16]）**：多日跨会话的大型重构任务往往死在“每次重开会话就失忆（50 First Dates）”以及纯手工 Markdown TODO 列表越写越乱。`Beads`（`gastownhall/beads`）将任务节点、子依赖与阻塞状态以版本受控的结构化记录直接放进仓库，让编码 Agent 像使用轻量 Issue Tracker 一样跨会话接力进度，天然适配第 2 章对比的“外层干净上下文循环”。
+- **版本化图谱任务记忆（`Beads`，Steve Yegge [16]）**：多日跨会话的大型重构任务往往死在“每次重开会话就失忆（50 First Dates）”以及纯手工 Markdown TODO 列表越写越乱。`Beads`（`gastownhall/beads`）从早期基于 Git 的 JSONL 演进到当前以版本控制 SQL 数据库 **Dolt** 保存权威任务图谱状态（Git 同步集成改为可选），把任务节点、子依赖与阻塞状态沉淀为可查询、可版本化协作的结构化记录，让编码 Agent 像使用轻量 Issue Tracker 一样跨会话接力进度，天然适配第 2 章对比的“外层干净上下文循环”。
 
 > **失效边界**：文件系统 + `grep`/`rg` 并不是银弹。一旦语料膨胀到数万份异构企业文档（PDF、客服工单、Wiki、会议纪要），且用户习惯用口语提问而文档充斥专有名词（存在明显词汇鸿沟），纯字面搜索会频繁漏召回；另外，在多租户高并发在线服务里，直接扫描共享磁盘也难以满足低延迟隔离检索需求。此时就必须升级到后文的长期记忆引擎或混合检索。
 
@@ -268,4 +268,4 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 
 [15] Andrej Karpathy (2026-04). *LLM Wiki (`karpathy/llm-wiki.md` Gist)*. https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f — 提出摄入优先的跨链接 Markdown 知识库范式（LLM Wiki），与传统查询时 RAG 形成互补对照，支撑本章 5.2 节文件优先记忆演进分析。
 
-[16] Steve Yegge. *Beads (`gastownhall/beads`) — Distributed, Git-Backed Issue Tracker & Memory for Coding Agents*. https://github.com/gastownhall/beads — 将跨会话任务图谱与依赖状态版本化存进仓库以缓解长程编码 Agent 失忆，支撑本章 5.2 节结构化任务记忆分析。
+[16] Steve Yegge. *Beads (`gastownhall/beads`) — Dolt-Backed Distributed Graph Issue Memory for Coding Agents*. https://github.com/gastownhall/beads — 以版本控制 SQL 数据库 Dolt 保存跨会话任务图谱与依赖的权威状态（Git 同步集成可选，由早期 Git JSONL 演进），支撑本章 5.2 节结构化任务记忆分析。

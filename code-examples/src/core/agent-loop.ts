@@ -190,7 +190,7 @@ export async function runAgentLoop(
         }
         const msg = err instanceof Error ? err.message : String(err);
         const errObj = err as { status?: number; statusCode?: number; code?: string };
-        const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(msg);
+        const httpMatch = /\b(?:HTTP|status|error)\s+(\d{3})\b/i.exec(msg);
         const statusCode =
           typeof errObj?.statusCode === "number"
             ? errObj.statusCode

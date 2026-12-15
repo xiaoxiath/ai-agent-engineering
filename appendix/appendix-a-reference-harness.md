@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **46 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与空流/缺 `message_stop` 异常断流实测、双队列运行中引导、跨进程文件锁事件溯源与跨会话全局业务键幂等账本、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 55 行入门最小循环、0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
+本书第 2 版摒弃了"正文写伪代码、仓库放空壳 README"的做法，在 [code-examples/](../code-examples/README.md) 中构建了一套完整、可编译、通过 **48 项自动化测试**（含真实本地回环 HTTP MCP 服务端、原生透传模型网关 SSE 提交点与空流/缺 `message_stop` 异常断流实测、双队列运行中引导、跨进程文件锁事件溯源与跨会话全局业务键幂等账本、SSE/Accept 互通、写前意图崩溃恢复、跨重启与真实子进程持久化及 `demo:live` 回环端到端测试）的**渐进式 TypeScript Agent Harness 参考实现**（以 MIT 协议开源，见 [code-examples/LICENSE](../code-examples/LICENSE)），并附带 55 行入门最小循环、0 代码本地 Markdown 助理模板与可选的 PostgreSQL 17 持久执行建表脚本。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -72,6 +72,7 @@ code-examples/
 │       ├── coding-agent-demo.ts    # 第 14 章：Coding Agent 离线闭环修复与循环外独立终态验证
 │       ├── enterprise-agent-demo.ts# 第 15 章：企业退款 Agent 磁盘重载、强绑定审批恢复与跨实例幂等验证
 │       ├── local-hygiene-mcp-demo.ts# 第 4/8/13/15 章：零 Mock 工作区安全体检 + 真实 HTTP MCP 重启 + 写前意图恢复与 _to-clean/ 暂存审批
+│       ├── live-agent-demo.ts      # 附录 A：一键接入真实 OpenAI 兼容模型（OPENAI_API_KEY）的只读工具闭环与预算核算示例
 │       └── mcp-server-cli.ts       # 第 13 章：可直连的独立本地 127.0.0.1 HTTP MCP 服务端 CLI（默认只读，写入需服务端绑定授权）
 ├── templates/
 │   └── local-first-assistant/      # 第 3/5/9/11 章：0 代码本地优先 Markdown 个人工程助理开箱模板
@@ -79,7 +80,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 8 个测试文件，共 46 项单元、真实 HTTP 网关/MCP、子进程重启、安全加固与端到端测试
+└── tests/                          # 9 个测试文件，共 48 项单元、真实 HTTP 网关/MCP、子进程重启、安全加固与端到端测试
 ```
 
 ---
@@ -93,10 +94,10 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 46 项自动化测试
+# 2. 编译并执行全部 48 项自动化测试
 npm test
 
-# 3. 单独运行四个端到端演示（含 55 行入门循环与零 Mock 本地真实 HTTP MCP 重启实验）
+# 3. 单独运行四个离线端到端演示（含 55 行入门循环与零 Mock 本地真实 HTTP MCP 重启实验）
 npm run demo:minimal
 npm run demo:coding
 npm run demo:enterprise
@@ -104,9 +105,12 @@ npm run demo:mcp-lab
 
 # 4. 启动独立本机 HTTP MCP 服务端（默认只读 `audit_workspace`，可用 curl 或任意兼容客户端直连）
 npm run mcp:server -- --workspace . --port 3877
+
+# 5. 可选：接入任意真实 OpenAI 兼容模型（OpenAI / OpenRouter / DeepSeek / 本地 vLLM）
+OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 ```
 
-在 Node.js `v24.12.0` 下实测 **46/46 项测试全部通过**；四个演示分别输出：
+在 Node.js `v24.12.0` 下实测 **48/48 项测试全部通过**；四个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（初学者 55 行直读循环）
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`

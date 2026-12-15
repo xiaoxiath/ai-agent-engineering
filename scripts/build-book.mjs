@@ -2,9 +2,12 @@
 /**
  * Zero-dependency publication HTML + vector PDF builder for 《AI Agent 工程（第 2 版 / 2026）》.
  *
- * Outputs:
- *   - dist/ai-agent-engineering-v2.html  (standalone single-file offline HTML with 42 inline vector SVGs)
- *   - dist/ai-agent-engineering-v2.pdf   (vector PDF via local Chrome/Chromium headless)
+ * Key publishing features:
+ *   - 42 inline vector SVGs with automatic ID namespacing
+ *   - Offline semantic math & zero-dependency syntax highlighting
+ *   - Pure CID TrueType CJK font embedding for compact, razor-sharp print PDFs (zero Type 3 bloat)
+ *   - Native Chrome DevTools Protocol (CDP) `generateDocumentOutline: true` sidebar bookmarks (`/Outlines`)
+ *   - Two-pass exact printed page numbers with dotted leaders on Page 2 Table of Contents
  *
  * Usage:
  *   node scripts/build-book.mjs                # builds both HTML and PDF (when Chrome/Chromium is available)
@@ -12,545 +15,19 @@
  *   node scripts/build-book.mjs --out-dir dist # custom output directory
  */
 
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-const BOOK_MANIFEST = [
-  { kind: "front", part: null, file: "PREFACE.md" },
-  { kind: "chapter", part: "第一部分：第一性原理与 Harness 范式", file: "chapters/part-01-foundations/ch01-model-plus-harness.md" },
-  { kind: "chapter", part: "第一部分：第一性原理与 Harness 范式", file: "chapters/part-01-foundations/ch02-minimal-agent-loop.md" },
-  { kind: "chapter", part: "第二部分：上下文、工具、记忆与执行沙箱", file: "chapters/part-02-context-tools-execution/ch03-context-and-kv-cache.md" },
-  { kind: "chapter", part: "第二部分：上下文、工具、记忆与执行沙箱", file: "chapters/part-02-context-tools-execution/ch04-tools-aci-and-skills.md" },
-  { kind: "chapter", part: "第二部分：上下文、工具、记忆与执行沙箱", file: "chapters/part-02-context-tools-execution/ch05-memory-and-filesystem.md" },
-  { kind: "chapter", part: "第二部分：上下文、工具、记忆与执行沙箱", file: "chapters/part-02-context-tools-execution/ch06-sandbox-and-isolation.md" },
-  { kind: "chapter", part: "第三部分：编排、控制面与持久执行", file: "chapters/part-03-orchestration-runtime/ch07-multi-agent-and-worktrees.md" },
-  { kind: "chapter", part: "第三部分：编排、控制面与持久执行", file: "chapters/part-03-orchestration-runtime/ch08-control-plane-and-durability.md" },
-  { kind: "chapter", part: "第四部分：安全、信任与最小代理权", file: "chapters/part-04-security-trust/ch09-security-and-least-agency.md" },
-  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md" },
-  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch11-observability-and-economics.md" },
-  { kind: "chapter", part: "第五部分：评估、观测与生产基础设施平台", file: "chapters/part-05-eval-observability/ch12-production-platform.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch13-open-protocol-stack.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch14-case-coding-agent.md" },
-  { kind: "chapter", part: "第六部分：开放协议栈与实战案例", file: "chapters/part-06-protocols-cases/ch15-case-browser-and-enterprise.md" },
-  { kind: "appendix", part: "附录", file: "appendix/appendix-a-reference-harness.md" },
-  { kind: "appendix", part: "附录", file: "appendix/appendix-b-references.md" },
-  { kind: "appendix", part: "附录", file: "appendix/appendix-c-production-checklist.md" },
-  { kind: "appendix", part: "附录", file: "appendix/appendix-d-glossary.md" },
-];
-
-function escapeHtml(str) {
-  return str
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function readBalancedBraces(src, startIdx) {
-  if (src[startIdx] !== "{") return null;
-  let depth = 0;
-  for (let i = startIdx; i < src.length; i++) {
-    if (src[i] === "\\" && i + 1 < src.length) {
-      i++;
-      continue;
-    }
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}") {
-      depth--;
-      if (depth === 0) {
-        return { content: src.slice(startIdx + 1, i), endIdx: i + 1 };
-      }
-    }
-  }
-  return null;
-}
-
-/**
- * Renders the book's finite LaTeX math subset cleanly into semantic HTML without external JS/CDN.
- */
-function renderMath(tex) {
-  let s = tex.trim();
-  s = s.replaceAll("{,}", ",");
-  s = s.replaceAll("\\bigl(", "(").replaceAll("\\bigr)", ")");
-  s = s.replaceAll("\\{", "{").replaceAll("\\}", "}");
-  s = s.replaceAll("\\%", "%");
-
-  const convertExpr = (expr) => {
-    let out = "";
-    let i = 0;
-    while (i < expr.length) {
-      if (expr.startsWith("\\frac", i)) {
-        const num = readBalancedBraces(expr, i + 5);
-        const den = num ? readBalancedBraces(expr, num.endIdx) : null;
-        if (num && den) {
-          out += `<span class="m-frac"><span class="m-num">${convertExpr(num.content)}</span><span class="m-den">${convertExpr(den.content)}</span></span>`;
-          i = den.endIdx;
-          continue;
-        }
-      }
-      if (expr.startsWith("\\binom", i)) {
-        const top = readBalancedBraces(expr, i + 6);
-        const bot = top ? readBalancedBraces(expr, top.endIdx) : null;
-        if (top && bot) {
-          out += `<span class="m-binom"><span class="m-paren">(</span><span class="m-binom-col"><span>${convertExpr(top.content)}</span><span>${convertExpr(bot.content)}</span></span><span class="m-paren">)</span></span>`;
-          i = bot.endIdx;
-          continue;
-        }
-      }
-      if (expr.startsWith("\\text", i)) {
-        const arg = readBalancedBraces(expr, i + 5);
-        if (arg) {
-          out += `<span class="m-text">${escapeHtml(arg.content)}</span>`;
-          i = arg.endIdx;
-          continue;
-        }
-      }
-      if (expr.startsWith("\\mathbf", i)) {
-        const arg = readBalancedBraces(expr, i + 7);
-        if (arg) {
-          out += `<strong class="m-bf">${convertExpr(arg.content)}</strong>`;
-          i = arg.endIdx;
-          continue;
-        }
-      }
-      if (expr.startsWith("\\sum", i) || expr.startsWith("\\prod", i)) {
-        const isSum = expr.startsWith("\\sum", i);
-        const sym = isSum ? "∑" : "∏";
-        let j = i + (isSum ? 4 : 5);
-        let sub = "";
-        let sup = "";
-        while (j < expr.length && (expr[j] === "_" || expr[j] === "^")) {
-          const op = expr[j];
-          j++;
-          let val = "";
-          if (expr[j] === "{") {
-            const b = readBalancedBraces(expr, j);
-            if (b) {
-              val = convertExpr(b.content);
-              j = b.endIdx;
-            }
-          } else if (j < expr.length) {
-            val = escapeHtml(expr[j]);
-            j++;
-          }
-          if (op === "_") sub = val;
-          else sup = val;
-        }
-        out += `<span class="m-bigop">${sup ? `<span class="m-sup">${sup}</span>` : ""}<span class="m-sym">${sym}</span>${sub ? `<span class="m-sub">${sub}</span>` : ""}</span>`;
-        i = j;
-        continue;
-      }
-
-      const cmdMap = [
-        ["\\times", " × "],
-        ["\\approx", " ≈ "],
-        ["\\le", " ≤ "],
-        ["\\ge", " ≥ "],
-        ["\\cdot", " · "],
-        ["\\Delta", "Δ"],
-        ["\\dots", "…"],
-        ["\\in", " ∈ "],
-      ];
-      let matchedCmd = false;
-      for (const [cmd, rep] of cmdMap) {
-        if (expr.startsWith(cmd, i) && !/[A-Za-z]/.test(expr[i + cmd.length] ?? "")) {
-          out += rep;
-          i += cmd.length;
-          matchedCmd = true;
-          break;
-        }
-      }
-      if (matchedCmd) continue;
-
-      if (expr[i] === "^" || expr[i] === "_") {
-        const tag = expr[i] === "^" ? "sup" : "sub";
-        let j = i + 1;
-        let val = "";
-        if (expr[j] === "{") {
-          const b = readBalancedBraces(expr, j);
-          if (b) {
-            val = convertExpr(b.content);
-            j = b.endIdx;
-          }
-        } else if (j < expr.length) {
-          val = escapeHtml(expr[j]);
-          j++;
-        }
-        out += `<${tag}>${val}</${tag}>`;
-        i = j;
-        continue;
-      }
-
-      out += escapeHtml(expr[i]);
-      i++;
-    }
-    return out;
-  };
-
-  return convertExpr(s);
-}
-
-let svgCounter = 0;
-
-/**
- * Inlines a local SVG file and namespaces every `id="..."` / `url(#...)` / `href="#..."`
- * so all 42 SVGs coexist cleanly in one single HTML document with zero marker/gradient collisions.
- */
-function inlineSvgDiagram(mdAbsPath, relHref, altText) {
-  const svgAbs = path.resolve(path.dirname(mdAbsPath), relHref);
-  if (!existsSync(svgAbs)) {
-    throw new Error(`Missing SVG diagram referenced from ${mdAbsPath}: ${relHref}`);
-  }
-  const idx = ++svgCounter;
-  const prefix = `svg${idx}_`;
-  let raw = readFileSync(svgAbs, "utf8").trim();
-  raw = raw.replace(/^<\?xml[^>]*\?>\s*/i, "").replace(/^<!DOCTYPE[^>]*>\s*/i, "");
-
-  // Collect all IDs declared in this SVG
-  const ids = new Set();
-  for (const m of raw.matchAll(/\bid="([^"]+)"/g)) {
-    ids.add(m[1]);
-  }
-  for (const id of ids) {
-    const escId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    raw = raw
-      .replace(new RegExp(`\\bid="${escId}"`, "g"), `id="${prefix}${id}"`)
-      .replace(new RegExp(`url\\(#${escId}\\)`, "g"), `url(#${prefix}${id})`)
-      .replace(new RegExp(`(xlink:)?href="#${escId}"`, "g"), `$1href="#${prefix}${id}"`);
-  }
-
-  // Ensure responsive print-width scaling while preserving aspect ratio via viewBox
-  raw = raw.replace(/<svg\b([^>]*)>/i, (full, attrs) => {
-    let cleanedAttrs = attrs
-      .replace(/\s+width="[^"]*"/gi, "")
-      .replace(/\s+height="[^"]*"/gi, "")
-      .replace(/\s+style="[^"]*"/gi, "");
-    return `<svg${cleanedAttrs} class="diagram-svg" preserveAspectRatio="xMidYMid meet">`;
-  });
-
-  return `<figure class="diagram">${raw}<figcaption>${escapeHtml(altText)}</figcaption></figure>`;
-}
-
-const GITHUB_BASE = "https://github.com/xiaoxiath/ai-agent-engineering/blob/main/";
-
-function resolveHrefForBook(mdAbsPath, href, sectionAnchorByRelPath) {
-  if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
-  const [filePart, hashPart] = href.split("#");
-  if (!filePart) return `#${hashPart ?? ""}`;
-  const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
-  const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
-  if (sectionAnchorByRelPath.has(relToRoot)) {
-    return `#${sectionAnchorByRelPath.get(relToRoot)}`;
-  }
-  return `${GITHUB_BASE}${relToRoot}${hashPart ? `#${hashPart}` : ""}`;
-}
-
-function renderInline(rawText, mdAbsPath, sectionAnchorByRelPath) {
-  // 1. Protect inline code spans first
-  const tokens = [];
-  const stash = (html) => {
-    const key = `\uE000T${tokens.length}\uE001`;
-    tokens.push(html);
-    return key;
-  };
-
-  let text = rawText.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${escapeHtml(code)}</code>`));
-
-  // 2. Inline images (rare inside prose; standalone images handled at block level)
-  text = text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, href) => {
-    if (href.endsWith(".svg")) {
-      return stash(inlineSvgDiagram(mdAbsPath, href.trim(), alt));
-    }
-    return stash(`<img src="${escapeHtml(href.trim())}" alt="${escapeHtml(alt)}" />`);
-  });
-
-  // 3. Inline LaTeX math `$...$` (carefully excluding currency prices like `$3.00 ... $0.30`)
-  text = text.replace(/(?<!\$)\$(?!\$|\s)([^$\n]{1,140}?)(?<!\s)\$(?!\$)/g, (full, expr) => {
-    const strippedTextCmd = expr.replace(/\\text\{[^}]*\}/g, "");
-    if (/[\u4e00-\u9fff]/.test(strippedTextCmd) || /MTok|USD|\/月|\/天|美元/.test(strippedTextCmd)) {
-      return full;
-    }
-    return stash(`<span class="math-inline">${renderMath(expr)}</span>`);
-  });
-
-  // 4. Links `[label](href)`
-  text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
-    const resolved = resolveHrefForBook(mdAbsPath, href.trim(), sectionAnchorByRelPath);
-    const inner = renderInline(label, mdAbsPath, sectionAnchorByRelPath);
-    return stash(`<a href="${escapeHtml(resolved)}">${inner}</a>`);
-  });
-
-  // 4b. Auto-link bare http(s):// URLs outside already-stashed `<code>` / `<a>` spans
-  text = text.replace(
-    /(https?:\/\/[^\s<>"'`\uE000\uE001，。；、（）【】《》]+)/g,
-    (rawUrl) => {
-      let url = rawUrl;
-      let trail = "";
-      while (url.length > 0) {
-        const last = url[url.length - 1];
-        if (/[.,;:!?]/.test(last)) {
-          trail = last + trail;
-          url = url.slice(0, -1);
-        } else if (
-          last === ")" &&
-          (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)
-        ) {
-          trail = last + trail;
-          url = url.slice(0, -1);
-        } else {
-          break;
-        }
-      }
-      return `${stash(`<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`)}${trail}`;
-    }
-  );
-
-  // 5. Escape remaining plain text HTML chars
-  text = escapeHtml(text);
-
-  // 6. Bold & italic
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
-
-  // 7. Restore stashed HTML tokens (iteratively for nested links containing code)
-  let prev;
-  do {
-    prev = text;
-    text = text.replace(/\uE000T(\d+)\uE001/g, (_, idx) => tokens[Number(idx)] ?? "");
-  } while (text !== prev);
-
-  return text;
-}
-
-function splitTableRow(line) {
-  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  const cells = [];
-  let cur = "";
-  let inCode = false;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (ch === "\\" && i + 1 < trimmed.length && trimmed[i + 1] === "|") {
-      cur += "|";
-      i++;
-      continue;
-    }
-    if (ch === "`") inCode = !inCode;
-    if (ch === "|" && !inCode) {
-      cells.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  cells.push(cur.trim());
-  return cells;
-}
-
-function isTableSeparator(line) {
-  const cells = splitTableRow(line);
-  return cells.length >= 2 && cells.every((c) => /^:?-{3,}:?$/.test(c));
-}
-
-function renderMarkdown(mdText, mdAbsPath, sectionAnchorByRelPath) {
-  const lines = mdText.replace(/\r\n/g, "\n").split("\n");
-  const out = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Blank line
-    if (line.trim() === "") {
-      i++;
-      continue;
-    }
-
-    // Display math block `$$ ... $$`
-    if (line.trim().startsWith("$$")) {
-      let mathLines = [];
-      const single = /^\$\$(.+)\$\$$/.exec(line.trim());
-      if (single) {
-        out.push(`<div class="math-display">${renderMath(single[1])}</div>`);
-        i++;
-        continue;
-      }
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith("$$")) {
-        mathLines.push(lines[i]);
-        i++;
-      }
-      i++;
-      out.push(`<div class="math-display">${renderMath(mathLines.join(" "))}</div>`);
-      continue;
-    }
-
-    // Fenced code block
-    const fenceMatch = /^(`{3,})(\w*)/.exec(line.trim());
-    if (fenceMatch) {
-      const fence = fenceMatch[1];
-      const lang = fenceMatch[2] || "text";
-      const codeLines = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith(fence)) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      i++;
-      out.push(
-        `<pre class="code-block lang-${escapeHtml(lang)}"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`
-      );
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^\s*[-*_]{3,}\s*$/.test(line)) {
-      out.push("<hr />");
-      i++;
-      continue;
-    }
-
-    // Headings
-    const hMatch = /^(#{1,4})\s+(.+)$/.exec(line);
-    if (hMatch) {
-      const level = hMatch[1].length;
-      const content = renderInline(hMatch[2].trim(), mdAbsPath, sectionAnchorByRelPath);
-      out.push(`<h${level}>${content}</h${level}>`);
-      i++;
-      continue;
-    }
-
-    // Standalone SVG diagram line `![alt](path.svg)`
-    const imgMatch = /^!\[([^\]]*)\]\(([^)]+)\)\s*$/.exec(line.trim());
-    if (imgMatch && imgMatch[2].trim().endsWith(".svg")) {
-      out.push(inlineSvgDiagram(mdAbsPath, imgMatch[2].trim(), imgMatch[1]));
-      i++;
-      continue;
-    }
-
-    // GFM Table
-    if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
-      const headers = splitTableRow(line);
-      const sepCells = splitTableRow(lines[i + 1]);
-      const aligns = sepCells.map((c) => {
-        if (c.startsWith(":") && c.endsWith(":")) return "center";
-        if (c.endsWith(":")) return "right";
-        return "left";
-      });
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].trim() !== "" && lines[i].includes("|")) {
-        rows.push(splitTableRow(lines[i]));
-        i++;
-      }
-      const thead = `<thead><tr>${headers
-        .map(
-          (h, idx) =>
-            `<th style="text-align:${aligns[idx] ?? "left"}">${renderInline(h, mdAbsPath, sectionAnchorByRelPath)}</th>`
-        )
-        .join("")}</tr></thead>`;
-      const tbody = `<tbody>${rows
-        .map(
-          (r) =>
-            `<tr>${headers
-              .map(
-                (_, idx) =>
-                  `<td style="text-align:${aligns[idx] ?? "left"}">${renderInline(r[idx] ?? "", mdAbsPath, sectionAnchorByRelPath)}</td>`
-              )
-              .join("")}</tr>`
-        )
-        .join("")}</tbody>`;
-      out.push(`<div class="table-wrap"><table>${thead}${tbody}</table></div>`);
-      continue;
-    }
-
-    // Blockquote (supports nested lists & paragraphs inside callout boxes)
-    if (line.trim().startsWith(">")) {
-      const bqLines = [];
-      while (i < lines.length && lines[i].trim().startsWith(">")) {
-        bqLines.push(lines[i].replace(/^\s*>\s?/, ""));
-        i++;
-      }
-      const rawBq = bqLines.join("\n");
-      let cls = "callout";
-      if (rawBq.includes("一线手记（Keith）")) cls += " callout-keith";
-      else if (rawBq.includes("2026 生态版本快照")) cls += " callout-snapshot";
-      const innerHtml = renderMarkdown(rawBq, mdAbsPath, sectionAnchorByRelPath);
-      out.push(`<blockquote class="${cls}">${innerHtml}</blockquote>`);
-      continue;
-    }
-
-    // Unordered or ordered list (supports simple 1-level nesting & preserves `<ol start="N">`)
-    const listMatch = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(line);
-    if (listMatch) {
-      const ordered = /\d+\./.test(listMatch[2]);
-      const tag = ordered ? "ol" : "ul";
-      const startNum = ordered ? parseInt(listMatch[2], 10) : 1;
-      const baseIndent = listMatch[1].length;
-      const items = [];
-      while (i < lines.length) {
-        const cur = lines[i];
-        if (cur.trim() === "") break;
-        const m = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(cur);
-        if (m && m[1].length === baseIndent && /\d+\./.test(m[2]) === ordered) {
-          items.push({ text: m[3], subLines: [] });
-          i++;
-        } else if (items.length > 0 && /^\s{2,}/.test(cur)) {
-          items[items.length - 1].subLines.push(cur.replace(/^\s{2}/, ""));
-          i++;
-        } else {
-          break;
-        }
-      }
-      const renderedItems = items
-        .map((it) => {
-          const main = renderInline(it.text, mdAbsPath, sectionAnchorByRelPath);
-          const sub =
-            it.subLines.length > 0
-              ? renderMarkdown(it.subLines.join("\n"), mdAbsPath, sectionAnchorByRelPath)
-              : "";
-          return `<li>${main}${sub}</li>`;
-        })
-        .join("");
-      const openTag = ordered && startNum !== 1 ? `<ol start="${startNum}">` : `<${tag}>`;
-      out.push(`${openTag}${renderedItems}</${tag}>`);
-      continue;
-    }
-
-    // Reference entry `[1] ...` (render nicely as hanging-indent paragraph)
-    if (/^\[\d+\]\s+/.test(line.trim())) {
-      const refHtml = renderInline(line.trim(), mdAbsPath, sectionAnchorByRelPath);
-      out.push(`<p class="ref-item">${refHtml}</p>`);
-      i++;
-      continue;
-    }
-
-    // Plain paragraph (collect contiguous non-structural lines)
-    const paraLines = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !/^(#{1,4}\s|```|>\s?|\$\$|\s*[-*_]{3,}\s*$|!\[[^\]]*\]\([^)]+\.svg\)\s*$|\[\d+\]\s+)/.test(
-        lines[i]
-      ) &&
-      !/^(\s*)([-*]|\d+\.)\s+/.test(lines[i]) &&
-      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
-    ) {
-      paraLines.push(lines[i].trim());
-      i++;
-    }
-    if (paraLines.length > 0) {
-      out.push(`<p>${renderInline(paraLines.join(" "), mdAbsPath, sectionAnchorByRelPath)}</p>`);
-    } else {
-      i++;
-    }
-  }
-
-  return out.join("\n");
-}
+import { pathToFileURL } from "node:url";
+import {
+  createRenderContext,
+  escapeHtml,
+  GITHUB_BASE,
+  loadBookSections,
+  renderMarkdown,
+  ROOT,
+} from "./book-core.mjs";
 
 function findChromeBinary() {
   const candidates = [
@@ -568,19 +45,28 @@ function findChromeBinary() {
   return null;
 }
 
-function buildHtmlDocument() {
-  const sectionAnchorByRelPath = new Map();
-  const sections = BOOK_MANIFEST.map((item, idx) => {
-    const absPath = path.join(ROOT, item.file);
-    const md = readFileSync(absPath, "utf8");
-    const titleMatch = /^#\s+(.+)$/m.exec(md);
-    const title = titleMatch ? titleMatch[1].trim() : path.basename(item.file, ".md");
-    const anchor = `sec-${String(idx + 1).padStart(2, "0")}`;
-    sectionAnchorByRelPath.set(item.file, anchor);
-    return { ...item, absPath, md, title, anchor };
+function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } = {}) {
+  const sections = loadBookSections();
+  const sectionAnchorByRelPath = new Map(sections.map((s) => [s.file, s.anchor]));
+
+  const resolveHrefForBook = (mdAbsPath, href) => {
+    if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
+    const [filePart, hashPart] = href.split("#");
+    if (!filePart) return `#${hashPart ?? ""}`;
+    const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
+    const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
+    if (sectionAnchorByRelPath.has(relToRoot)) {
+      return `#${sectionAnchorByRelPath.get(relToRoot)}`;
+    }
+    return `${GITHUB_BASE}${relToRoot}${hashPart ? `#${hashPart}` : ""}`;
+  };
+
+  const ctx = createRenderContext({
+    preferPrintCidFonts,
+    resolveHref: resolveHrefForBook,
   });
 
-  // Build clickable TOC grouped by Part
+  // Build clickable TOC grouped by Part (with exact page numbers when supplied by Pass 1)
   const tocChunks = [];
   let lastPart = null;
   for (const sec of sections) {
@@ -588,8 +74,13 @@ function buildHtmlDocument() {
       tocChunks.push(`<div class="toc-part">${escapeHtml(sec.part)}</div>`);
       lastPart = sec.part;
     }
+    const pnum = pageNumbers?.get(sec.anchor);
+    const pnumHtml =
+      pnum !== undefined
+        ? `<span class="toc-dots" aria-hidden="true"></span><span class="toc-pnum">${pnum}</span>`
+        : "";
     tocChunks.push(
-      `<div class="toc-item toc-${sec.kind}"><a href="#${sec.anchor}">${escapeHtml(sec.title)}</a></div>`
+      `<div class="toc-item toc-${sec.kind}"><a href="#${sec.anchor}"><span class="toc-title">${escapeHtml(sec.title)}</span>${pnumHtml}</a></div>`
     );
   }
 
@@ -602,13 +93,26 @@ function buildHtmlDocument() {
       partHeader = `<div class="part-kicker">${escapeHtml(sec.part)}</div>`;
       currentPart = sec.part;
     }
-    const html = renderMarkdown(sec.md, sec.absPath, sectionAnchorByRelPath);
+    ctx.sectionPrefix = sec.slug;
+    const html = renderMarkdown(sec.md, sec.absPath, ctx);
     bodyChunks.push(
       `<section id="${sec.anchor}" class="book-section kind-${sec.kind}">${partHeader}${html}</section>`
     );
   }
 
-  return `<!DOCTYPE html>
+  // Font stack: print PDF prefers CID-embeddable CJK TrueType/OpenType (`Noto Sans CJK SC`, `STHeiti`)
+  // so Chromium/Skia embeds compact CID TrueType subsets instead of 1,300+ Type 3 bitmap/outline fonts.
+  const sansFont = preferPrintCidFonts
+    ? '"Noto Sans CJK SC", "Noto Sans SC", "STHeiti", "Heiti SC", "Microsoft YaHei", -apple-system, sans-serif'
+    : '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "STHeiti", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif';
+  const monoFont = preferPrintCidFonts
+    ? '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans CJK SC", "STHeiti", monospace'
+    : '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace';
+  const svgSansFont = preferPrintCidFonts
+    ? "Noto Sans CJK SC, Noto Sans SC, STHeiti, Heiti SC, Microsoft YaHei, sans-serif"
+    : "PingFang SC, Noto Sans CJK SC, STHeiti, sans-serif";
+
+  const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -620,19 +124,19 @@ function buildHtmlDocument() {
     margin: 20mm 15mm 20mm 15mm;
     @top-left {
       content: "AI Agent 工程（第 2 版 / 2026）";
-      font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-family: ${sansFont};
       font-size: 7.8pt;
       color: #64748b;
     }
     @top-right {
       content: "Keith 著";
-      font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-family: ${sansFont};
       font-size: 7.8pt;
       color: #64748b;
     }
     @bottom-center {
       content: "— " counter(page) " —";
-      font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      font-family: ${sansFont};
       font-size: 8.2pt;
       color: #475569;
     }
@@ -649,7 +153,7 @@ function buildHtmlDocument() {
     padding: 0;
     background: #ffffff;
     color: #111827;
-    font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: ${sansFont};
     font-size: 10pt;
     line-height: 1.66;
     -webkit-print-color-adjust: exact;
@@ -741,15 +245,14 @@ function buildHtmlDocument() {
     color: #38bdf8;
     margin: 0 0 9px 0;
   }
-  .cover h1 {
+  .cover-title {
     font-size: 42pt;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.1;
     margin: 0 0 11px 0;
     letter-spacing: -0.015em;
     color: #ffffff;
-    border: none;
-    padding: 0;
+    -webkit-text-stroke: 0.6px #ffffff;
   }
   .cover-sub {
     font-size: 15pt;
@@ -808,7 +311,7 @@ function buildHtmlDocument() {
     margin-bottom: 4px;
   }
   .cover-metric-num .unit {
-    font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-family: ${sansFont};
     font-size: 9pt;
     font-weight: 500;
     color: #38bdf8;
@@ -844,33 +347,55 @@ function buildHtmlDocument() {
     color: #64748b;
   }
 
-  /* Table of Contents */
+  /* Table of Contents (with dotted leaders & exact page numbers) */
   .toc-page {
     page-break-after: always;
     break-after: page;
-    padding: 4mm 0;
+    padding: 3mm 0;
   }
-  .toc-page h2 {
+  .toc-page h1 {
     font-size: 18pt;
-    margin: 0 0 14px 0;
+    margin: 0 0 12px 0;
     padding-bottom: 8px;
     border-bottom: 2px solid #0f172a;
+    color: #0f172a;
   }
   .toc-part {
-    font-size: 10pt;
+    font-size: 9.8pt;
     font-weight: 700;
     color: #1e3a8a;
-    margin: 14px 0 4px 0;
+    margin: 12px 0 3px 0;
     letter-spacing: 0.02em;
   }
   .toc-item {
-    font-size: 9.6pt;
-    line-height: 1.55;
+    font-size: 9.4pt;
+    line-height: 1.56;
     padding-left: 12px;
   }
-  .toc-item.toc-front { padding-left: 0; font-weight: 600; margin-bottom: 6px; }
-  .toc-item a { color: #1f2937; text-decoration: none; }
-  .toc-item a:hover { text-decoration: underline; }
+  .toc-item.toc-front { padding-left: 0; font-weight: 600; margin-bottom: 4px; }
+  .toc-item a {
+    color: #1f2937;
+    text-decoration: none;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .toc-item a:hover { color: #1d4ed8; }
+  .toc-title { flex: 0 1 auto; }
+  .toc-dots {
+    flex: 1 1 auto;
+    border-bottom: 1px dotted #cbd5e1;
+    transform: translateY(-3px);
+    min-width: 14px;
+  }
+  .toc-pnum {
+    flex: 0 0 auto;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 8.6pt;
+    color: #475569;
+    min-width: 24px;
+    text-align: right;
+  }
 
   /* Sections & Typography */
   .book-section {
@@ -922,7 +447,7 @@ function buildHtmlDocument() {
   li { margin: 3px 0; orphans: 3; widows: 3; }
   hr { border: none; border-top: 1px solid #cbd5e1; margin: 16px 0; }
   code {
-    font-family: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+    font-family: ${monoFont};
     font-size: 8.4pt;
     background: #f1f5f9;
     color: #0f172a;
@@ -933,16 +458,16 @@ function buildHtmlDocument() {
   pre.code-block {
     background: #f8fafc;
     border: 1px solid #cbd5e1;
-    border-left: 3px solid #334155;
+    border-left: 3px solid #2563eb;
     border-radius: 5px;
     padding: 9px 11px;
     margin: 10px 0 12px 0;
     overflow-x: hidden;
     white-space: pre-wrap;
     word-break: break-word;
-    font-family: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
-    font-size: 8.1pt;
-    line-height: 1.45;
+    font-family: ${monoFont};
+    font-size: 7.75pt;
+    line-height: 1.46;
     color: #0f172a;
     break-inside: avoid;
   }
@@ -952,6 +477,14 @@ function buildHtmlDocument() {
     font-size: inherit;
     border-radius: 0;
   }
+  /* Crisp print-friendly syntax highlighting */
+  .tok-kw   { color: #1d4ed8; font-weight: 600; }
+  .tok-str  { color: #0f766e; }
+  .tok-com  { color: #64748b; font-style: italic; }
+  .tok-num  { color: #b45309; }
+  .tok-lit  { color: #be123c; font-weight: 600; }
+  .tok-type { color: #6d28d9; }
+  .tok-prop { color: #0369a1; }
 
   /* Callouts */
   blockquote.callout {
@@ -1058,7 +591,7 @@ function buildHtmlDocument() {
     font-size: 11pt;
     break-inside: avoid;
   }
-  .m-text { font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 0.92em; }
+  .m-text { font-family: ${sansFont}; font-size: 0.92em; }
   .m-frac {
     display: inline-flex;
     flex-direction: column;
@@ -1119,7 +652,7 @@ function buildHtmlDocument() {
 
         <div class="cover-hero">
           <p class="cover-en-kicker">AI Agent Engineering</p>
-          <h1>AI Agent 工程</h1>
+          <div class="cover-title">AI Agent 工程</div>
           <p class="cover-sub">从 Model + Harness 到生产级控制面</p>
           <div class="cover-formula">
             Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
@@ -1140,15 +673,15 @@ function buildHtmlDocument() {
             <path d="M616 368 L638 368 L638 346" />
           </g>
           <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">03 · CONTROL PLANE</text>
-          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议</text>
+          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议</text>
 
           <!-- Middle Deterministic Harness Ring -->
           <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />
           <text x="40" y="82" fill="#93C5FD" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.8">02 · DETERMINISTIC HARNESS</text>
-          <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.5">确定性循环与边界外壳</text>
+          <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">确定性循环与边界外壳</text>
 
           <!-- Left & Right Harness Pillars -->
-          <g font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="11">
+          <g font-family="${svgSansFont}" font-size="11">
             <rect x="40" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
             <text x="53" y="119" fill="#F1F5F9" font-weight="600">上下文 &amp; KV Cache</text>
             <text x="53" y="133" fill="#94A3B8" font-size="9.2">稳定前缀 · 两级压缩</text>
@@ -1159,7 +692,7 @@ function buildHtmlDocument() {
 
             <rect x="40" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
             <text x="53" y="221" fill="#F1F5F9" font-weight="600">文件优先记忆</text>
-            <text x="53" y="235" fill="#94A3B8" font-size="9.2">混合检索 · 时序图谱</text>
+            <text x="53" y="235" fill="#94A3B8" font-size="9.2">混合检索 · ACL 隔离</text>
 
             <rect x="434" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
             <text x="447" y="119" fill="#F1F5F9" font-weight="600">沙箱 &amp; Worktree</text>
@@ -1192,7 +725,7 @@ function buildHtmlDocument() {
             <circle cx="385" cy="207" r="2.2" />
           </g>
 
-          <!-- Inner Model Core (Geometric Concentric Precision Emblem — text comfortably inside hexagon) -->
+          <!-- Inner Model Core -->
           <circle cx="320" cy="172" r="74" fill="#0B1324" stroke="#38BDF8" stroke-width="1.5" />
           <circle cx="320" cy="172" r="63" fill="none" stroke="#1E3A8A" stroke-width="1" stroke-dasharray="4 4" />
           <polygon points="320,118 367,145 367,199 320,226 273,199 273,145" fill="#13264A" stroke="#38BDF8" stroke-width="1.25" />
@@ -1200,11 +733,11 @@ function buildHtmlDocument() {
           <circle cx="367" cy="199" r="3" fill="#38BDF8" />
           <circle cx="273" cy="199" r="3" fill="#38BDF8" />
           <text x="320" y="166" text-anchor="middle" fill="#FFFFFF" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">01 · MODEL</text>
-          <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="10.8">概率推理内核</text>
+          <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="${svgSansFont}" font-size="10.8">概率推理内核</text>
 
           <!-- Bottom invariant caption inside Harness -->
           <line x1="40" y1="264" x2="600" y2="264" stroke="#1D3357" stroke-width="1" />
-          <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="PingFang SC, Noto Sans CJK SC, sans-serif" font-size="11" letter-spacing="0.8">把概率模型的不确定性，关进确定性软件工程的笼子</text>
+          <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="${svgSansFont}" font-size="11" letter-spacing="0.8">把概率模型的不确定性，关进确定性软件工程的笼子</text>
 
           <!-- Control Plane Protocol Satellites (aligned flush to x=22..618) -->
           <g font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2">
@@ -1236,8 +769,8 @@ function buildHtmlDocument() {
             <div class="cover-metric-label">6 大部分 · 4 篇附录<br />全栈工程与生产平台</div>
           </div>
           <div class="cover-metric">
-            <div class="cover-metric-num">46<span class="unit">测试</span></div>
-            <div class="cover-metric-label">12,000+ 行零依赖 TS<br />4 套端到端可运行实战</div>
+            <div class="cover-metric-num">48<span class="unit">测试</span></div>
+            <div class="cover-metric-label">15,000+ 行零依赖 TS<br />4 套实战 + Live 接入</div>
           </div>
           <div class="cover-metric">
             <div class="cover-metric-num">42<span class="unit">矢量图</span></div>
@@ -1264,7 +797,7 @@ function buildHtmlDocument() {
   </section>
 
   <section class="toc-page">
-    <h2>目录</h2>
+    <h1>目录</h1>
     ${tocChunks.join("\n    ")}
   </section>
 
@@ -1273,6 +806,182 @@ function buildHtmlDocument() {
 </body>
 </html>
 `;
+  return { html, sections, svgCount: ctx.svgCounter };
+}
+
+/**
+ * Prints an HTML file to PDF via Chromium DevTools Protocol (`Page.printToPDF`)
+ * so the resulting PDF carries real hierarchical sidebar bookmarks (`/Outlines`)
+ * and tagged structure (`generateTaggedPDF: true`) with zero external npm dependencies.
+ */
+async function printPdfWithOutline(chromeBin, htmlAbsPath, pdfAbsPath) {
+  const profileDir = mkdtempSync(path.join(os.tmpdir(), "book-chrome-cdp-"));
+  const proc = spawn(
+    chromeBin,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profileDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  );
+
+  let ws = null;
+  try {
+    const browserWsUrl = await new Promise((resolve, reject) => {
+      let stderrBuf = "";
+      const timer = setTimeout(
+        () => reject(new Error(`Chrome CDP startup timeout:\n${stderrBuf.slice(-500)}`)),
+        20000
+      );
+      proc.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Chrome exited early (${code}):\n${stderrBuf.slice(-500)}`));
+      });
+      proc.stderr.on("data", (chunk) => {
+        stderrBuf += chunk.toString("utf8");
+        const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      });
+    });
+
+    const port = new URL(browserWsUrl).port;
+    const targetsRes = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targets = await targetsRes.json();
+    const pageTarget = targets.find((t) => t.type === "page");
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error("Could not locate Chrome CDP page target");
+    }
+
+    ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = (ev) => reject(new Error(`CDP WebSocket error: ${ev.type}`));
+    });
+
+    let msgId = 0;
+    const pending = new Map();
+    const listeners = [];
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        for (const fn of listeners) fn(msg);
+      }
+    };
+
+    const cdp = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = ++msgId;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    await cdp("Page.enable");
+    const loaded = new Promise((resolve) => {
+      listeners.push((m) => {
+        if (m.method === "Page.loadEventFired") resolve();
+      });
+    });
+    await cdp("Page.navigate", { url: pathToFileURL(htmlAbsPath).href });
+    await loaded;
+    await cdp("Emulation.setEmulatedMedia", { media: "print" });
+
+    // Wait for fonts to settle before printing
+    await cdp("Runtime.evaluate", {
+      expression: "document.fonts ? document.fonts.ready : Promise.resolve()",
+      awaitPromise: true,
+    });
+
+    const result = await cdp("Page.printToPDF", {
+      printBackground: true,
+      preferCSSPageSize: true,
+      generateDocumentOutline: true,
+      generateTaggedPDF: true,
+    });
+    writeFileSync(pdfAbsPath, Buffer.from(result.data, "base64"));
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      // ignore close error
+    }
+    if (proc.exitCode === null && proc.signalCode === null) {
+      await new Promise((resolve) => {
+        const forceTimer = setTimeout(() => {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          resolve();
+        }, 3000);
+        proc.once("exit", () => {
+          clearTimeout(forceTimer);
+          resolve();
+        });
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+          clearTimeout(forceTimer);
+          resolve();
+        }
+      });
+    }
+    try {
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // best-effort temp cleanup
+    }
+  }
+}
+
+/**
+ * Extracts exact 1-based start page numbers for every book section using `pdftotext`
+ * so Page 2 Table of Contents can display accurate right-aligned printed page numbers.
+ */
+function extractSectionPageNumbers(pdfAbsPath, sections) {
+  let rawText;
+  try {
+    rawText = execFileSync("pdftotext", [pdfAbsPath, "-"], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+
+  const pages = rawText.split("\x0c");
+  if (pages.length > 0 && pages[pages.length - 1] === "") pages.pop();
+
+  const normalize = (s) => s.replace(/\s+/g, "").toLowerCase();
+  const pageMap = new Map();
+  let searchFromIdx = 2; // 0-based page index 2 = printed Page 3 (after Cover & TOC)
+
+  for (const sec of sections) {
+    const needle = normalize(sec.title).slice(0, 16);
+    for (let p = searchFromIdx; p < pages.length; p++) {
+      // Check top portion of each page (skip running header line by checking first 280 chars)
+      const head = normalize(pages[p].slice(0, 320));
+      if (head.includes(needle)) {
+        pageMap.set(sec.anchor, p + 1);
+        searchFromIdx = p + 1;
+        break;
+      }
+    }
+  }
+  return pageMap.size === sections.length ? { pageMap, totalPages: pages.length } : null;
 }
 
 // Parse CLI args
@@ -1285,35 +994,49 @@ mkdirSync(outDir, { recursive: true });
 const htmlPath = path.join(outDir, "ai-agent-engineering-v2.html");
 const pdfPath = path.join(outDir, "ai-agent-engineering-v2.pdf");
 
-const html = buildHtmlDocument();
-writeFileSync(htmlPath, html, "utf8");
-const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
-console.log(`Built standalone HTML (${svgCounter} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`);
+const chromeBin = htmlOnly ? null : findChromeBinary();
 
-if (htmlOnly) {
-  process.exit(0);
+if (htmlOnly || !chromeBin) {
+  const { html, svgCount } = buildHtmlDocument({ preferPrintCidFonts: false });
+  writeFileSync(htmlPath, html, "utf8");
+  const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
+  console.log(`Built standalone HTML (${svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`);
+  if (!htmlOnly && !chromeBin) {
+    console.warn("Chrome/Chromium binary not found; skipped PDF export. Set CHROME_PATH to build PDF.");
+  }
+} else {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "book-pdf-pass-"));
+  const pass1HtmlPath = path.join(tmpDir, "pass1.html");
+  const pass1PdfPath = path.join(tmpDir, "pass1.pdf");
+  const pass2HtmlPath = path.join(tmpDir, "pass2.html");
+
+  try {
+    // Pass 1: Print with CID CJK fonts to measure exact printed page number of every chapter
+    const pass1 = buildHtmlDocument({ preferPrintCidFonts: true });
+    writeFileSync(pass1HtmlPath, pass1.html, "utf8");
+    await printPdfWithOutline(chromeBin, pass1HtmlPath, pass1PdfPath);
+
+    const extracted = extractSectionPageNumbers(pass1PdfPath, pass1.sections);
+    const pageNumbers = extracted?.pageMap ?? null;
+
+    // Pass 2: Build final PDF (CID TrueType fonts + exact TOC page numbers + /Outlines bookmarks)
+    const finalPdfDoc = buildHtmlDocument({ pageNumbers, preferPrintCidFonts: true });
+    writeFileSync(pass2HtmlPath, finalPdfDoc.html, "utf8");
+    await printPdfWithOutline(chromeBin, pass2HtmlPath, pdfPath);
+
+    // Also write the standalone screen-friendly offline HTML (with TOC page numbers included!)
+    const finalHtmlDoc = buildHtmlDocument({ pageNumbers, preferPrintCidFonts: false });
+    writeFileSync(htmlPath, finalHtmlDoc.html, "utf8");
+
+    const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
+    const pdfMb = (statSync(pdfPath).size / (1024 * 1024)).toFixed(2);
+    console.log(
+      `Built standalone HTML (${finalHtmlDoc.svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`
+    );
+    console.log(
+      `Built vector PDF (${extracted ? `${extracted.totalPages} pages, exact TOC page numbers + /Outlines bookmarks` : "/Outlines bookmarks"}): ${pdfPath} (${pdfMb} MB)`
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
-
-const chrome = findChromeBinary();
-if (!chrome) {
-  console.warn(
-    "Chrome/Chromium binary not found; skipped PDF export. Set CHROME_PATH or print the HTML file in any browser."
-  );
-  process.exit(0);
-}
-
-execFileSync(
-  chrome,
-  [
-    "--headless=new",
-    "--disable-gpu",
-    "--no-sandbox",
-    "--no-pdf-header-footer",
-    `--print-to-pdf=${pdfPath}`,
-    pathToFileURL(htmlPath).href,
-  ],
-  { stdio: "inherit" }
-);
-
-const pdfMb = (statSync(pdfPath).size / (1024 * 1024)).toFixed(2);
-console.log(`Built vector PDF: ${pdfPath} (${pdfMb} MB)`);

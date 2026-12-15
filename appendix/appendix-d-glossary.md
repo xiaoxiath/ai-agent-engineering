@@ -42,3 +42,4 @@
 | **Trajectory** | 执行轨迹 | Agent 从收到任务到结束期间产生的可观测的消息序列、工具调用、环境观测与状态迁移记录。 |
 | **Benchmark Gaming / Reward Hacking** | 评测作弊 / 奖励黑客 | Agent 绕过任务本意，通过偷看 Git 历史、修改测试脚本或利用隔离缺陷骗取评测通过的行为。 |
 | **OTel GenAI SemConv** | OpenTelemetry GenAI 语义规范 | CNCF 制定的厂商中立 LLM/Agent 遥测属性与指标命名规范（`gen_ai.*` 命名空间）。 |
+| **ACL / ReBAC (Pre-filter)** | 文档级权限过滤 / 关系型访问控制 | 企业检索与记忆系统的防越权底线：在向量/BM25 召回阶段强制执行检索前权限过滤（Pre-filter），并结合 Zanzibar/ReBAC 关系鉴权或运行时委派身份（OBO）确保高敏文档不被召回给无权用户。 |

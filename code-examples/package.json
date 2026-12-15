@@ -15,6 +15,7 @@
     "demo:coding": "npm run build && node dist/src/examples/coding-agent-demo.js",
     "demo:enterprise": "npm run build && node dist/src/examples/enterprise-agent-demo.js",
     "demo:mcp-lab": "npm run build && node dist/src/examples/local-hygiene-mcp-demo.js",
+    "demo:live": "npm run build && node dist/src/examples/live-agent-demo.js",
     "mcp:server": "npm run build && node dist/src/examples/mcp-server-cli.js",
     "clean": "rm -rf dist"
   },

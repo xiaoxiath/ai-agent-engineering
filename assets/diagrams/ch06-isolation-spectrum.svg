@@ -77,10 +77,10 @@
 <text x="800.0" y="353.5" text-anchor="start" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.9" font-weight="400" fill="#334155">通用代码执行首选强隔离</text>
 <path d="M 342.0 294.0 L 408.0 294.0" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arr-blue)" />
 <rect x="342.0" y="257.6" width="66.0" height="20.8" rx="10.4" fill="#FFFFFF" stroke="#2563EB" stroke-width="1" />
-<text x="375.0" y="271.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.8" font-weight="600" fill="#0F172A">拦 syscall</text>
+<text x="375.0" y="271.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#0F172A">拦 syscall</text>
 <path d="M 712.0 294.0 L 778.0 294.0" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arr-emerald)" />
 <rect x="716.0" y="257.6" width="58.0" height="20.8" rx="10.4" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
-<text x="745.0" y="271.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.8" font-weight="600" fill="#0F172A">独立内核</text>
+<text x="745.0" y="271.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#0F172A">独立内核</text>
 <rect x="28" y="472" width="1064" height="158" rx="12" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.5" stroke-dasharray="6,4" />
 <rect x="28" y="472" width="1064" height="32" rx="12" fill="#EDE9FE" />
 <rect x="28" y="492" width="1064" height="12" fill="#EDE9FE" />

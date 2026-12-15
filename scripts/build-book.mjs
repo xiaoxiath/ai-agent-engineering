@@ -284,6 +284,31 @@ function renderInline(rawText, mdAbsPath, sectionAnchorByRelPath) {
     return stash(`<a href="${escapeHtml(resolved)}">${inner}</a>`);
   });
 
+  // 4b. Auto-link bare http(s):// URLs outside already-stashed `<code>` / `<a>` spans
+  text = text.replace(
+    /(https?:\/\/[^\s<>"'`\uE000\uE001，。；、（）【】《》]+)/g,
+    (rawUrl) => {
+      let url = rawUrl;
+      let trail = "";
+      while (url.length > 0) {
+        const last = url[url.length - 1];
+        if (/[.,;:!?]/.test(last)) {
+          trail = last + trail;
+          url = url.slice(0, -1);
+        } else if (
+          last === ")" &&
+          (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)
+        ) {
+          trail = last + trail;
+          url = url.slice(0, -1);
+        } else {
+          break;
+        }
+      }
+      return `${stash(`<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`)}${trail}`;
+    }
+  );
+
   // 5. Escape remaining plain text HTML chars
   text = escapeHtml(text);
 
@@ -458,11 +483,12 @@ function renderMarkdown(mdText, mdAbsPath, sectionAnchorByRelPath) {
       continue;
     }
 
-    // Unordered or ordered list (supports simple 1-level nesting)
+    // Unordered or ordered list (supports simple 1-level nesting & preserves `<ol start="N">`)
     const listMatch = /^(\s*)([-*]|\d+\.)\s+(.+)$/.exec(line);
     if (listMatch) {
       const ordered = /\d+\./.test(listMatch[2]);
       const tag = ordered ? "ol" : "ul";
+      const startNum = ordered ? parseInt(listMatch[2], 10) : 1;
       const baseIndent = listMatch[1].length;
       const items = [];
       while (i < lines.length) {
@@ -489,7 +515,8 @@ function renderMarkdown(mdText, mdAbsPath, sectionAnchorByRelPath) {
           return `<li>${main}${sub}</li>`;
         })
         .join("");
-      out.push(`<${tag}>${renderedItems}</${tag}>`);
+      const openTag = ordered && startNum !== 1 ? `<ol start="${startNum}">` : `<${tag}>`;
+      out.push(`${openTag}${renderedItems}</${tag}>`);
       continue;
     }
 
@@ -590,7 +617,7 @@ function buildHtmlDocument() {
 <style>
   @page {
     size: A4;
-    margin: 22mm 17mm 22mm 17mm;
+    margin: 20mm 15mm 20mm 15mm;
     @top-left {
       content: "AI Agent 工程（第 2 版 / 2026）";
       font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
@@ -778,10 +805,10 @@ function buildHtmlDocument() {
     color: #334155;
     break-after: avoid;
   }
-  p { margin: 0 0 9px 0; text-align: justify; }
+  p { margin: 0 0 8.5px 0; text-align: justify; orphans: 3; widows: 3; }
   a { color: #1d4ed8; text-decoration: none; word-break: break-word; }
   ul, ol { margin: 4px 0 10px 0; padding-left: 20px; }
-  li { margin: 3px 0; }
+  li { margin: 3px 0; orphans: 3; widows: 3; }
   hr { border: none; border-top: 1px solid #cbd5e1; margin: 16px 0; }
   code {
     font-family: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
@@ -869,8 +896,8 @@ function buildHtmlDocument() {
 
   /* Inline Vector SVG Diagrams */
   figure.diagram {
-    margin: 14px 0 16px 0;
-    padding: 8px;
+    margin: 12px 0 14px 0;
+    padding: 4px;
     border: 1px solid #e2e8f0;
     border-radius: 6px;
     background: #ffffff;
@@ -899,6 +926,9 @@ function buildHtmlDocument() {
     text-indent: -24px;
     margin: 0 0 5px 0;
     text-align: left;
+    break-inside: avoid;
+    orphans: 2;
+    widows: 2;
   }
 
   /* Offline HTML Math */
@@ -948,9 +978,9 @@ function buildHtmlDocument() {
     <div class="cover-mid">
       <ul class="cover-highlights">
         <li><strong>6 大部分 · 15 章 · 4 篇附录</strong>Model + Harness + Control Plane 全栈工程与生产基础设施平台</li>
-        <li><strong>12,000+ 行零依赖参考代码</strong>36 项自动化测试 · 29 段逐字源码摘录 · 3 套端到端实战</li>
-        <li><strong>42 张定制矢量架构图</strong>WCAG AA+ 高对比度可读性校验</li>
-        <li><strong>131 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
+        <li><strong>12,000+ 行零依赖参考代码</strong>46 项自动化测试 · 逐字源码摘录校验 · 4 套可运行端到端实战</li>
+        <li><strong>42 张定制矢量架构图</strong>矢量内嵌 · 自动化 XML 与可读性字号校验</li>
+        <li><strong>144 篇一手权威出处</strong>论文、协议规范与开源源码 1:1 溯源校验</li>
       </ul>
     </div>
     <div class="cover-footer">

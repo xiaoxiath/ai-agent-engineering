@@ -33,13 +33,14 @@ jobs:
         working-directory: code-examples
         run: npm run typecheck
 
-      - name: Run full unit & integration test suite (36 tests)
+      - name: Run full unit & integration test suite (46 tests)
         working-directory: code-examples
         run: npm test
 
-      - name: Run end-to-end demos (Coding, Enterprise, Zero-Mock MCP Lab)
+      - name: Run end-to-end demos (Minimal, Coding, Enterprise, Zero-Mock MCP Lab)
         working-directory: code-examples
         run: |
+          npm run demo:minimal
           npm run demo:coding
           npm run demo:enterprise
           npm run demo:mcp-lab

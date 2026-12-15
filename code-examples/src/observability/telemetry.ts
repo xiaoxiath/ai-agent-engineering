@@ -37,6 +37,7 @@ export class GenAiTelemetryCollector {
   private readonly providerName: string;
   private readonly activeRoots = new Map<string, GenAiSpan>();
   private readonly inflightTools = new Map<string, GenAiSpan>();
+  private readonly inflightChats = new Map<string, { readonly startTimeMs: number; readonly channel?: string }>();
 
   constructor(opts: { readonly providerName: string; readonly captureContent?: boolean }) {
     this.providerName = opts.providerName;
@@ -73,9 +74,54 @@ export class GenAiTelemetryCollector {
         break;
       }
 
+      case "model_call_started": {
+        this.inflightChats.set(`${event.sessionId}::${event.step}`, {
+          startTimeMs: event.timestamp,
+          channel: event.channel,
+        });
+        break;
+      }
+
+      case "model_call_failed": {
+        const root = this.activeRoots.get(event.sessionId);
+        if (!root) return;
+        const chatKey = `${event.sessionId}::${event.step}`;
+        const inflight = this.inflightChats.get(chatKey);
+        this.inflightChats.delete(chatKey);
+        const startTimeMs = inflight?.startTimeMs ?? Math.max(0, event.timestamp - event.durationMs);
+        const attrs: Record<string, TelemetryAttributeValue> = {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": this.providerName,
+          "gen_ai.request.model": event.model,
+          "agent.step": event.step,
+          "agent.chat.duration_ms": event.durationMs,
+          "error.type": event.errorCode,
+        };
+        const channel = event.channel ?? inflight?.channel;
+        if (channel) attrs["agent.channel"] = channel;
+        if (event.statusCode !== undefined) attrs["http.response.status_code"] = event.statusCode;
+        this.spans.push({
+          traceId: root.traceId,
+          spanId: hexId(8),
+          parentSpanId: root.spanId,
+          name: `chat ${event.model}`,
+          startTimeMs,
+          endTimeMs: event.timestamp,
+          status: "error",
+          attributes: attrs,
+        });
+        break;
+      }
+
       case "model_responded": {
         const root = this.activeRoots.get(event.sessionId);
         if (!root) return;
+        const chatKey = `${event.sessionId}::${event.step}`;
+        const inflight = this.inflightChats.get(chatKey);
+        this.inflightChats.delete(chatKey);
+        const durationMs =
+          event.durationMs ?? (inflight ? Math.max(0, event.timestamp - inflight.startTimeMs) : 0);
+        const startTimeMs = inflight?.startTimeMs ?? Math.max(0, event.timestamp - durationMs);
         const attrs: Record<string, TelemetryAttributeValue> = {
           "gen_ai.operation.name": "chat",
           "gen_ai.provider.name": this.providerName,
@@ -84,7 +130,10 @@ export class GenAiTelemetryCollector {
           "gen_ai.usage.output_tokens": event.usage.outputTokens,
           "gen_ai.response.finish_reasons": [event.finishReason],
           "agent.step": event.step,
+          "agent.chat.duration_ms": durationMs,
         };
+        const channel = event.channel ?? inflight?.channel;
+        if (channel) attrs["agent.channel"] = channel;
         if (event.usage.cacheReadTokens !== undefined) {
           attrs["gen_ai.usage.cache_read.input_tokens"] = event.usage.cacheReadTokens;
         }
@@ -99,9 +148,9 @@ export class GenAiTelemetryCollector {
           spanId: hexId(8),
           parentSpanId: root.spanId,
           name: `chat ${event.model}`,
-          startTimeMs: event.timestamp,
+          startTimeMs,
           endTimeMs: event.timestamp,
-          status: event.finishReason === "error" ? "error" : "ok",
+          status: event.finishReason === "error" || event.finishReason === "content_filter" ? "error" : "ok",
           attributes: attrs,
         });
         break;

@@ -24,7 +24,7 @@
 
 对于 3–50 人的中小团队和创业公司，省钱、少折腾、防死循环刷爆信用卡，往往比“千级并发多活”重要得多。把账算到**每成功完成一个任务的有效总成本（Cost per Successful Task）**上，在缓存长期失守的团队里，真正能省下大头的只有四个杠杆（工程经验）：
 
-1. **守住 Prompt Cache（零副作用省大头）**：别用轮询把多轮会话打散到不同上游账号，别在系统提示里塞动态时间戳，也别在单条多轮会话中途反复横跳切换模型。套用第 3 章的 20 轮算例，仅守住缓存粘滞就能把输入费用压低近 **6.8 倍**，且不损失任何模型智力。
+1. **守住 Prompt Cache（零副作用省大头）**：别用轮询把多轮会话打散到不同上游账号，别在系统提示里塞动态时间戳，也别在单条多轮会话中途反复横跳切换模型。套用第 3 章的 20 轮算例，仅守住缓存粘滞就能避免双池轮询白多花约 **44%**（`1.44×`），极端池数轮询每轮击穿重写更会飙升至 **6.8 倍**，且守住缓存不损失任何模型智力。
 2. **按“任务边界”而非“轮次中途”做模型分层**：主循环与疑难根因排查用旗舰模型；只读代码检索 Subagent、日志摘要、单测补全、夜间批量回归评测在**任务或子会话边界**切到高性价比快模型，异步离线批量任务走厂商 **Batch API（通常直降 50%）**。
 3. **用轻量单机网关管住多 Key、授权端点与预算上限**：中小团队不必一上来就搭 Redis + 集群网关——一台几十元每月的云主机跑单机 Go 网关（如开源的 **`yetone/magpie`** [1] 或单实例 **`New API`** [2]），把官方企业 API Key、正规团队/企业计划与云厂商授权端点池化管理，配齐成员虚拟 Key 月度硬限额与同协议族 Failover，半天即可上线（注意：个人消费级订阅仅限本人设备自用，不应共享给多人团队）。
 4. **云端沙箱“回合末即关机”，消灭空闲 VM 账单**：初期不必追求毫秒级复杂热池，只要把依赖预装进基础镜像，并在每轮交权等人类回复前自动落盘检查点、立刻释放虚拟机，就能把云端空转成本压到趋近于零。
@@ -51,8 +51,8 @@
 
 | 被丢弃或改写的协议字段 | 强转 Chat Completions 后的真实后果 | 事故分档 |
 |---|---|---|
-| Anthropic `thinking` / `redacted_thinking` 块与 `signature` [3] | 续接中的工具循环里，最后一条 assistant 消息缺少 `thinking` 块，或签名/块顺序被改动，都会直接报 `400`；更早的历史轮次整段漏传虽被接受，但会丢失前置推理链 | **硬故障 / 静默降智** |
-| Gemini `thoughtSignature`（含带签名的空文本 Part）[4] | 缺失字段直接返回 `400 missing a thought_signature`，合并 Part 或重排调用即破坏续接 | **硬故障** |
+| Anthropic `thinking` / `redacted_thinking` 块与 `signature` [3] | 续接中的工具循环里，最后一条 assistant 消息缺少 `thinking` 块，或签名/块顺序被改动，都会直接报 `400`；更早的历史轮次是否需要保留随 Claude 模型代际有所差异，整段漏传轻则丢失前置推理链、重则影响多轮一致性 | **硬故障 / 静默降智** |
+| Gemini `thoughtSignature`（含带签名的空文本 Part）[4] | 依具体模型与 API 路径（如 Gemini 3 函数调用多轮续接与 Interactions API）严格度不同：必传路径一旦缺失会直接返回 `400`，合并 Part 或重排调用即破坏推理续接 | **硬故障 / 断链** |
 | OpenAI Responses `reasoning.encrypted_content` 与 `previous_response_id` [5] | 无状态（`store=false` / ZDR）多轮推理链断裂；加密内容绑定具体 Project/Azure 实例，跨实例轮询解密失败 | **硬故障 / 断链** |
 | Anthropic `cache_control` 断点、1h TTL 与 `anthropic-beta` 请求头 [6][7] | 网关按白名单丢弃头或剥离断点，命中率归零、长上下文或新特性无报错静默失效 | **静默涨价 / 特性丢失** |
 
@@ -63,7 +63,7 @@
 
 ### 2. 缓存亲和与推理亲和路由：为什么轮询等于主动加价
 
-主流云厂商的 Prompt Cache 严格绑定账号/组织（及部署区域），OpenAI 还会按前缀哈希路由到具体后端机器槽位 [6][9]。当 N 路轮询把同一条 20 轮 Agent 会话随机打到 N 个上游部署上时，每轮命中上次缓存的概率跌至约 `1/N`，且每个部署都要各自付一次 `1.25×` 缓存写入费。套用第 3 章的 20 轮模型算例，粘滞路由仅消耗 **75,500** 计费单位，而每轮击穿并重写会飙升至 **512,500** 单位（**相差 6.8 倍**）。更关键的一条反直觉红利：Anthropic 的每分钟输入 Token 限流（ITPM）**不计缓存命中的输入 Token** [10]——做好缓存亲和不仅省钱，还等于**免费扩大了上游限流配额**。
+主流云厂商的 Prompt Cache 严格绑定账号/组织（及部署区域），OpenAI 还会按前缀哈希路由到具体后端机器槽位 [6][9]。当 $N$ 路轮询把同一条 20 轮 Agent 会话打散到 $N$ 个独立缓存域上时，每轮命中上次缓存的概率显著滑落，且每个部署都要各自付一次 `1.25×` 缓存写入费。套用第 3 章的 20 轮算例：单池粘滞仅消耗 **75,500** 计费单位；即便只是最常见的 **2 池交替轮询**（在 5 分钟 TTL 内两池各热起一次，但每轮增量仍需冷读），也会涨到 **108,850** 单位（**1.44×**）；而在大号池轮询或每轮前缀被改写导致逐轮击穿的最坏场景下，会直接飙升至 **512,500** 单位（**相差 6.8 倍**）。更关键的一条反直觉红利：Anthropic 的每分钟输入 Token 限流（ITPM）**不计缓存命中的输入 Token** [10]——做好缓存亲和不仅省钱，还等于**免费扩大了上游限流配额**。
 
 工程落地要点如下：
 - **三级亲和键优先级**：优先取显式会话标识（如 `x-session-id`、`x-claude-code-session-id`、`prompt_cache_key` [9]），其次取稳定前缀指纹 `sha256(system + tools + 首条 user)`，最后退回租户 ID。
@@ -82,7 +82,7 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L266 `StickyAffinityRouter` 与 L746–L825 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离与缺 `message_stop` 异常断流识别）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
+本书配套的零外部依赖网关参考实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)（L172–L266 `StickyAffinityRouter` 与 L746–L825 `NativeModelGateway` 提交点状态机，同时内置 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离，以及空流/仅含注释或 `ping` 却缺少 `message_stop` 的异常断流识别，回归测试见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)）把上述机制直接落成了可实测的本地 HTTP 服务端。下面摘录 `PRE_COMMIT` 与 `COMMITTED` 边界的核心判断：
 
 ```ts
 // code-examples/src/gateway/model-gateway.ts (L790–L825)
@@ -129,7 +129,7 @@
 网关把错误分为可路由故障与不可路由故障（配套分类函数见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `classifyModelError`）：
 - **`400 invalid_request`**：绝不重试；若是签名或 `thought_signature` 报错，立刻告警排查网关自身是否误改了请求体。
 - **`401 / 403 / 404`**：摘除对应 `(Key, 模型)` 组合，不在同一把 Key 上重试。
-- **`429 enforced_spend_limit_reached`**：月度硬预算耗尽（通常不带 `retry-after`），**立刻停止重试并摘除至周期重置**，防止 SDK 默认退避死循环；普通 429 按 `retry-after` 与限流余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
+- **硬预算/额度耗尽（HTTP `400` 或 `429`，视供应商与计费层而定）**：例如部分供应商在余额不足或触发个人/组织月度消费上限时会返回 HTTP `400`（如 Anthropic 文档中的余额/限额类 `invalid_request_error`），也有上游或代理返回不带 `retry-after` 的 `429 enforced_spend_limit_reached` / `insufficient_quota`。网关绝不能只盯 HTTP 状态码，必须**先解析错误体 `code` 与 `message` 再看 `retry-after`**——一旦识别为硬额度耗尽，**立刻停止重试并摘除该 Key 至周期重置**，防止 SDK 默认退避死循环；普通速率型 429 则按 `retry-after` 与限流余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
 - **模型拒答 / 内容过滤**：属于安全策略结果而非网络故障，**禁止借容灾自动切去别家模型绕过安全边界**。
 - **负载隔离与优先级准入**：将交互主会话（P0）、Subagent（P1）、后台任务（P2）与批量评测（P3）隔离开——尤其是评测流量突发极易触发厂商的 Ramp Limit 限流，绝不能与线上主业务共用同一个 Key 池。
 
@@ -163,7 +163,7 @@
 一台云端执行机随时可能被扩缩容、发布或 Spot 抢占干掉。要让另一台机器无缝接管，必须把会话状态拆成三层耐久层 + 一层可弃层：
 1. **耐久事件日志与检查点**：事件流按租约序号落盘（如第 8 章），检查点不仅记录待审批动作与幂等账本，还必须**显式绑定精确的 `baseSha`、工作区快照引用与格式版本号**。
 2. **私有工作区增量快照**：覆盖未提交修改、未跟踪新文件及任务必需的非 Git 产物；必须**先让快照对象在对象存储上可读，再在数据库事务中提交检查点指针**，防止出现“检查点指向不存在快照”的悬空恢复。
-3. **进程内存默认按“随时会消失”来设计**：尽管 E2B、Modal、Fly Machines 等平台提供内存休眠/快照能力，但文档也明确给出边界——恢复后既有 TCP 连接、时钟与租约均已失效，Fly Machines 跨宿主迁移会退回冷启动，E2B 亦存在只能从磁盘重启的恢复分支 [22][23]，且从同一份内存快照克隆多个实例存在随机数与令牌重复风险。因此，业务架构必须始终保底支持“仅凭检查点 + 工作区快照在新机器冷恢复、重建终端与短期凭证”。
+3. **进程内存默认按“随时会消失”来设计**：尽管 E2B、Modal、Fly Machines 等平台提供内存休眠/快照能力，但文档也明确给出边界——恢复后既有 TCP 连接、时钟与租约均已失效，Fly Machines 跨宿主迁移会退回冷启动，E2B 亦存在只能从磁盘重启的恢复分支 [22][23]，且从同一份内存快照克隆多个实例存在随机数与令牌重复风险。即便是 2026 年主打“持久化有状态沙箱 + 约 1 秒级文件系统快照回滚”的 **Fly.io Sprites** [36]（详见第 6 章 §6.3），其底层依然把持久边界锚定在按块写入的对象存储快照而非易逝内存。因此，业务架构必须始终保底支持“仅凭检查点 + 工作区快照在新机器冷恢复、重建终端与短期凭证”。
 
 许多团队图省事，给所有 Agent Pod 挂一块共享 NFS/PVC 试图解决跨机续跑——但文件系统挂载权限既不提供**任务所有权围栏**（两个旧/新 Worker 同时写爆同一目录），也不提供**事件定序与检查点原子提交**。
 
@@ -180,14 +180,14 @@
 
 > **中小团队起步版（别过度设计）**：日活任务少于几十次时，维护常驻 Warm Pool 的闲置机器反而更烧钱。最划算的起步姿势是只做 **L1 + 轻量 L2 基础镜像**，配合下面这条“回合末自动关机”纪律，省掉 90% 基础设施复杂度。
 
-### 3. 「回合末检查点」与三平面解耦：云平台休眠约等于销毁
+### 3. 「回合末检查点」与三平面解耦：把云端休眠按“可能重建”来设防
 
-检视 2026 年主流托管沙箱文档，三家头部平台都在重复同一句大实话：
-- AWS Bedrock AgentCore Runtime：每会话独占 MicroVM，默认空闲 **15 分钟**停止、`maxLifetime` 最长 **8 小时且不可重置**，续调同 `sessionId` 可能落在全新计算节点 [29]；
-- Cloudflare Sandbox SDK：默认空闲 **10 分钟**自动休眠，休眠后容器先前状态丢失 [30]；
-- Modal / E2B 暂停快照亦有显式保留期与降级约束 [22][23]。
+检视 2026 年主流托管沙箱文档，各家都在用白纸黑字提醒持久化边界：
+- AWS Bedrock AgentCore Runtime：默认 MicroVM 运行时每会话独占隔离，默认空闲 **15 分钟**停止、`maxLifetime` 最长 **8 小时且不可重置**（注：其长生命周期的 AgentCore `Instances` 模式支持更长驻留，但默认 MicroVM 沙箱续调同 `sessionId` 仍可能落在全新计算节点）[29]；
+- Cloudflare Sandbox SDK：默认空闲 **10 分钟**自动休眠，休眠后容器先前内存与临时文件系统状态丢失 [30]；
+- Modal / E2B 暂停快照与 Fly.io Sprites [36] 的休眠唤醒各有显式保留期、跨宿主机降级约束或对象存储快照语义 [22][23]。
 
-结论非常明确：**云平台的休眠约等于销毁，持久化永远是应用自己的责任。** 由此推导出上云最核心的一条运行不变量——**回合末检查点（Turn-End Checkpoint）**：每当 Agent 结束当前回合、交权等人类回复或挂起等审批时，控制面立刻把工作区未提交改动打成隐藏 Git ref / 增量快照并刷盘检查点，**随后直接允许空闲计时器销毁虚拟机**——彻底消灭“等人类吃顿午饭，VM 空烧 2 小时”的云端空转账单！
+结论非常明确：**无论平台是否提供休眠快照，都应把云端沙箱的休眠按“随时可能冷重建”来设防——应用级持久化永远是 Harness 控制面自己的责任。** 由此推导出上云最核心的一条运行不变量——**回合末检查点（Turn-End Checkpoint）**：每当 Agent 结束当前回合、交权等人类回复或挂起等审批时，控制面立刻把工作区未提交改动打成隐藏 Git ref / 增量快照并刷盘检查点，**随后直接允许空闲计时器销毁或挂起虚拟机**——彻底消灭“等人类吃顿午饭，VM 空烧 2 小时”的云端空转账单！
 
 同时必须将**连接平面、编排平面、执行平面彻底拆开**：
 - **连接平面（无状态网关 / Edge / Cloudflare Durable Objects [31]）**：承接 Web、IDE、手机等多端长连接。因为一个内部事件可能翻译成多个前端帧（如 `TOOL_CALL_END` + `TOOL_CALL_RESULT`），断线重连游标必须精确到**帧级 `(seq, frameIndex)`**（见配套 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts) `AgUiReplayBuffer`）；客户端断线绝不应取消后台任务。
@@ -211,22 +211,22 @@
 
 2026 年 4 月 23 日，Anthropic 公开了一份极具警示价值的 Claude Code 质量事故复盘 [34]：**底层模型权重一个字节都没动**，但用户持续数周反馈编码质量下滑与额度异常暴烧，最终查出根因全是三处 Harness 与产品配置改动叠加：
 1. 默认推理强度从 `high` 下调为 `medium`；
-2. 一个清空 Thinking 状态的 Bug——原本设计为会话空闲超 1 小时才清空，结果误在**每一轮**都触发清空，**直接引发大规模 Prompt Cache 未命中**并加速耗尽用户配额；
-3. 系统提示中新增了一句“工具调用之间回复不超过 25 词”的精简指令，消融实验显示单这一条就带来了约 3% 的质量回退 [34]。
+2. 一个在引入“空闲超 1 小时后清空 Thinking 状态”改动时带入的触发条件 Bug——误在**每一轮**都清空历史 Thinking，**直接引发大规模 Prompt Cache 未命中**并加速耗尽用户配额；
+3. 系统提示中新增了一句“工具调用之间回复不超过 25 词”的精简指令，Anthropic 内部评测消融实验显示，单这一条就在对应内部基准上带来了约 3% 的质量回退 [34]。
 
 这起真实事故给出了一条必须写进研发纪律的铁律：**Prompt、Tool Schema、Skills、推理档位与压缩参数就是生产代码，必须走不可变制品发布流程**（图 12-4）：
 
 ![图 12-4：Harness 发布工程——不可变 Bundle、按会话钉住与金丝雀护栏](../../assets/diagrams/ch12-harness-release-canary.svg)
 
 1. **打包不可变 Harness Bundle**：将「系统提示模板哈希 + 工具 Schema 清单与顺序 + Skills 版本 + 模型 ID + 默认推理档位（effort）+ 压缩策略参数 + 沙箱镜像版本」整体锁成一个不可变版本号（如 `bundle-2026.12.1`）。改动其中任意一项，必须生成新 Bundle 并过第 10 章的离线 `pass^k` 与单项消融门禁。
-2. **按会话钉住版本（Session Version Pinning）**：新版本上线后，**只有新创建的会话按金丝雀比例（1% → 10% → 100%）进入新 Bundle；所有在途老会话永远钉在启动时的旧 Bundle 上直至结束**。这一机制一石二鸟：既避免会话中途改提示词打碎 KV Cache 和引发行为漂移，又天然与 §12.3 的 Graceful Drain 合二为一。同时要重点测试跨版本检查点兼容（例如“人工隔夜审批恢复前，恰巧改了某个工具的 JSON 参数结构”的边界用例，类似 Temporal Worker Versioning 的思路 [35]）。
+2. **按会话钉住版本（Session Version Pinning）与检查点 Schema 演进**：新版本上线后，**只有新创建的会话按金丝雀比例（1% → 10% → 100%）进入新 Bundle；所有在途老会话永远钉在启动时的旧 Bundle 上直至结束**。这一机制一石二鸟：既避免会话中途改提示词打碎 KV Cache 和引发行为漂移，又天然与 §12.3 的 Graceful Drain 合二为一。跨版本长挂起场景（例如“人工隔夜审批恢复前，恰巧改了某个工具的 JSON 参数名或新增必填字段”，类似 Temporal Worker Versioning 的治理思路 [35]）必须遵守三条实操纪律：① 检查点元数据显式写入 `schemaVersion` 与 `bundleId`，反序列化层对已支持旧版提供向后兼容升级器（Upcaster）；② 工具参数演进实行 **Expand-Contract**（先加新可选字段兼容旧字段，等全部旧 Bundle 会话自然排空后再移除旧字段）；③ 为每个旧 Bundle 设定清晰的退役窗口（如 7 天），到期仍有极少数长期僵尸挂起会话未审批的，显式标记过期中止并引导发起方按新版本重开，避免无限期背负历史代码包袱。
 3. **复用第 11 章指标做自动金丝雀护栏**：盯紧四条分钟级信号——**Prompt Cache 命中率骤降**（上文 Thinking 清空 Bug 在几分钟内就会在缓存曲线上炸红）、**`stop_reason` 异常分布**（截断与死循环激增）、**单任务 Token / VM 秒数中位数跳涨**、**工具参数报错与拒审率飙升**。
 4. **秒级翻指针回滚与安全穿透例外**：护栏告警时，把默认路由指针翻回旧 Bundle ID 即可秒级止血；唯独**紧急安全策略撤销**（如吊销遭投毒的 MCP 工具或收紧权限上限）必须穿透版本钉住，实时覆盖全部在途会话。
 
 ---
 
 > **2026 生态版本快照（时效信息隔离）**：
-> 本章提炼的**原生协议透传、缓存与推理亲和路由、SSE 提交点状态机、零密钥代理支撑同质预热池、回合末检查点、不可变 Harness Bundle 与按会话钉住**属于长期有效的架构原则；而具体产品与数字——包括 Cloudflare 125 秒代理读超时 [11]、OpenAI ~15 RPM 槽位溢出经验阈值 [9]、Anthropic 5m (`1.25×`) / 1h (`2.0×`) 缓存定价与 ITPM 计费规则 [6][10]、`yetone/magpie` Docker/Gateway Keys 特性 [1]、Agent Router / agentgateway 纳入 AAIF [17][18]、Amazon Bedrock Gateway 2026-12 受限预览 [21]、Ramp 30 分钟快照 [25]、Stripe Minions 约 10 秒预热 devbox [24]、K8s `agent-sandbox` CRD [28]、AWS Bedrock AgentCore 15m/8h 生命周期 [29]、Cloudflare Sandbox 10m 休眠策略 [30] 及 Anthropic 2026-04-23 复盘 [34]——均为 2026 年底生态截面快照。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
+> 本章提炼的**原生协议透传、缓存与推理亲和路由、SSE 提交点状态机、零密钥代理支撑同质预热池、回合末检查点、不可变 Harness Bundle 与按会话钉住**属于长期有效的架构原则；而具体产品与数字——包括 Cloudflare 125 秒代理读超时 [11]、OpenAI ~15 RPM 槽位溢出经验阈值 [9]、Anthropic 5m (`1.25×`) / 1h (`2.0×`) 缓存定价与 ITPM 计费规则 [6][10]、`yetone/magpie` Docker/Gateway Keys 特性 [1]、Agent Router / agentgateway 纳入 AAIF [17][18]、Amazon Bedrock Gateway 2026-12 受限预览 [21]、Ramp 30 分钟快照 [25]、Stripe Minions 约 10 秒预热 devbox [24]、K8s `agent-sandbox` CRD [28]、AWS Bedrock AgentCore 默认 MicroVM 15m/8h 生命周期 [29]、Cloudflare Sandbox 10m 休眠策略 [30]、Fly.io Sprites 对象存储快照沙箱 [36] 及 Anthropic 2026-04-23 复盘 [34]——均为 2026 年底生态截面快照。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -309,3 +309,5 @@
 [34] Anthropic. *An Update on Claude Code Quality Reports (2026-04-23 Postmortem)*. https://www.anthropic.com/research/april-23-postmortem — 支撑本章 §12.4 关于模型权重零改动但三处 Harness 配置变更引发质量回退与缓存雪崩的真实复盘案例。
 
 [35] Temporal. *Worker Versioning in Production Deployments*. https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning — 支撑本章关于在途长任务按版本钉住与跨版本检查点兼容治理的工业参考。
+
+[36] Fly.io. *Sprites: Design and Implementation*. https://fly.io/blog/design-and-implementation/ — 支撑本章关于有状态持久化 MicroVM 与按块对象存储检查点快照（及与易逝进程内存边界区分）的生态参考。

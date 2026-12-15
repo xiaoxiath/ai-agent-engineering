@@ -882,11 +882,13 @@ export class NativeModelGateway {
           await processBlock(rawBlock, wireBlock);
         }
 
-        // Detect premature upstream EOF (missing message_stop or unfinished partial frame).
+        // Detect premature upstream EOF: in Anthropic Messages SSE, every valid completed
+        // stream MUST conclude with `message_stop` (unless an explicit SSE `error` event was
+        // already received). Empty, comment-only, ping-only, or truncated streams without
+        // `message_stop` MUST be treated as premature EOF (failover PRE_COMMIT, or explicit
+        // `stream_truncated` error event POST_COMMIT) rather than silently succeeding.
         const hasDanglingFrame = oversizedPassthrough || pendingText.trim().length > 0;
-        const prematureEof =
-          hasDanglingFrame ||
-          (usageState.sawMessageStart && !usageState.sawMessageStop && !streamErrorCode);
+        const prematureEof = !streamErrorCode && (hasDanglingFrame || !usageState.sawMessageStop);
         if (prematureEof && !committed && !clientClosed) {
           throw Object.assign(new Error("premature_eof_before_message_stop"), {
             preCommitRetryable: true,
@@ -921,10 +923,7 @@ export class NativeModelGateway {
           res.end();
         }
 
-        const complete =
-          !streamErrorCode &&
-          !clientClosed &&
-          (usageState.sawMessageStop || (!usageState.sawMessageStart && usageState.sawFinalDelta));
+        const complete = !streamErrorCode && !clientClosed && usageState.sawMessageStop;
         this.recordAttempt({
           attemptId,
           requestId,

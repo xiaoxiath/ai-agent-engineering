@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import type { HarnessHooks, PreToolDecision } from "../core/hooks.js";
-import type { Message, ToolDefinition } from "../core/types.js";
+import type { Message, ToolCall, ToolDefinition } from "../core/types.js";
 
 function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -55,6 +55,10 @@ export interface ApprovalGrant {
   readonly approvedBy: string;
   /** Must be explicitly true to allow an outbound network action in a tainted session. */
   readonly allowTaintedOutbound?: boolean;
+  /** Optional wall-clock expiration timestamp (epoch ms); expired grants are denied fail-closed. */
+  readonly expiresAt?: number;
+  /** Optional business-state digest captured at approval time to detect state drift before resume. */
+  readonly expectedStateHash?: string;
 }
 
 export function createApprovalGrant(params: {
@@ -64,6 +68,8 @@ export function createApprovalGrant(params: {
   readonly arguments: Record<string, unknown>;
   readonly approvedBy: string;
   readonly allowTaintedOutbound?: boolean;
+  readonly expiresAt?: number;
+  readonly expectedStateHash?: string;
 }): ApprovalGrant {
   return {
     sessionId: params.sessionId,
@@ -72,6 +78,8 @@ export function createApprovalGrant(params: {
     argsHash: fingerprintToolInvocation(params.toolName, params.arguments),
     approvedBy: params.approvedBy,
     allowTaintedOutbound: params.allowTaintedOutbound,
+    expiresAt: params.expiresAt,
+    expectedStateHash: params.expectedStateHash,
   };
 }
 
@@ -83,8 +91,15 @@ export interface PolicyRuleConfig {
   readonly deniedTools?: readonly string[];
   /** Names of tools considered private-data readers. */
   readonly privateDataTools?: readonly string[];
-  /** Single-use cryptographically bound human approvals granted for HITL resume. */
+  /**
+   * Single-use action-bound approvals (SHA-256 parameter digest held in trusted control-plane
+   * memory; across untrusted channels/nodes, add HMAC or asymmetric signature verification).
+   */
   readonly approvalGrants?: readonly ApprovalGrant[];
+  /** Optional clock provider (epoch ms) for deterministic expiration checks. */
+  readonly now?: () => number;
+  /** Optional live business-state digest resolver checked against `grant.expectedStateHash`. */
+  readonly getStateHash?: (toolCall: ToolCall) => string;
 }
 
 export function detectLethalTrifectaExposure(
@@ -149,6 +164,34 @@ export function createPolicyHook(config: PolicyRuleConfig): HarnessHooks {
         grant !== undefined &&
         grant.toolName === toolCall.name &&
         grant.argsHash === argsHash;
+
+      if (grantMatches && grant.expiresAt !== undefined) {
+        const currentNow = (config.now ?? Date.now)();
+        if (currentNow > grant.expiresAt) {
+          if (consumeGrant) remainingGrants.delete(grantKey);
+          return {
+            action: "deny",
+            reason: `Approval grant for "${toolCall.name}" expired at ${new Date(grant.expiresAt).toISOString()} (fail-closed).`,
+          };
+        }
+      }
+
+      if (grantMatches && grant.expectedStateHash !== undefined) {
+        if (!config.getStateHash) {
+          return {
+            action: "deny",
+            reason: `Approval grant for "${toolCall.name}" requires business-state verification, but no getStateHash resolver is configured (fail-closed).`,
+          };
+        }
+        const liveStateHash = config.getStateHash(toolCall);
+        if (liveStateHash !== grant.expectedStateHash) {
+          if (consumeGrant) remainingGrants.delete(grantKey);
+          return {
+            action: "deny",
+            reason: `Business state drifted for "${toolCall.name}" since human approval (expected=${grant.expectedStateHash}, live=${liveStateHash}); re-approval required.`,
+          };
+        }
+      }
 
       // 3. Structural Lethal Trifecta barrier runs BEFORE generic approval bypass
       if (def.sideEffect === "external_network") {

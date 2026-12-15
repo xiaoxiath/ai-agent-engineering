@@ -111,31 +111,65 @@ export function compactContext(
   const hasUntrusted = head.some((m) => m.provenance === "untrusted_external");
   const inheritedPrivate = head.some((m) => m.taintedPrivateData === true);
   const absorbedTools = new Set<string>();
+  const objectives: string[] = [];
+  const recentFailures: string[] = [];
+  const offloadedPointers = new Set<string>();
+  const completedActions: string[] = [];
+
   for (const m of head) {
     if (m.role === "tool" && m.toolName) absorbedTools.add(m.toolName);
     for (const prevTool of m.compactedToolNames ?? []) absorbedTools.add(prevTool);
+
+    // Merge prior Tier-2 structured handoffs cleanly instead of truncating them as ordinary user text!
+    if (m.compactionSummary) {
+      for (const obj of m.compactionSummary.objectives) {
+        if (!objectives.includes(obj)) objectives.push(obj);
+      }
+      for (const fail of m.compactionSummary.recentFailures) {
+        if (!recentFailures.includes(fail)) recentFailures.push(fail);
+      }
+      for (const ptr of m.compactionSummary.offloadedPointers) {
+        offloadedPointers.add(ptr);
+      }
+      for (const act of m.compactionSummary.completedActions) {
+        completedActions.push(act);
+      }
+      continue;
+    }
+
+    if (m.role === "user") {
+      const obj = m.content.slice(0, 140).replace(/\s+/g, " ");
+      if (obj && !objectives.includes(obj)) objectives.push(obj);
+    } else if (m.role === "tool") {
+      if (m.offloadedPath) offloadedPointers.add(m.offloadedPath);
+      const snippet = m.content.slice(0, 140).replace(/\s+/g, " ");
+      const refPart = m.offloadedPath ? `, ref=${m.offloadedPath}` : "";
+      const entry = `${m.toolName ?? "tool"} (${m.isError ? "ERROR" : "OK"}${refPart}): ${snippet}`;
+      completedActions.push(entry);
+      if (m.isError) {
+        recentFailures.push(entry);
+      }
+    }
   }
 
-  const userGoals = head
-    .filter((m) => m.role === "user")
-    .map((m) => `- ${m.content.slice(0, 140).replace(/\s+/g, " ")}`);
-
-  const toolTrace = head
-    .filter((m) => m.role === "tool")
-    .map(
-      (m) =>
-        `- ${m.toolName ?? "tool"} (${m.isError ? "ERROR" : "OK"}${
-          m.offloadedPath ? `, ref=${m.offloadedPath}` : ""
-        }): ${m.content.slice(0, 100).replace(/\s+/g, " ")}`
-    );
+  const keptObjectives = objectives.slice(-6);
+  const keptFailures = recentFailures.slice(-8);
+  const keptPointers = [...offloadedPointers].slice(-12);
+  const keptActions = completedActions.slice(-12);
 
   const summaryBlock = [
     "[STRUCTURED_CONTEXT_HANDOFF]",
     `Collapsed ${head.length} earlier messages (target=${targetTokens}, max=${options.maxContextTokens} tokens).`,
     "User Objectives:",
-    ...(userGoals.length > 0 ? userGoals : ["- (see recent messages)"]),
+    ...(keptObjectives.length > 0 ? keptObjectives.map((o) => `- ${o}`) : ["- (see recent messages)"]),
+    ...(keptFailures.length > 0
+      ? ["Recent Failures (preserved across compactions):", ...keptFailures.map((f) => `- ${f}`)]
+      : []),
+    ...(keptPointers.length > 0
+      ? ["Offloaded Artifact Pointers:", ...keptPointers.map((p) => `- ${p}`)]
+      : []),
     "Completed Tool Actions:",
-    ...(toolTrace.length > 0 ? toolTrace.slice(-12) : ["- none"]),
+    ...(keptActions.length > 0 ? keptActions.map((a) => `- ${a}`) : ["- none"]),
   ].join("\n");
 
   const tier2: Message[] = [
@@ -146,6 +180,12 @@ export function compactContext(
       provenance: hasUntrusted ? "untrusted_external" : "system",
       taintedPrivateData: inheritedPrivate || undefined,
       compactedToolNames: absorbedTools.size > 0 ? [...absorbedTools] : undefined,
+      compactionSummary: {
+        objectives: keptObjectives,
+        recentFailures: keptFailures,
+        offloadedPointers: keptPointers,
+        completedActions: keptActions,
+      },
     },
     ...tail,
   ];

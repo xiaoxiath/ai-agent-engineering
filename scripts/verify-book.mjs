@@ -126,22 +126,39 @@ for (const mdPath of docFiles) {
   }
 }
 
-// 4. SVG diagram integrity (all 42 bespoke SVGs)
+// 4. SVG diagram integrity & legibility floor (all 42 bespoke SVGs)
 const svgDir = path.join(ROOT, "assets/diagrams");
 const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
 if (svgFiles.length !== 42) {
   errors.push(`[SVG] Expected 42 diagrams in assets/diagrams/, found ${svgFiles.length}`);
 }
+let svgMinFontObserved = Infinity;
 for (const svgPath of svgFiles) {
   const raw = readFileSync(svgPath, "utf8").trim();
-  if (!raw.includes("<svg") || !raw.endsWith("</svg>")) {
-    errors.push(`[SVG] Invalid SVG envelope in ${path.relative(ROOT, svgPath)}`);
+  if (!raw.includes("<svg") || !raw.endsWith("</svg>") || !/viewBox="[^"]+"/.test(raw)) {
+    errors.push(`[SVG] Invalid SVG envelope or missing viewBox in ${path.relative(ROOT, svgPath)}`);
+  }
+  for (const m of raw.matchAll(/font-size="([\d.]+)"/g)) {
+    const px = Number(m[1]);
+    if (px < svgMinFontObserved) svgMinFontObserved = px;
+    if (px < 10) {
+      errors.push(`[SVG] Font size ${px}px below 10px readability floor in ${path.relative(ROOT, svgPath)}`);
+    }
   }
 }
 
-// 5. Chapter references -> Appendix B 1:1 URL parity
+// 5. Chapter references -> Appendix B 1:1 URL parity & continuous numbering
 const appBPath = path.join(ROOT, "appendix/appendix-b-references.md");
 const appBText = readFileSync(appBPath, "utf8");
+const appBNums = [...appBText.matchAll(/^(\d+)\.\s+\*\*/gm)].map((m) => Number(m[1]));
+for (let idx = 0; idx < appBNums.length; idx++) {
+  if (appBNums[idx] !== idx + 1) {
+    errors.push(
+      `[REF] Appendix B numbering discontinuity at entry #${idx + 1}: found ${appBNums[idx]}`
+    );
+    break;
+  }
+}
 const urlRe = /https?:\/\/[^\s)>`"'，。；]+/g;
 const appBUrls = new Set([...appBText.matchAll(urlRe)].map((m) => m[0].replace(/[.,;]+$/, "")));
 
@@ -175,7 +192,7 @@ console.log(
     `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
     `  - Relative links: ${linksChecked} checked (0 broken)`,
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
-    `  - Bespoke SVG diagrams: ${svgFiles.length}/42 valid`,
-    `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/42 valid (min font-size ${svgMinFontObserved}px >= 10px floor)`,
+    `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1 (${appBNums.length} sequential entries)`,
   ].join("\n")
 );

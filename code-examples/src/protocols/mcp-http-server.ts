@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import type { RegisteredTool, ToolDefinition } from "../core/types.js";
 import {
   buildMcpParamHeaders,
+  encodeMcpParamValue,
   MCP_PROTOCOL_VERSION,
   StatelessMcpHandler,
   type JsonRpcRequest,
@@ -493,7 +494,7 @@ export class StatelessMcpHttpClient {
       },
       {
         "mcp-method": "tools/call",
-        "mcp-name": name,
+        "mcp-name": encodeMcpParamValue(name),
         "mcp-protocol-version": this.protocolVersion,
         ...paramHeaders,
       }

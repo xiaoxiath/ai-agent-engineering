@@ -7,7 +7,7 @@
 ## 1. Harness 内核与上下文稳定性（第 1–3 章）
 
 - [ ] **已确认确实需要 Agent**：任务无法用确定性代码或固定多步 Workflow 更稳定地完成。
-- [ ] **循环有硬边界与安全截断**：主循环同时配置了 `maxSteps` 上限、连续重复工具调用（Doom-Loop）熔断、`AbortSignal` 取消配对与 `finishReason === "length"` 截断工具调用整批拦截（绝不执行半残参数）。
+- [ ] **循环有硬边界与异常终态防护**：主循环同时配置了 `maxSteps` 上限、连续重复工具调用（Doom-Loop）熔断、`AbortSignal` 取消配对，以及对 `finishReason === "length" / "content_filter" / "error"` 所伴随工具调用的整批拦截（绝不执行半残或被审核截断的调用）。
 - [ ] **运行中引导与规划门禁**：若支持运行中插话（`steer`/`followUp`）或 Plan Mode，严禁在工具批次中途插话破坏 `tool_call ↔ tool_result` 配对；Plan Mode 由 `preToolUse` Hook 与只读沙箱硬兜底，绝不因进出模式改写前缀工具定义；`onTurnEnd`（Stop Hook）须带防重入/重试上限。
 - [ ] **KV Cache 前缀稳定**：System Prompt、仓库契约（`AGENTS.md`）与排序后的工具定义中不含时间戳、随机 UUID 或逐轮波动内容；易变信息仅放在最新消息尾部。
 - [ ] **上下文有压缩预算**：长会话配置了工具输出截断/落盘卸载与低频触发的结构化压缩策略，避免在长程任务中因 Context Rot 失忆或撑爆上下文窗口。
@@ -28,8 +28,8 @@
 
 ## 4. 持久执行与安全防线（第 8–9 章）
 
-- [ ] **幂等键与下游对账**：支付、退款、发邮件、外部写 API 等高危副作用工具统一采用**不可变业务操作 ID** 作为幂等键（而非金额等可变参数）；上线前实测验证下游真实去重行为、去重窗口 TTL，以及网络超时导致结果未知时的**主动查询对账**路径。
-- [ ] **强绑定一次性审批**：人工审批凭证必须绑定 `sessionId + callId + toolName + sha256(规范化参数)` 且**单次原子消费**，防重放与参数篡改绕过；审批凭证不得覆盖环境硬拒名单（`deniedTools`）与默认污点外发阻断规则（除非显式授权放行）。
+- [ ] **幂等键与下游对账**：支付、退款、发邮件、外部写 API 等高危副作用工具统一采用**跨会话全局作用域的 `(tenantId, immutableBusinessKey)`**（而非金额等可变参数或仅限单会话缓存）；写前落盘 `pending` 意图，可重试失败（`isError: true`）不毒化账本，网络超时导致结果未知时走 `reconcile()` 主动对账。
+- [ ] **强绑定一次性审批与完整生命周期**：人工审批凭证必须绑定 `sessionId + callId + toolName + sha256(规范化参数)`、支持 `expiresAt` 时效与 `expectedStateHash` 防业务状态漂移并**单次原子消费**（跨信任边界时叠加非对称数字签名或服务端 HMAC）；覆盖 `approved / rejected / expired / withdrawn / state_drifted / resume_failed` 全分支，且审批凭证不得覆盖环境硬拒名单（`deniedTools`）与默认污点外发阻断规则（除非显式授权放行）。
 - [ ] **原子检查点与 Fail-Closed 恢复**：检查点采用**临时文件 + `fsync` + 原子重命名**（或数据库事务）落盘；恢复读取遇到损坏检查点时必须 **Fail-Closed 告警停机**，严禁静默清空已执行副作用账本；未知或未分类工具默认拒绝或拦截（Fail-Closed）。
 - [ ] **打破致命三要素（Lethal Trifecta）**：审计当前会话是否同时具备「私有数据访问 + 不可信外部输入 + 外部通信出口」（含上下文压缩后的历史污点）；若三者并存，必须在策略引擎层确定性阻断。
 - [ ] **MCP 工具定义指纹固定**：接入外部 MCP Server 前固定每个工具的 Schema、描述与 `sideEffect` 哈希，运行时检测到描述篡改、副作用降级或工具静默消失（Rug Pull）立即拒绝加载。
@@ -54,6 +54,6 @@
 ## 7. 开放协议与渐进上线（第 13–15 章）
 
 - [ ] **MCP OAuth 与 `elicitation` 边界**：启用 MCP OAuth 2.1 授权时，授权服务器 **SHOULD** 返回 `iss` 参数（RFC 9207），客户端按发行方元数据严格校验 `iss` 与受众资源绑定（RFC 8707 Resource Indicators），新接入优先采用 CIMD 替代已弃用的 DCR；业务追问（Ask-User / `elicitation`）与不可逆操作审批（`ApprovalGrant`）严格分道。
-- [ ] **AG-UI 帧级游标与声明式 UI 防 XSS**：SSE 断线重连采用 `${seq}:${frameIndex}` 复合游标防止单事件多帧丢失；需要动态生成跨端界面时优先使用声明式白名单组件目录（如 A2UI），远端可执行微界面（MCP Apps）隔离于无宿主凭证的沙箱 `iframe`。
+- [ ] **AG-UI 帧级游标、基线驱逐守卫与声明式 UI 防注入**：SSE 断线重连采用 `${seq}:${frameIndex}` 复合游标防止单事件多帧丢失，并在初始 `STATE_SNAPSHOT` 滚出环形缓冲后强制要求新客户端重同步快照；需要动态生成跨端界面时优先使用声明式白名单组件目录（如 A2UI）大幅降低脚本注入风险，远端可执行微界面（MCP Apps）隔离于无宿主凭证的沙箱 `iframe`。
 - [ ] **浏览器 Agent 隔离登录态与网络出口**：不在员工主浏览器会话中运行自主浏览器 Agent，强制经由沙箱 Egress Proxy 实施域名/私网段白名单隔离，遇登录认证、验证码与不可逆提交/支付环节交还人类操作。
 - [ ] **遵循渐进自主上线**：新业务 Agent 依次经历 Shadow Mode（只读比对）→ Human-Gated（人工确认写操作）→ Policy-Scoped Autonomy（低风险限额放行），并保留按工具粒度的配置级一键降级/回滚开关。

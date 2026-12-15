@@ -76,12 +76,15 @@ Cloudflare 的 *Code Mode* 实践正是这一思路的典型代表：Agent 把�
 - **E2B（`e2b-dev/e2b`）**：开源的 Firecracker MicroVM 代码执行沙箱运行时 [9]。除了硬件级独立内核与快速冷启动，它最受长程 Agent 欢迎的特性是**保留文件系统与内存态的暂停与恢复（Pause/Resume）持久化能力** [9][11]。想象一个需要人工审批的复杂分析任务：Agent 已经在内存里加载好数据集并跑完前三步，现在停下来等人类点“同意”；挂起后空闲期不烧算力，审批通过再尝试唤醒续跑。但要注意，官方文档明确指出了暂停持久化的工程约束 [11]：暂停并非“无限期免费的魔法内存”，而是受**显式保留期/过期策略**、暂停操作耗时与偶发失败约束；一旦底层内存态无法恢复，业务侧必须具备降级为仅恢复文件系统或重新构建运行时的兜底路径。
 - **Modal（Modal Sandboxes）**：面向高弹性计算与不可信代码隔离的托管沙箱平台，底层依托 **gVisor** 在用户态接管系统调用以提供强于常规容器的隔离 [6][7]，同时原生无缝衔接弹性 **GPU 算力**与分布式执行生态。当你的 Agent 需要跑模型微调、视频帧分析、本地视觉推理或重型 Python 科学计算时，Modal 省去了自己折腾 MicroVM GPU 直通的巨大工程泥潭。
 - **Daytona（`daytonaio/daytona`）**：定位于**多层级隔离的弹性研发工作空间与沙箱基础设施** [10][12]。Daytona 并非只绑定单一 Firecracker 内核，而是按隔离与启动需求分层：默认面向研发工作空间提供极速 **OCI/Linux 容器**（共享宿主机内核、可实现亚 90ms 级快速启动与持久化依赖复用）；当业务需要更严格的多租户强隔离、独立内核或保留内存态的暂停/恢复时，则提供基于硬件虚拟化、独享内核的 **VM Sandboxes** [12]。
+- **2026 状态化可回滚沙箱新支线：Fly.io Sprites 与 Turso AgentFS**：面对动辄数小时的长程编码与自我试错任务，社区在 2026 年进一步演进出两类强调“廉价回滚（Ctrl+Z）”与状态可审计的原生基元——**Fly.io Sprites** [13] 基于 Firecracker MicroVM 提供持久化磁盘、闲置自动休眠缩容到零以及秒级文件系统 Checkpoint 回滚，避免 Agent 改坏环境后从零重建；**Turso AgentFS** [14] 则另辟蹊径，把 Agent 的 POSIX 文件树、KV 上下文与工具操作审计封装进单个 SQLite 文件，原生获得写时复制（CoW）隔离、SQL 可查调试与轻量化快照分叉能力（适合本地与边缘态的文件层隔离，不能替代多租户硬件虚拟化内核边界）。
 
 | 平台 / 方案 | 底层隔离路线 | 差异化工程强项 | 状态持久化特点 | GPU 友好度 | 典型首选场景与不适用边界 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **E2B** [9][11] | Firecracker MicroVM（独立内核） | 开源可自托管、快速冷启动、支持暂停/恢复 | 支持文件系统与内存态挂起，受显式保留期及可恢复性约束 [11] | 一般（偏通用 CPU 代码沙箱） | 交互式多步通用 Agent、含人工审批停顿的任务；重度 GPU 算力负载非强项 |
 | **Modal** [7] | gVisor 用户态内核 | 弹性无服务器算力、原生按需挂 GPU | 支持文件系统卷挂载与沙箱快照管理 | **极佳** | AI 推理/数据处理/音视频等 GPU 密集型 Agent；若合规硬性要求独立 Guest 内核需审慎评估 |
 | **Daytona** [10][12] | 多层级：默认 OCI/Linux 容器（共享内核、亚 90ms 启动），按需可选硬件虚拟化 **VM Sandboxes**（独立内核）[12] | 兼顾极速研发工作空间与高隔离多租户 VM 切换 | 容器层强于持久化研发目录复用；VM Sandbox 支持更强隔离与内存态暂停/恢复 [12] | 视底层部署节点而定 | 自主软件工程 Agent、持续迭代 PR 修复工作流；使用默认共享内核容器时不可直接等同于硬件隔离 |
+| **Fly.io Sprites** [13] | Firecracker MicroVM（独立内核） | 持久化 Linux 计算机 + 闲置缩容至零 + 秒级 Checkpoint 回滚 | 持久化卷与低开销文件系统快照回滚，适合多轮试错撤销 | 一般 | 长程自主编码、需要频繁“改错即秒级回滚”的环境探索 |
+| **Turso AgentFS** [14] | 单 SQLite 文件虚拟文件系统（应用/文件层 CoW） | 文件树 + KV + 审计合一，支持 SQL 查询与写时复制分叉 | 单文件快照同步，极易跨机搬运与回放调试 | 不涉及 | 本地开发隔离、状态审计与轻量实验分叉；**非内核级隔离，多租户需叠加 VM/容器** |
 | **自建混合架构（架构推断）** | Firecracker（CPU）+ gVisor（GPU） | 数据完全不出 VPC、网络与审计策略 100% 自主 | 按业务自定义快照与对象存储回收策略 | 按集群池分别调度 | 有严格金融/政企内网合规要求且具备专职基础架构团队的中大型组织；小团队切忌过早自建 |
 
 ### 沙箱生命周期的三种工程模式
@@ -198,11 +201,9 @@ export interface LocalSandboxPolicy {
 
 > **失效边界**：再次重申，`LocalRestrictedSandbox` 的 `isolationLevel` 是 `"process_restricted"`——它的定位是**本地受控环境的受信命令包装器与自动化测试替身，而非 OS 文件系统监狱**。因为它依然运行在宿主机 OS UID 权限之下，无法阻挡白名单命令通过参数（如 `cat /etc/hosts`）或子命令钩子（如 `git -c`、`npm run`）访问宿主资源。只要你的产品面向多租户用户，或允许 Agent 执行不可信输入驱动的任意脚本，上线时就必须将 `SandboxProvider` 背后的实现替换为基于 Firecracker MicroVM、gVisor 或强 OS 沙箱的隔离运行时，并叠加 6.4 节的 TLS 终结型出站代理凭证注入与 Default-Deny 网络策略。
 
-### 进阶延伸：持久交互终端（PTY）与集群化热池调度
+### 进阶延伸：持久交互终端（PTY）与集群调度分界
 
-上面的 `SandboxProvider.exec` 解决的是**一次性短命令**，但真实 Coding Agent 常遇到两类超出一招 `spawn` 边界的场景：
-1. **持久交互终端（PTY）与后台长驻进程**：运行 `npm run dev`、`pytest --watch` 或需要交互确认的 CLI 时，一次性命令要么被长驻进程挂死到超时，要么丢掉环境变量与目录上下文。成熟系统（如 Codex App Server 的 `command/exec` 配合 `/write`、`/resize`、`/outputDelta`、`/terminate`，以及 T3 Code 的 `NodePtyAdapter`）把终端抽象为**带唯一 ID、有界回滚缓冲、支持窗口缩放与断线重连、并在回合或会话结束时统一回收进程树的 PTY 会话**；同时对百 MB 级构建日志实行“截断返回摘要 + 完整输出落盘返回 `full_output_path`”，杜绝撑爆上下文。
-2. **从“单个沙箱”到“一群沙箱上云”**：当并发会话规模增长后，每次从零拉代码、装依赖的冷启动与空转 VM 账单会成为新瓶颈——而 6.4 节建立的**零密钥 Egress Proxy** 恰好是同质预热池（Warm Pool）能成立的前提，我们将在[第 12 章 §12.3](../part-05-eval-observability/ch12-production-platform.md)完整展开云端沙箱预热、回合末检查点与孤儿回收体系。
+上面的 `SandboxProvider.exec` 聚焦单次受控命令执行；在长程交互式开发场景中，运行 `npm run dev` 或 `pytest --watch` 等常驻进程还需升级为**带唯一 ID、有界回滚缓冲、支持断线重连与回合末进程树回收的持久 PTY 会话**（如 Codex App Server 的 `command/exec` 与 T3 Code 的 `NodePtyAdapter`），并对超大日志实行“摘要回传 + 全量落盘”。至于当并发沙箱规模化上云后的同质预热池（Warm Pool）、工作区跨机快照恢复与孤儿回收调度，则在[第 12 章 §12.3](../part-05-eval-observability/ch12-production-platform.md)统一展开，本章聚焦守住单沙箱的隔离与凭证红线。
 
 至此，第二部分从上下文、工具、记忆文件系统到执行沙箱，已经把单个 Agent 运转所需的“感知、记忆与手脚”全部装配完毕。当单个 Agent 面临跨越数小时的长程流程、多角色协作分工与进程崩溃恢复时，一套简单的**有界 Agent 循环**就不够用了——下一部分，我们将进入编排架构与持久化运行时的核心深水区。
 
@@ -245,3 +246,7 @@ export interface LocalSandboxPolicy {
 [11] E2B. *Sandbox Persistence — E2B Docs*. https://docs.e2b.dev/sandbox/persistence — 官方持久化文档，说明暂停/恢复（Pause/Resume）对文件系统与内存状态的保留机制、保留期及使用约束。
 
 [12] Daytona. *Isolation — Daytona Docs*. https://www.daytona.io/docs/en/isolation/ — 官方隔离架构文档，说明 Daytona 默认提供高速 OCI/Linux 容器工作空间，并按需提供基于硬件虚拟化、独立内核的 VM Sandboxes。
+
+[13] Fly.io (2026). *The Design & Implementation of Sprites*. https://fly.io/blog/design-and-implementation/ — 阐述基于 Firecracker MicroVM、持久化存储、闲置缩容至零与秒级文件系统 Checkpoint 回滚的持久化 Agent 沙箱架构，支撑本章 6.3 节状态化沙箱对比。
+
+[14] Turso Database. *AgentFS (`tursodatabase/agentfs`) — SQLite-Backed Filesystem for AI Agents*. https://github.com/tursodatabase/agentfs — 将 Agent 文件树、KV 状态与操作审计封装于单 SQLite 文件并支持写时复制（CoW）隔离与快照，支撑本章 6.3 节文件层状态沙箱分析。

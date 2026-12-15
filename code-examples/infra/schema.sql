@@ -30,11 +30,21 @@ CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_lease
   ON agent_checkpoints (status, lease_expires_at)
   WHERE status = 'running';
 
+-- Cross-session business idempotency: keyed by (tenant_id, idempotency_key), NOT session_id,
+-- so retrying the same business operation in a different session cannot execute twice.
+-- `status` distinguishes write-ahead 'pending' (unknown outcome -> reconcile downstream),
+-- 'succeeded' (safe replay), and 'failed_terminal' (permanent business rejection).
 CREATE TABLE IF NOT EXISTS idempotent_effects (
-  session_id      TEXT        NOT NULL,
+  tenant_id       TEXT        NOT NULL DEFAULT 'default',
   idempotency_key TEXT        NOT NULL,
+  session_id      TEXT        NOT NULL,
+  status          TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'succeeded', 'failed_terminal')),
   request_hash    TEXT        NOT NULL,
-  result_payload  JSONB       NOT NULL,
+  result_payload  JSONB,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (session_id, idempotency_key)
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (tenant_id, idempotency_key)
 );
+
+CREATE INDEX IF NOT EXISTS idx_idempotent_effects_session
+  ON idempotent_effects (session_id);

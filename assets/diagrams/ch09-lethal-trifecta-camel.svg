@@ -29,7 +29,7 @@
 <text x="364" y="399" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" fill="#5B21B6">HTTP 外发请求</text>
 <rect x="206" y="284" width="112" height="44" rx="22" fill="#E11D48" stroke="#FFFFFF" stroke-width="2.5" filter="url(#card-shadow)" />
 <text x="262" y="303" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">数据外泄高危区</text>
-<text x="262" y="319" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" fill="#FFFFFF">Lethal Overlap</text>
+<text x="262" y="319" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#FFFFFF">Lethal Overlap</text>
 <rect x="44" y="474" width="436" height="102" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" filter="url(#card-shadow)" />
 <rect x="45" y="480" width="4" height="90" rx="2" fill="#E11D48" />
 <text x="62.0" y="502.2" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#0F172A">为何仅靠提示词防护必败？</text>

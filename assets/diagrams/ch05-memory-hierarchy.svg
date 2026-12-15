@@ -142,7 +142,7 @@
 <rect x="620.0" y="303.1" width="62.1" height="21.8" rx="10.9" fill="#FFFFFF" stroke="#059669" stroke-width="1" />
 <text x="651.0" y="317.8" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.8" font-weight="600" fill="#0F172A">通过落盘</text>
 <rect x="619.3" y="357.6" width="63.5" height="20.8" rx="10.4" fill="#FFF1F2" stroke="#E11D48" stroke-width="1" />
-<text x="651.0" y="371.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.8" font-weight="600" fill="#881337">污染阻断✕</text>
+<text x="651.0" y="371.4" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" fill="#881337">污染阻断✕</text>
 <path d="M 826.0 394.0 L 826.0 418.0" fill="none" stroke="#7C3AED" stroke-width="1.9" stroke-linecap="round" marker-end="url(#arr-violet)" />
 <rect x="859.2" y="396.5" width="173.6" height="21.0" rx="10.5" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1" />
 <text x="946.0" y="410.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.0" font-weight="600" fill="#0F172A">万级异构语料 / 双时态冲突时升级</text>

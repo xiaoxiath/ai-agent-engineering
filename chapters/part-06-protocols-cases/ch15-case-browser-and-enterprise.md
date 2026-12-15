@@ -14,8 +14,8 @@
 
 工程上，让 Agent 看懂并操作界面分化出两条核心技术路径，以及两者的混合形态：
 
-1. **路径 A：结构化无障碍树 / DOM 快照**（代表方案：Microsoft `playwright-mcp` [1]）
-   浏览器为了支持读屏软件，本身就维护着一棵语义清晰的**无障碍树（Accessibility Tree）**——它天然剔除了绝大多数装饰性样式和冗余 `<div>` 嵌套，只暴露交互元素的角色（如 `button`、`textbox`、`link`）、可访问名称、当前状态与节点引用（ref）。`playwright-mcp` 正是通过暴露结构化无障碍树快照驱动浏览器操作，无需在每一步发送高清像素截屏，也不依赖容易随分辨率或缩放漂移的屏幕坐标 [1]。但必须警惕**快照陈旧性（Snapshot Staleness）**：现代单页应用随时可能因异步请求、弹窗弹出或列表重排触发 DOM Reflow，导致上一轮快照里的元素 ref 失效甚至静默错位到另一个按钮；生产架构在执行高风险 `click` / `submit` 前必须重新抓取快照并核验元素角色与文本语义，且凡涉及下单、支付或不可逆提交，一律先暂停交由人类确认后再执行（架构推断）。
+1. **路径 A：结构化无障碍树 / DOM 快照（MCP 与 CLI 落盘双形态）**（代表方案：Microsoft `playwright-mcp` [1]、Vercel Labs `agent-browser` [25]、Microsoft `playwright-cli` [26]）
+   浏览器为了支持读屏软件，本身就维护着一棵语义清晰的**无障碍树（Accessibility Tree）**——它天然剔除了绝大多数装饰性样式和冗余 `<div>` 嵌套，只暴露交互元素的角色（如 `button`、`textbox`、`link`）、可访问名称、当前状态与节点引用（ref）。`playwright-mcp` 通过 MCP 工具直接向模型返回结构化无障碍树快照，无需在每一步发送高清像素截屏，也不依赖容易随分辨率或缩放漂移的屏幕坐标 [1]；而在编码 Agent 场景下，2026 年迅速走红的 **CLI + 落盘快照**路线（如 Vercel `agent-browser` [25] 与微软推出的 `playwright-cli` [26]）更进一步——通过轻量 Bash 命令操作浏览器并将无障碍快照和页面元数据落盘，避免把几十个 MCP 工具 Schema 与多轮整页 DOM 灌进对话历史（呼应第 4 章 §4.2 对比）。更前瞻的方向则是 **Chrome WebMCP** [27]：由网页自身通过浏览器原生接口声明结构化工具，让页面内 Agent 直接调用标准动作而非反复解析易变的 DOM。无论走 MCP 还是 CLI，只要依赖快照就必须警惕**快照陈旧性（Snapshot Staleness）**：现代单页应用随时可能因异步请求、弹窗弹出或列表重排触发 DOM Reflow，导致上一轮快照里的元素 ref 失效甚至静默错位到另一个按钮；生产架构在执行高风险 `click` / `submit` 前必须重新抓取快照并核验元素角色与文本语义，且凡涉及下单、支付或不可逆提交，一律先暂停交由人类确认后再执行（架构推断）。
 2. **路径 B：纯像素视觉截屏 + 坐标操作（Computer-Use）**
    直接把当前桌面或窗口画面喂给多模态模型，由模型预测 `(x, y)` 点击坐标与键盘输入序列。它不挑底层技术栈，能跨浏览器、本地电子表格、老旧 ERP 桌面客户端与远程虚拟桌面完成端到端交互。但代价同样明显：多轮高分辨率图像迅速推高输入 Token 成本与推理延迟，密集表单或滚动页面上的坐标回归容易点偏，而且页面上伪装成系统弹窗的视觉文本也会直接污染模型判断。
 3. **混合接地与结构化视觉增强（研究证据 + 架构推断）**
@@ -24,7 +24,7 @@
    - **空间标记层（Set-of-Mark, SoM）**：Yang 等人（2023）在截图上叠加可指代的数字/区域标记，让模型直接输出标记编号而非脆弱的像素坐标 [24]；
    - **应用内 Instrumentation（复杂前端 / Canvas / 游戏场景）**：面对完全没有 DOM 语义的 Canvas / WebGL 画面，仅靠外部截图远远不够——更可靠的做法是在测试环境中由应用主动暴露结构化状态树（`ui_tree` / `app_state`）、控制台与网络日志以及关键帧回放，让 Agent 用“结构化状态断言 + 关键帧视觉抽检”双信号闭环验收（架构推断）。
 
-| 维度 | 结构化无障碍树（如 Playwright MCP [1]） | 纯像素视觉截屏 + 坐标 | 混合接地策略（架构推断） |
+| 维度 | 结构化无障碍树（Playwright MCP [1] / `agent-browser` [25] / `playwright-cli` [26]） | 纯像素视觉截屏 + 坐标 | 混合接地策略（架构推断） |
 | :--- | :--- | :--- | :--- |
 | 感知输入 | 语义化角色、名称与稳定引用 ID | 完整或裁剪后的屏幕位图 | 默认无障碍树，缺损区域按需补截图 |
 | 定位稳定性 | 不受窗口尺寸与缩放影响，精准稳定 | 易受分辨率、滚动偏移与密集元素干扰 | 常规控件稳健，异构界面可兜底 |
@@ -70,7 +70,7 @@ AgentDojo（Debenedetti et al., 2024）通过 97 个真实工具交互任务与�
 
 ### `pass^k` 与双控协作：为什么“跑通一次 Demo”毫无意义
 
-Shunyu Yao 等人（2024）在 **τ-bench** 中构建了**模拟用户（User Simulator）与受真实业务规则约束的零售/航空仿真业务环境**之间的多轮交互评测——例如特定品类拆封后不可退、改签差价计算、必须先核验用户身份与订单状态才能调用写接口——并提出了极其刺痛工程现实的指标 **`pass^k`**（同一任务独立运行 $k$ 次且次次完全合规成功的概率）[9]。
+Shunyu Yao 等人（2024）在 **τ-bench** 中构建了**模拟用户（User Simulator）与受真实业务规则约束的零售/航空仿真业务环境**之间的多轮交互评测——例如特定品类拆封后不可退、改签差价计算、必须先核验用户身份与订单状态才能调用写接口；评测并非靠裁判凭对话观感打分，而是将每轮对话结束后**仿真数据库的最终状态**（及必要输出）与标准答案状态做严格确定性比对 [9][28]——并提出了极其刺痛工程现实的指标 **`pass^k`**（同一任务独立运行 $k$ 次且次次完全合规成功的概率）[9]。
 
 它的数学含义非常残酷：在聊天问答里，人们习惯看 `pass@k`（试 $k$ 次只要有一次蒙对就算行）；但在企业交易里，客户不会允许你“十次退款里九次合规、一次违规多退两千块”。哪怕单次成功率达到看似体面的水平，连续运行多次后 `pass^k` 仍会按幂次衰减，把偶发失误放大成不可承受的合规事故 [9]。
 
@@ -82,7 +82,14 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 ## 15.3 端到端实战拆解：`enterprise-agent-demo.ts` 全书支柱总装
 
-我们通过 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 看一次完整的生产级总装。需要提前说明其运行边界：该演示在单个离线 CLI 脚本中采用确定性 `ScriptedModelProvider` 与内存模拟支付回调，但真实走完了**原子磁盘检查点落盘 → 新实例从磁盘重载 → 密码学绑定一次性审批 → 经由 `runAgentLoop` 与 `createPolicyHook` 恢复执行 → 第三个独立实例跨进程幂等重放**的全链路，将全书五根支柱严丝合缝地拧成一条退款流水线：
+我们通过 [enterprise-agent-demo.ts](../../code-examples/src/examples/enterprise-agent-demo.ts) 看一次完整的生产级总装。
+
+> **本案证据边界（真实 / 模拟 / 未覆盖）**
+> - **真实系统执行**：跨实例原子磁盘检查点落盘与重载、`JsonlEventStore` 跨进程文件锁追加、跨会话 `(tenantId, idempotencyKey)` 独立幂等账本与写前 `pending` 恢复、绑定参数摘要的一次性 `ApprovalGrant` 策略校验、AG-UI 1.0 事件流翻译（外加 `demo:mcp-lab` 中的真实 `127.0.0.1` HTTP 重启与独立 OS 子进程测试）。
+> - **确定性模拟**：离线 CLI 演示采用脚本化的 `ScriptedModelProvider` 与内存支付回调；Browser 架构（§15.1）为蓝图剖析而非附带实测浏览器驱动。
+> - **本演示未覆盖**：真实支付网关外部网络抖动对账接口、企业 SSO 身份签发与多副本 PostgreSQL 集群部署（建表脚手架见 `code-examples/infra/`）。
+
+整条退款流水线将全书五根支柱严丝合缝地拧成闭环：
 
 ![图 15-2：企业级退款 Agent 跨进程持久化审批与幂等重放时序](../../assets/diagrams/ch15-enterprise-refund-sequence.svg)
 
@@ -90,10 +97,10 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 | 生产支柱 | 核心组件与源码链接 | 在退款流水线中的确定性契约 |
 | :--- | :--- | :--- |
-| **策略门禁与强绑定审批** | `createPolicyHook` / `createApprovalGrant`（[policy-engine.ts](../../code-examples/src/security/policy-engine.ts)） | 放行只读 `lookup_order`，拦截 `irreversible` 的 `issue_refund` 触发 `interrupted_for_approval`；恢复时必须凭绑定 `sessionId + callId + toolName + sha256(规范化参数)` 的单次 `ApprovalGrant` 完整穿过 `runAgentLoop` + `createPolicyHook` 核验放行，绝不绕开策略层直调工具 |
+| **策略门禁与强绑定审批** | `createPolicyHook` / `createApprovalGrant`（[policy-engine.ts](../../code-examples/src/security/policy-engine.ts)） | 放行只读 `lookup_order`，拦截 `irreversible` 的 `issue_refund` 触发 `interrupted_for_approval`；恢复时必须凭绑定 `sessionId + callId + toolName + sha256(规范化参数)`（可选附加 `expiresAt` 与 `expectedStateHash`）的单次 `ApprovalGrant` 完整穿过 `runAgentLoop` + `createPolicyHook` 核验放行，绝不绕开策略层直调工具 |
 | **原子检查点与跨实例恢复** | `FileCheckpointStore`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | Phase 1 从 `EventBus` 的真实 `tool_call_blocked` 事件动态捕获 `pendingToolCall`（零硬编码），以带 `v2.` 前缀的小写 `hex` 文件名（防大小写不敏感文件系统碰撞）经临时文件 + `fsync` + 原子 `rename` 落盘；`load` 仅在 `ENOENT` 时返回 `null`、损坏 JSON 直接抛错 Fail-Closed；Phase 2 新建 `storeB` 模拟新进程重载 |
-| **会话串行与业务键幂等** | `executeIdempotentEffect`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | 按 `sessionId` 粒度串行加锁，执行前重读磁盘最新检查点，以**不可变业务请求 ID**（`refund-req:REQ-9042`）作为幂等键缓存 `completedEffects`，彻底封死跨实例重试或参数篡改导致的二次扣款 |
-| **追加式事件溯源审计** | `JsonlEventStore`（[event-store.ts](../../code-examples/src/runtime/event-store.ts)） | 跨进程实例 `eventStoreA` / `eventStoreB` 延续单调递增序号，无遗漏持久化 Phase 1 与 Phase 2 全部 17 条原始 `AgentEvent` |
+| **跨会话全局业务键幂等** | `executeIdempotentEffect`（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)） | 按 `(tenantId, idempotencyKey)` 写入独立锁定的全局效应账本（`v2.effect.<sha256>.json`），执行前先写 `pending` 意图：成功才记入 `completedEffects`（跨会话重试同样零二次扣款），返回 `isError: true` 时清理 `pending` 允许安全重试，遇崩溃遗留 `pending` 则走 `reconcile()` 对账（回归测试见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)） |
+| **追加式事件溯源审计** | `JsonlEventStore`（[event-store.ts](../../code-examples/src/runtime/event-store.ts)） | 跨进程原子文件锁 + 严格单调递增序号校验，无遗漏持久化 Phase 1 与 Phase 2 全部 17 条原始 `AgentEvent` |
 | **AG-UI 1.0 审批/拒审分道** | `createAgUiTranslator` / `encodeSseFrame`（[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)） | 遵循 **AG-UI 1.0 协议** [13]：会话启动自动补发基线 `STATE_SNAPSHOT`；将 `requiresApproval: true`（写 `/pendingApproval` 含结构化参数）与硬策略拒绝（追加 `/blockedToolCalls/-`）严格分道，并在 Phase 1 暂停时于 `RUN_FINISHED` 中发出标准 `outcome: { type: "interrupt", interrupts: [...] }` |
 
 整条流水线中，有两段最值得一线架构师盯紧的业务级防错契约。第一段位于 `issue_refund`（`sideEffect: "irreversible"`）的执行体内：**幂等键必须锚定不可变的业务工单号 `requestId`，绝不把可被篡改或重算的 `amountUsd` 拼进键名**，否则一旦模型或重试逻辑把金额改成不同数字就会穿透幂等表造成二次扣款：
@@ -156,7 +163,20 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 
 逐项拆解这组实测数字背后的精确因果：
 - **`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"` 与 `finalCheckpointStatus: "completed"`**：Phase 1 先完成只读查单，再精准卡死在不可逆退款前并从真实事件捕获待审批调用原子落盘；Phase 2 由新实例 `storeB` 从磁盘重载，凭借绑定的单次 `ApprovalGrant` 完整穿过 `runAgentLoop` + `createPolicyHook` 执行退款并输出带流水号 `TX-8821` 的最终答复；代码显式断言 `run2.stopReason === "completed"` 且通过 `storeC` 持久化与重放核验后，才将最终检查点原子更新为 `completed` 并清空 `pendingToolCall`。
-- **`refundExecutions: 1`**：Phase 2 首次执行 `issue_refund` 时以不可变业务请求 ID `refund-req:REQ-9042` 落盘 `completedEffects`；随后第三个独立实例 `storeC` 从磁盘重载，先断言 `completedEffects[refundKey]` 已落盘，再以**一旦调用即抛错的重放守卫回调**执行 `executeIdempotentEffect` 并断言 `replayCheck.replayed === true`，严格保证零二次扣款（在真实生产环境中，下游支付网关也须消费同一业务幂等键以封闭本地写盘前的双写崩溃窗口，详见第 8 章）。
+- **`refundExecutions: 1`**：Phase 2 首次执行 `issue_refund` 时以不可变业务请求 ID `refund-req:REQ-9042` 在跨会话全局效应账本与会话检查点同步落盘 `completedEffects`；随后第三个独立实例 `storeC` 从磁盘重载，先断言 `completedEffects[refundKey]` 已落盘，再以**一旦调用即抛错的重放守卫回调**执行 `executeIdempotentEffect` 并断言 `replayCheck.replayed === true`——不仅同一会话、即便用户在另一个新会话里重提同一 `requestId` 也能严格保证零二次扣款（在真实生产环境中，下游支付网关也须消费同一业务幂等键并配合 `reconcile()` 对账以封闭本地写盘前的崩溃窗口，详见第 8 章）。
+
+### 生产级 HITL 审批完整生命周期（不止“点批准”一条开心路径）
+
+真实企业业务里，人工审批挂起几小时甚至隔夜是家常便饭；如果状态机只写了 `approved` 一条路径，线上迟早会撞上“批了个过期的单”“审批期间订单已被客服手动改了金额”等合规事故。生产控制面必须把 HITL 审批的六种终态/异常态全部做成确定性 Fail-Closed 转移（核心凭证过期与业务状态漂移校验已在 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 实现）：
+
+| 审批状态 / 分支 | 触发条件 | 确定性控制面动作 |
+| :--- | :--- | :--- |
+| **`approved`（正常核销）** | 人类审阅参数后签发一次性 `ApprovalGrant`，恢复时参数哈希、时效与业务状态全部匹配 | 仅在 `phase !== "precheck"` 原子消费凭证，执行写工具并记入跨会话幂等账本 |
+| **`rejected`（人工驳回）** | 审核人点击拒绝并填写原因 | 不执行工具，将结构化驳回原因回填给会话或直接将检查点终结为 `status: "rejected"`（参考 `infra/schema.sql` 约束） |
+| **`expired`（审批超时）** | 恢复时刻 `now > grant.expiresAt` 或超过业务等待窗口 | Fail-Closed 拒绝执行，清空过期待办并通知发起方按最新上下文重新申请 |
+| **`withdrawn`（发起方撤回）** | 审批落地前客户取消工单或发起人撤销任务 | 置检查点为 `aborted`/`cancelled` 并作废未消费凭证，防后续误批触发滞后副作用 |
+| **`state_drifted`（业务状态漂移）** | 审批等待期间订单金额/状态变更，导致 `grant.expectedStateHash !== liveStateHash` | Fail-Closed 拦截执行，要求 Agent 重新查单并按最新事实重新发起审批 |
+| **`resume_failed`（恢复执行失败）** | 核销通过后下游返回可重试业务错误（`isError: true`）或调用后进程崩溃 | `isError: true` 不毒化幂等账本允许安全重试；崩溃遗留的 `pending` 状态必须先调 `reconcile()` 向外部网关对账再决定续跑还是人工介入 |
 - **`storedEvents: 17` 与 `agUiFrames: 17`**：
   - **Phase 1 共 9 条审计事件 → 9 帧 AG-UI 1.0 SSE**：`run_started`（展开为 `RUN_STARTED` + `STATE_SNAPSHOT` 共 2 帧）、`step_started`×2（2 帧）、`model_responded`×2（仅内部记账审计，0 帧）、`tool_call_started`（`TOOL_CALL_START` 1 帧）、`tool_call_completed`（展开为 `TOOL_CALL_END` + `TOOL_CALL_RESULT` 共 2 帧）、`tool_call_blocked`（`/pendingApproval` `STATE_DELTA` 1 帧）、`run_finished`（`RUN_FINISHED` 1 帧，由 `createAgUiTranslator` 附带 AG-UI 1.0 `outcome: { type: "interrupt", interrupts: [...] }`）；
   - **Phase 2 共 8 条审计事件 → 8 帧 AG-UI 1.0 SSE**：`run_started`（2 帧：`RUN_STARTED` + `STATE_SNAPSHOT`）、`step_started`×2（2 帧）、`model_responded`×2（0 帧）、`tool_call_started`（已批准的 `issue_refund`，1 帧）、`tool_call_completed`（2 帧：`TOOL_CALL_END` + `TOOL_CALL_RESULT`）、`run_finished`（1 帧，`outcome: { type: "success" }`）。两阶段合计仍精确保持 `storedEvents: 17`、`agUiFrames: 17` 与 `finalCheckpointStatus: "completed"`。
@@ -166,7 +186,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 > `enterprise-agent-demo.ts` 已经把磁盘检查点、强绑定审批和幂等重放串成了闭环，但它还在单进程里用内存回调模拟外部支付。很多团队一上线才发现：真正把系统扯碎的，是跨网络进程重启那一瞬间的状态裂缝。为了让你在本机零外部依赖也能亲手踩过这条真实边界，我在配套仓库里专门补了一套零 Mock 本地实验 `npm run demo:mcp-lab`（[local-hygiene-mcp-demo.ts](../../code-examples/src/examples/local-hygiene-mcp-demo.ts)），把整条 HITL + 幂等链路直接搬过真实的 `127.0.0.1` HTTP MCP 重启边界：
 > 1. **服务端 A 只读体检 + 敏感暂存暂停**：先经真实 HTTP 调起只读的 `audit_workspace`，自动跳过指向工作区外的符号链接 `outside-link.tmp`，并扫描源码与配置引用（涵盖目录路径与根目录 `./report.log`）把受引用文件标为受保护路径（直连试图动它直接返回 `PROTECTED_PATH_REFUSED`）；当模型请求把过期缓存 `cache/stale-build.tmp` 移入 `_to-clean/` 暂存区（绝不直接调用 `rm`）时，`stage_for_cleanup` 触发 `interrupted_for_approval`，原子落盘检查点与 JSONL 事件流。
 > 2. **彻底关停服务端 A，拉起全新服务端 B 实例并磁盘重载**：直接 `serverA.close()` 断掉旧服务，在同一演示进程内另起全新的 HTTP 服务端 B 实例与新磁盘存储实例重载检查点（真实跨操作系统子进程重启持久化则在 [zero-mock-mcp-lab.test.ts](../../code-examples/tests/zero-mock-mcp-lab.test.ts) 中独立拉起子 `node` 进程验证）——模拟的正是真实生产里“审批人去吃了个午饭，期间后端 Pod 滚了一次版、地址和内存全换了”的残酷常态。
-> 3. **重启窗口防 Rug Pull + 验签审批恢复**：在把人类签发的一次性绑定 `ApprovalGrant` 喂回循环之前，宿主先拿 `ToolPinRegistry` 重新核验服务端 B 暴露工具的 SHA-256 指纹，确认重启前后工具定义一字未改；随后穿过 `runAgentLoop` 与 `createPolicyHook` 走真实 HTTP 完成写前意图落盘与原子无覆盖暂存（`link` + `unlink`），核验 `cache/stale-build.tmp` 已安全进入 `_to-clean/` 而受保护文件纹丝未动。
+> 3. **重启窗口防 Rug Pull + 核验审批恢复**：在把人类签发的一次性绑定 `ApprovalGrant` 喂回循环之前，宿主先拿 `ToolPinRegistry` 重新核验服务端 B 暴露工具的 SHA-256 指纹，确认重启前后工具定义一字未改；随后穿过 `runAgentLoop` 与 `createPolicyHook` 走真实 HTTP 完成写前意图落盘与原子无覆盖暂存（`link` + `unlink`），核验 `cache/stale-build.tmp` 已安全进入 `_to-clean/` 而受保护文件纹丝未动。
 > 4. **按工作区隔离 + `operationId` 绑定的幂等重放与崩溃恢复**：紧接着把完全相同 `operationId` 的 `stage_for_cleanup` HTTP 请求再打一遍给服务端 B——服务端用“规范化工作区路径 + `operationId`”隔离持久化回执（并在落盘回执前先落写前意图以兜底“移完文件即崩溃”的恢复窗口），重放直接返回原始成功结果，既不会因为源文件已移走而报错，也不会在不同工作区或重建同名文件时产生“假绿”误报。
 >
 > 跑通单机跨重启之后，当你准备走向多 Worker 高可用部署，别再用本地文件锁硬扛——直接参考配套基础设施脚手架 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)（默认锁死 `127.0.0.1:5432` 拉起 PostgreSQL 17，强制外部传入口令并自动创建非超级用户运行时角色 `agent_app`）与 [schema.sql](../../code-examples/infra/schema.sql)，把检查点、事件日志、幂等副作用表与单调递增的 `lease_epoch` 租约围栏落进同一套关系型事务里，彻底封死多 Worker 脑裂覆盖。
@@ -194,7 +214,7 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 落地这套路线图时，可观测性基础设施不能事后补装。在第一天就把 `EventBus` 对接到遵循 **OpenTelemetry GenAI Semantic Conventions** [19] 的追踪链路中，并接入支持 OTLP 的开源可观测与评测平台（如 **Langfuse** [20] 或 **Arize Phoenix** [21]），把每一次模型调用、工具报错、策略拦截、人工审批结果与实际费用串成同一条 `traceId`。唯有如此，团队才能把线上真实被人工驳回的案例源源不断地沉淀回回归评测集，让系统越跑越稳。
 
 > **2026 生态版本快照**
-> 本章确立的**结构化感知与快照复验、致命三要素解耦、Egress Proxy 网络出口隔离、强绑定一次性 HITL 审批、不可变业务键幂等**以及四阶段渐进上线纪律，属于不随框架更迭的长期架构护栏；而文中的评测基准（OSWorld、BrowseComp、AgentDojo、τ-bench / τ²-Bench、VisualWebArena）、OWASP *Top 10 for Agentic Applications for 2026*、CaMeL / OmniParser / SoM 研究成果，以及 Playwright MCP、Temporal、Restate、DBOS、LangGraph、Langfuse 与 Arize Phoenix 等具体工具版本，均为 2026 年生态截面快照。完整出处与版本追踪请参阅 [附录 B](../../appendix/appendix-b-references.md)。
+> 本章确立的**结构化感知与快照复验、致命三要素解耦、Egress Proxy 网络出口隔离、强绑定一次性 HITL 审批、不可变业务键幂等**以及四阶段渐进上线纪律，属于不随框架更迭的长期架构护栏；而文中的评测基准（OSWorld、BrowseComp、AgentDojo、τ-bench / τ²-Bench、VisualWebArena）、OWASP *Top 10 for Agentic Applications for 2026*、CaMeL / OmniParser / SoM 研究成果，以及 Playwright MCP、`agent-browser`、`playwright-cli`、Chrome WebMCP、Temporal、Restate、DBOS、LangGraph、Langfuse 与 Arize Phoenix 等具体工具版本，均为 2026 年生态截面快照。完整出处与版本追踪请参阅 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -272,3 +292,11 @@ Anthropic 在 *Building effective AI agents*（2024）[11] 与 *Demystifying eva
 [23] Yadong Lu et al. / Microsoft (2024-08-01). *OmniParser for Pure Vision Based GUI Agent*. https://arxiv.org/abs/2408.00203 — 提出将 UI 截图解析为结构化可交互区域与语义表示的方法（开源实现：https://github.com/microsoft/OmniParser ），支撑结构化视觉 Grounding 路径。
 
 [24] Jianwei Yang et al. / Microsoft (2023-10-17). *Set-of-Mark Prompting Unleashes Extraordinary Visual Grounding in GPT-4V*. https://arxiv.org/abs/2310.11441 — 提出在图像上叠加空间可指代标记（SoM）以显著增强多模态模型视觉定位能力（开源仓库：https://github.com/microsoft/SoM ）。
+
+[25] Vercel Labs. *`agent-browser` — Headless Browser Automation CLI for AI Agents*. https://github.com/vercel-labs/agent-browser — 支撑本章关于编码/浏览 Agent 采用轻量 CLI + 落盘无障碍快照以降低 MCP 上下文膨胀的 2026 实践路线。
+
+[26] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 支撑本章关于 CLI 化浏览器快照与 MCP 形态按场景分流的对比说明。
+
+[27] Chrome for Developers. *WebMCP*. https://developer.chrome.com/docs/ai/webmcp — 支撑本章关于网页通过浏览器原生接口直接向页面内 Agent 暴露结构化工具的前沿方向。
+
+[28] Sierra Research. *τ-bench Official Repository (`sierra-research/tau-bench`)*. https://github.com/sierra-research/tau-bench — 支撑本章关于 τ-bench 以最终仿真数据库状态对比（而非主观观感）执行确定性评分的官方实现依据。

@@ -99,6 +99,8 @@ export async function runAgentLoop(
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
   };
 
   let lastSignature = "";
@@ -170,6 +172,7 @@ export async function runAgentLoop(
       }
 
       let response;
+      const modelStartedAt = Date.now();
       try {
         response = await config.provider.generate(
           {
@@ -181,21 +184,76 @@ export async function runAgentLoop(
           config.signal
         );
       } catch (err) {
+        const durationMs = Math.max(0, Date.now() - modelStartedAt);
         if (config.signal?.aborted) {
           return finish("aborted", "", "Model invocation aborted by caller signal");
         }
         const msg = err instanceof Error ? err.message : String(err);
+        const errObj = err as { status?: number; statusCode?: number; code?: string };
+        const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(msg);
+        const statusCode =
+          typeof errObj?.statusCode === "number"
+            ? errObj.statusCode
+            : typeof errObj?.status === "number"
+              ? errObj.status
+              : httpMatch
+                ? Number(httpMatch[1])
+                : undefined;
+        const errorCode =
+          typeof errObj?.code === "string"
+            ? errObj.code
+            : statusCode !== undefined
+              ? `http_${statusCode}`
+              : "provider_error";
+        try {
+          await safeEmit({
+            type: "model_call_failed",
+            sessionId,
+            step,
+            timestamp: Date.now(),
+            model: config.model,
+            channel: config.provider.name,
+            durationMs,
+            statusCode,
+            errorCode,
+            message: msg,
+          });
+        } catch {
+          // Preserve original provider error if observer fails.
+        }
         return finish("error", "", `Model invocation failed: ${msg}`);
       }
+      const modelDurationMs = Math.max(0, Date.now() - modelStartedAt);
 
       if (config.signal?.aborted) {
         return finish("aborted", "", "Run aborted after model response");
       }
 
+      const declaredWrite = response.usage.cacheWriteTokens ?? 0;
+      const opt5m = response.usage.cacheWrite5mTokens;
+      const opt1h = response.usage.cacheWrite1hTokens;
+      let turnWrite5m: number;
+      let turnWrite1h: number;
+      if (opt5m !== undefined && opt1h !== undefined) {
+        turnWrite5m = opt5m;
+        turnWrite1h = opt1h;
+      } else if (opt5m !== undefined) {
+        turnWrite5m = opt5m;
+        turnWrite1h = Math.max(0, declaredWrite - turnWrite5m);
+      } else if (opt1h !== undefined) {
+        turnWrite1h = opt1h;
+        turnWrite5m = Math.max(0, declaredWrite - turnWrite1h);
+      } else {
+        turnWrite5m = declaredWrite;
+        turnWrite1h = 0;
+      }
+
       totalUsage.inputTokens += response.usage.inputTokens;
       totalUsage.outputTokens += response.usage.outputTokens;
       totalUsage.cacheReadTokens += response.usage.cacheReadTokens ?? 0;
-      totalUsage.cacheWriteTokens += response.usage.cacheWriteTokens ?? 0;
+      totalUsage.cacheWriteTokens += Math.max(declaredWrite, turnWrite5m + turnWrite1h);
+      totalUsage.cacheWrite5mTokens += turnWrite5m;
+      totalUsage.cacheWrite1hTokens += turnWrite1h;
 
       messages.push(response.message);
 
@@ -206,6 +264,8 @@ export async function runAgentLoop(
         step,
         timestamp: Date.now(),
         model: config.model,
+        channel: config.provider.name,
+        durationMs: modelDurationMs,
         finishReason: response.finishReason,
         usage: response.usage,
         contentPreview: response.message.content.slice(0, 120),
@@ -252,6 +312,30 @@ export async function runAgentLoop(
           }
         }
         continue;
+      }
+
+      // Abnormal non-recoverable finish guard (Ch01/Ch02): NEVER execute tool calls
+      // emitted alongside `content_filter` or `error`. Append paired error tool results
+      // so the message transcript remains structurally valid, then fail closed.
+      if (
+        (response.finishReason === "content_filter" || response.finishReason === "error") &&
+        toolCalls.length > 0
+      ) {
+        for (const call of toolCalls) {
+          messages.push({
+            role: "tool",
+            toolCallId: call.id,
+            toolName: call.name,
+            content: `[ABNORMAL_MODEL_FINISH] Tool call "${call.name}" was NOT executed because model terminated abnormally (finishReason=${response.finishReason}).`,
+            isError: true,
+            provenance: "tool_output",
+          });
+        }
+        return finish(
+          "error",
+          response.message.content,
+          `Model terminated abnormally with tool calls (finishReason=${response.finishReason})`
+        );
       }
 
       // Terminal non-tool outcomes: distinguish normal stop from truncation/error,

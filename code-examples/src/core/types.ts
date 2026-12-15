@@ -32,7 +32,7 @@ export interface TokenUsage {
 }
 
 /**
- * Provider-native opaque reasoning block (Ch01 / Ch13):
+ * Provider-native opaque reasoning block (Ch01 / Ch12):
  * preserves Anthropic `thinking`/`redacted_thinking` signatures, OpenAI Responses
  * `reasoning.encrypted_content`, or Gemini `thoughtSignature` within the same
  * provider family—and MUST be stripped when crossing provider families.
@@ -44,6 +44,14 @@ export interface OpaqueReasoningBlock {
   readonly signature?: string;
 }
 
+/** Structured handoff state carried across repeated Tier-2 context compactions (Ch03). */
+export interface CompactionHandoffState {
+  readonly objectives: readonly string[];
+  readonly recentFailures: readonly string[];
+  readonly offloadedPointers: readonly string[];
+  readonly completedActions: readonly string[];
+}
+
 export interface Message {
   readonly role: Role;
   readonly content: string;
@@ -51,7 +59,7 @@ export interface Message {
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly isError?: boolean;
-  /** Optional disk pointer preserved across Tier-1 compaction when raw output was offloaded. */
+  /** Optional disk pointer preserved across Tier-1/Tier-2 compaction when raw output was offloaded. */
   readonly offloadedPath?: string;
   /** Provenance / taint tag used by Ch09 capability policy checks. */
   readonly provenance?: "trusted_user" | "system" | "untrusted_external" | "tool_output";
@@ -59,6 +67,8 @@ export interface Message {
   readonly taintedPrivateData?: boolean;
   /** Tool names absorbed into a compacted summary (for monotonic security auditing). */
   readonly compactedToolNames?: readonly string[];
+  /** Structured state preserved and merged across repeated Tier-2 compactions (Ch03). */
+  readonly compactionSummary?: CompactionHandoffState;
   /** Optional provider-native opaque reasoning state carried across same-provider turns. */
   readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
 }
@@ -149,6 +159,8 @@ export interface AgentRunResult {
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    cacheWrite5mTokens?: number;
+    cacheWrite1hTokens?: number;
   };
   readonly errorMessage?: string;
 }

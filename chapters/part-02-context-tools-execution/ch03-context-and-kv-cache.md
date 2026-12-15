@@ -48,10 +48,11 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 光看倍率不够直观，我们用一组严格基于 Anthropic 官方倍率 [5] 的纯理论算例，算一笔 20 轮编码任务的账（简化假设：静态前缀含系统指令与工具 Schema 共 10,000 Token，每轮追加 1,000 Token 新消息；**每一轮均在累计前缀与上一轮消息末尾正确设置缓存断点、满足最小 Token 门槛并实现完整前缀复用**；所有轮次在 5 分钟 TTL 内连续完成，以下仅统计输入等效成本，忽略输出 Token）：
 
 - **20 轮累计原始输入总量**：第 $k$ 轮输入 $10{,}000 + 1{,}000k$ Token，20 轮合计 $410{,}000$ Token。
-- **场景 A（前缀每轮失活，如顶部含动态时间戳）**：每次都无法命中前缀。按无缓存 $1.0\times$ 计，等效成本为 **410,000** 基准输入单位；若开了显式缓存标记却每轮击穿（按 $1.25\times$ 重复写入），等效成本反而膨胀到 **512,500** 基准输入单位。
-- **场景 B（前缀稳定 + 仅追加历史）**：第 1 轮写入 $11{,}000$ Token；第 2 至第 20 轮每轮命中上一轮全部前缀（累计 Cache Read = $380{,}000$ Token），仅新增写入 $1{,}000$ Token（累计 Cache Write = $30{,}000$ Token）。等效成本为 $30{,}000 \times 1.25 + 380{,}000 \times 0.1 = 37{,}500 + 38{,}000 =$ **75,500** 基准输入单位。
+- **场景 A（前缀每轮彻底失活，如顶部含动态时间戳或每次切换全新冷上游）**：每次都无法命中前缀。按无缓存 $1.0\times$ 计，等效成本为 **410,000** 基准输入单位；若开了显式缓存标记却每轮击穿（按 $1.25\times$ 重复写入），等效成本膨胀到 **512,500** 基准输入单位（极端最坏值，约粘性命中的 **6.8×**）。
+- **场景 B（两池轮询且缓存未过期——最常见的真实中间态）**：若中转网关在 2 个独立缓存域 A/B 之间简单轮询且 TTL 内未被逐出，第 1 轮在 A 写 $11{,}000$、第 2 轮在 B 写 $12{,}000$；第 3–20 轮每次命中两轮前同一域的历史并多写 $2{,}000$ Token 增量，累计 Cache Write $= 59{,}000$、Cache Read $= 351{,}000$。等效成本为 $59{,}000 \times 1.25 + 351{,}000 \times 0.1 = 73{,}750 + 35{,}100 =$ **108,850** 基准输入单位（约粘性命中的 **1.44×**）。只有当池子数量扩大、热缓存被跨租户逐出，或轮间距超过 5 分钟 TTL 反复重填时，成本才会进一步滑向 $3\times$–$6.8\times$ 的失活区。
+- **场景 C（前缀稳定 + 粘性路由 + 仅追加历史）**：第 1 轮写入 $11{,}000$ Token；第 2 至第 20 轮每轮命中上一轮全部前缀（累计 Cache Read $= 380{,}000$ Token），仅新增写入 $1{,}000$ Token（累计 Cache Write $= 30{,}000$ Token）。等效成本为 $30{,}000 \times 1.25 + 380{,}000 \times 0.1 = 37{,}500 + 38{,}000 =$ **75,500** 基准输入单位。
 
-同样是 20 轮任务、一字未删，仅仅是守住了前缀稳定性与合理断点布局，输入成本就从 410,000 单位直降到 75,500 单位——省下了超过 81%；如果对比“开了缓存却每轮击穿”的事故现场，成本差距更是接近 7 倍。
+同样是 20 轮任务、一字未删，守住前缀稳定性、断点布局与同槽粘性路由，就能把输入等效成本从无缓存的 410,000 压到 75,500（省下 81.6%）；即便只是 2 池轮询也会白白多花 44% 账单，而一旦叠加缓存逐出、TTL 过期或顶部注入动态时间戳，账单就会直冲近 7 倍。
 
 > **工程经验（TTL 选型）**：连续自动化执行循环（轮间距只有几秒到几十秒）优先使用 5 分钟 TTL（1.25× 写入成本更低，每次命中都会刷新有效期）；只有当会话包含人工审批等待、用户长时间思考回复，且前缀体量足够大时，才值得为 1 小时 TTL 支付 2× 的写入溢价 [5]。
 
@@ -85,7 +86,7 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 这套实现里有四个值得直接照搬到生产环境的细节：
 
 1. **三段式稳定分层**：`buildStablePrefix` 把基础系统指令、仓库级契约（`AGENTS.md`）和技能轻量索引（仅名称与简介，见第 4 章）按固定顺序与分隔符拼接，天然把高稳定性的全局配置锁在最前面。
-2. **基于确定性码点排序消除工具抖动**：无论外部插件或 MCP Server 以什么顺序注册工具，`compareCodePoint`（`L13–L15`，直接比较码点 `a < b ? -1 : a > b ? 1 : 0`）都会将其归一化为严格且与操作系统区域设置（Locale）无关的字节序；前两章核心执行循环 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L45–L47`、`L87–L90`）在过滤非延迟工具时也采用了完全一致的码点排序契约，避免因跨节点 `localeCompare` 差异或注册顺序抖动导致缓存击穿。
+2. **基于确定性码点排序消除工具抖动**：无论外部插件或 MCP Server 以什么顺序注册工具，`compareCodePoint`（`L13–L15`，直接比较码点 `a < b ? -1 : a > b ? 1 : 0`）都会将其归一化为严格且与操作系统区域设置（Locale）无关的字节序；前两章核心执行循环 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L48–L50`、`L90–L93`）在过滤非延迟工具时也采用了完全一致的码点排序契约，避免因跨节点 `localeCompare` 差异或注册顺序抖动导致缓存击穿。
 3. **`prefixHash` 是本地内容漂移检测器，真命中必须看服务端回执与路由亲和**：`prefixHash` 用 `"\0"` 分隔符把 `systemPrompt` 与序列化后的 `sortedTools` 一并做 SHA-256 指纹，供 `PrefixStabilityGuard` 在本地第一时间捕获“有人不小心塞进了时间戳或重排了工具”这类内容漂移并在单元测试或监控里拉红。但务必清醒：**本地 `cacheStable: true` 只说明发出去的内容没变，并不等同于服务端一定命中了缓存**（还受最小 Token 门槛、断点位置、TTL 过期与**上游路由槽位**影响——如果外层中转网关采用轮询把第 1 轮发到账号 A、第 2 轮发到账号 B，即便前缀逐字节一致，命中率依然会归零，详见[第 12 章 §12.2](../part-05-eval-observability/ch12-production-platform.md)的缓存亲和路由）。真实缓存命中率必须以模型服务端返回的 `cacheReadTokens` 用量遥测为准——尤其要注意，本书 [types.ts](../../code-examples/src/core/types.ts)（`L17–L32`）将 `TokenUsage.inputTokens` 统一归一化为**含缓存读写的总输入 Token**（对齐 OpenAI `prompt_tokens` 与 OpenTelemetry GenAI 规范），而 Anthropic 原生 API 返回的 `input_tokens` **不含** `cache_read_input_tokens` 与 `cache_creation_input_tokens`，在 Provider 适配器里必须三者相加后再填入 `inputTokens`，否则缓存命中率与账单统计都会严重失真。
 4. **CJK 感知的本地启发式估算与生产预算边界**：中文字符在主流 BPE 分词器中往往远密于英文，简单按“字符数 / 3.5”会严重低估中文上下文体积。`estimateTokens`（`L22–L40`）将常见 CJK 及全角标点区间保守按约 **1 Token/字**计、其余拉丁字符与代码按约 **3.5 字符/Token**计，再给每条消息加上 6 Token 的角色封装开销。它明确定位为**发起调用前的零开销本地启发式估算**；在生产预算控制中，还必须把系统提示词、工具 Schema 体积以及输出 Token 预留（`maxTokens`）一并纳入总预算，或直接调用模型厂商提供的服务端 Token 计数接口（如 Anthropic `count_tokens`）做精确校验。
 
@@ -112,15 +113,15 @@ Prompt Caching（前缀缓存）的机制非常朴素：**只要本次请求从�
 
 在绝大多数编码或运维 Agent 轨迹里，真正把上下文撑爆的并不是模型自己的思考语句，而是几轮之前 `run_tests`、`grep_files`、读取长日志或查询大 JSON 吐出来的原始工具输出（工程经验）。一旦模型在下一轮已经根据报错定位到了具体函数，那些留在 8 轮以前的几千行堆栈输出就彻底变成了负资产。
 
-Tier 1 的核心思路极其克制：**划出一个最近尾窗（如最近 6 条消息，并对齐到合法的对话轮次边界）完全不动，仅对尾窗之外、篇幅过长的历史 `tool` 消息进行裁剪**，只保留工具名、原始字符数与短预览。如果在工具返回阶段已经把完整原始输出落盘（例如写入本地工作区临时文件，并在 `ToolResult.offloadedPath` 中记录路径），[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L637`）会把该路径透传到 `Message.offloadedPath`；Tier 1 裁剪时会显式保留这一磁盘指针（`offloaded=<path>`），使本次压缩**信息无损且完全可逆** [4]——模型后续真要回溯细节，只需凭路径再去按行读取原文件。反之，若工具输出未曾落盘，Tier 1 会诚实地打上 `lossy=true` 标记，提醒调用方与模型这是一次有损截断。
+Tier 1 的核心思路极其克制：**划出一个最近尾窗（如最近 6 条消息，并对齐到合法的对话轮次边界）完全不动，仅对尾窗之外、篇幅过长的历史 `tool` 消息进行裁剪**，只保留工具名、原始字符数与短预览。如果在工具返回阶段已经把完整原始输出落盘（例如写入本地工作区临时文件，并在 `ToolResult.offloadedPath` 中记录路径），[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L721`）会把该路径透传到 `Message.offloadedPath`；Tier 1 裁剪时会显式保留这一磁盘指针（`offloaded=<path>`），使本次压缩**信息无损且完全可逆** [4]——模型后续真要回溯细节，只需凭路径再去按行读取原文件。反之，若工具输出未曾落盘，Tier 1 会诚实地打上 `lossy=true` 标记，提醒调用方与模型这是一次有损截断。
 
 ### Tier 2：结构化交接摘要（Structured Handoff Summary）
 
-如果任务持续几十轮，连 Tier 1 裁完历史工具输出后总 Token 依然高于低水位目标（`targetTokens`），就必须升级到 Tier 2：把尾窗之前的远期历史整体折叠为一份**结构化交接快照**，明确保留任务目标与已执行动作轨迹，再拼接上原封不动的最近尾窗，就像值班工程师交接班一样，把“接手这份工作必须知道的状态”清晰交到下一棒手里 [3]。
+如果任务持续几十轮，连 Tier 1 裁完历史工具输出后总 Token 依然高于低水位目标（`targetTokens`），就必须升级到 Tier 2：把尾窗之前的远期历史整体折叠为一份**结构化交接快照**，明确保留任务目标、历史失败痕迹、落盘文件指针与已执行动作轨迹，再拼接上原封不动的最近尾窗，就像值班工程师交接班一样，把“接手这份工作必须知道的状态”清晰交到下一棒手里 [3]。
 
-完整算法见 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L15–L162`，配套回归测试见 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) `L261–L326`）。其输入契约 `CompactionOptions`（`L18–L27`）由高水位线 `maxContextTokens`、低水位目标 `targetTokens`（默认 70%）、保留尾窗条数 `keepRecentMessages`（默认 6）与 Tier-1 预览长度 `prunedToolPreviewChars`（默认 160）组成，输出 `CompactionOutcome`（`L29–L36`）则显式报告 `compacted`、`overBudget`、`strategy`（`"none"` / `"tier1_tool_pruning"` / `"tier2_structured_summary"`）及压缩前后估算 Token 数。
+完整算法见 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L15–L202`，配套回归测试见 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) `L261–L326` 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `L620–L707`）。其输入契约 `CompactionOptions`（`L18–L27`）由高水位线 `maxContextTokens`、低水位目标 `targetTokens`（默认 70%）、保留尾窗条数 `keepRecentMessages`（默认 6）与 Tier-1 预览长度 `prunedToolPreviewChars`（默认 160）组成，输出 `CompactionOutcome`（`L29–L36`）则显式报告 `compacted`、`overBudget`、`strategy`（`"none"` / `"tier1_tool_pruning"` / `"tier2_structured_summary"`）及压缩前后估算 Token 数。
 
-全文件最不能写错的两段核心不变量，分别是防止 HTTP 400 的**轮次边界对齐**与防止污点洗白的**Tier-2 单调污点继承**：
+全文件最不能写错的两段核心不变量，分别是防止 HTTP 400 的**轮次边界对齐**与防止污点洗白和多次压缩退化的**Tier-2 结构化合并与单调污点继承**：
 
 ```ts
 // code-examples/src/context/compactor.ts (L38-L48)
@@ -138,7 +139,7 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 ```
 
 ```ts
-// code-examples/src/context/compactor.ts (L141-L151)
+// code-examples/src/context/compactor.ts (L175-L191)
   const tier2: Message[] = [
     {
       role: "user",
@@ -147,6 +148,12 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
       provenance: hasUntrusted ? "untrusted_external" : "system",
       taintedPrivateData: inheritedPrivate || undefined,
       compactedToolNames: absorbedTools.size > 0 ? [...absorbedTools] : undefined,
+      compactionSummary: {
+        objectives: keptObjectives,
+        recentFailures: keptFailures,
+        offloadedPointers: keptPointers,
+        completedActions: keptActions,
+      },
     },
     ...tail,
   ];
@@ -154,11 +161,11 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 
 结合这两段核心守卫，请仔细留意 [compactor.ts](../../code-examples/src/context/compactor.ts) 中六个极具工程含金量的设计决策：
 
-1. **双阈值迟滞与显式 `overBudget` 逃生舱**：`compactContext` 用 `maxContextTokens` 作为**高水位触发线**、用 `targetTokens`（默认为高水位的 70%）作为**低水位回落目标**——只有超过高水位时才触发压缩，且 Tier 1 必须把体积压到低水位以下才算收兵，否则立刻升级 Tier 2，彻底避免“刚好卡在上限附近每轮都触发压缩抖动”。更关键的是返回结构中的 `overBudget: boolean`（`L31`、`L88`、`L101`、`L156`）：无论是在 `splitIndex <= 0` 时安全拒绝拆分活跃工具调用组（`L97–L107`），还是走完 Tier 2 后保留尾窗本身依然超出 `maxContextTokens`（例如单条最新工具输出极大），`overBudget` 都会明确报 `true`，交由上层 `beforeModelCall` 钩子决定进一步截尾、告警或中止，绝不静默把超限请求发给模型 API。
+1. **双阈值迟滞与显式 `overBudget` 逃生舱**：`compactContext` 用 `maxContextTokens` 作为**高水位触发线**、用 `targetTokens`（默认为高水位的 70%）作为**低水位回落目标**——只有超过高水位时才触发压缩，且 Tier 1 必须把体积压到低水位以下才算收兵，否则立刻升级 Tier 2，彻底避免“刚好卡在上限附近每轮都触发压缩抖动”。更关键的是返回结构中的 `overBudget: boolean`（`L31`、`L88`、`L101`、`L196`）：无论是在 `splitIndex <= 0` 时安全拒绝拆分活跃工具调用组（`L97–L107`），还是走完 Tier 2 后保留尾窗本身依然超出 `maxContextTokens`（例如单条最新工具输出极大），`overBudget` 都会明确报 `true`，交由上层 `beforeModelCall` 钩子决定进一步截尾、告警或中止，绝不静默把超限请求发给模型 API。
 2. **轮次边界对齐（`alignSplitIndex`，`L38–L48`）防止 HTTP 400 崩溃**：OpenAI 与 Anthropic 等主流消息协议都强制要求每一条 `role: "tool"` 结果必须紧跟在发出对应 `toolCalls` 的 `assistant` 消息之后。如果按固定条数硬切 `messages.length - keepRecent`，一旦切在 `assistant(toolCalls)` 与 `tool` 之间，保留尾窗就会以孤立的 `role: "tool"` 开头，下一轮请求直接被 API 以 HTTP 400 拒收。`alignSplitIndex` 允许将切分点一路向前回溯直至索引 `0`——即便消息历史本身直接以 `[assistant(toolCalls), tool]` 开头，也绝不会把索引 `1` 的 `tool` 孤立成尾窗首条；而当 `splitIndex <= 0` 时（说明连索引 `0` 都属于当前活跃工具调用组），Tier 2（`L97–L107`）会安全拒绝拆分该调用组，完整保留配对并返回 `compacted: false`、`strategy: "none"` 与 `overBudget: true`。
 3. **可逆卸载指针与有损显式标注（`L72–L82`）**：Tier 1 检查由 `agent-loop.ts` 透传进来的 `msg.offloadedPath`——存在时写入 `offloaded=<path>` 保持可逆回查；未落盘时写入 `lossy=true` 明确告知信息已有损裁剪。
-4. **P0 安全底线——单调污点与工具历史继承（`L111–L117`、`L141–L151`）**：如果把早期包含外部不可信网页内容（`provenance: "untrusted_external"`）和读取私密数据工具（如 `read_secrets`）的对话压缩成一条 `provenance: "system"` 的普通摘要，攻击者就能借助长对话触发压缩，把“致命三要素（Lethal Trifecta）”污点彻底“洗白”，绕过第 9 章的外发阻断策略！因此，Tier 2 严格执行**单调污点继承**：只要被折叠的历史里存在任意一条 `untrusted_external` 消息，摘要消息就必须继承 `provenance: "untrusted_external"`；同时向上合并 `taintedPrivateData` 与 `compactedToolNames`（递归合并历次已折叠的工具名），让第 9 章的安全策略引擎在任意多次压缩之后依然能够准确识破并拦截外泄动作。
-5. **坦诚面对 Tier 2 摘要的信息边界**：`compactContext` 默认完全不依赖额外 LLM 调用，零成本、毫秒级完成、结果确定，并特意保留每次历史工具的 `OK / ERROR` 状态（防止删掉失败记录诱发死循环，见 3.4 节）。但必须如实指出它的局限：它仅保留截断后的用户目标片段（前 140 字符）与最近 12 条工具轨迹的简短预览（每条 100 字符）；即便是升级为 LLM 生成的自由文本交接摘要，也必然会丢失精确的参数值、完整 Diff 与细粒度行号——真正不能丢的结构化状态，必须持久化到工作区文件或独立记忆存储中（详见第 5 章）。
+4. **P0 安全底线——单调污点与工具历史继承（`L111–L121`、`L175–L191`）**：如果把早期包含外部不可信网页内容（`provenance: "untrusted_external"`）和读取私密数据工具（如 `read_secrets`）的对话压缩成一条 `provenance: "system"` 的普通摘要，攻击者就能借助长对话触发压缩，把“致命三要素（Lethal Trifecta）”污点彻底“洗白”，绕过第 9 章的外发阻断策略！因此，Tier 2 严格执行**单调污点继承**：只要被折叠的历史里存在任意一条 `untrusted_external` 消息，摘要消息就必须继承 `provenance: "untrusted_external"`；同时向上合并 `taintedPrivateData` 与 `compactedToolNames`（递归合并历次已折叠的工具名），让第 9 章的安全策略引擎在任意多次压缩之后依然能够准确识破并拦截外泄动作。
+5. **多次 Tier-2 压缩的结构化合并与信息边界（`L124–L173`）**：如果直接把上一轮 Tier-2 生成的 `role: "user"` 摘要当成普通用户文本再次截成 140 字符，连续压缩两次就会把早期失败原因和磁盘卸载路径彻底压没！因此，[compactor.ts](../../code-examples/src/context/compactor.ts) 在消息上挂载了 `compactionSummary: CompactionHandoffState` 结构化字段，触发第二次及后续 Tier-2 压缩时直接归并前序 `objectives`、`recentFailures`（保留全部 `isError` 报错至多 8 条）、`offloadedPointers`（去重保留至多 12 条）与 `completedActions`（保留最近 12 条），避免“摘要套摘要”退化。但仍需坦诚其信息边界：确定性截断摘要必然丢失精确参数值与完整 Diff；对于跨数十步、状态全在仓库文件与测试里的长程编码任务，甚至不必硬做多次 Tier-2 压缩——可以改用第 2 章对比过的 **外层干净上下文循环（Ralph Wiggum Loop [8]）**，每次重开空白窗口直接读取磁盘规约与 Git 现状，彻底消除累积摘要失真（持久化状态见第 5 章）。
 6. **灵活配置而非一刀切**：正如第 1 章讨论的 `Freehand` 评测所警示的，硬编码固定阈值的自动压缩对较弱模型是有效的“防爆仓拐杖”，对前沿强模型却可能演变成打断长程推理的“牢笼”。生产级 Harness 应将压缩挂载在 `beforeModelCall` Hook 上（无侵入接入 `runAgentLoop`），按模型能力将水位线与触发策略做成可配置项，并为强模型暴露实时 Token 预算表与外部笔记工具（如 Manus 持续更新 `todo.md` 的做法 [4]），让模型能够自主把关键状态写入文件并在尾部复述锚定，正面化解 *Lost in the Middle* [1]。
 
 ### 核心权衡：压缩与 KV Cache 的天生张力
@@ -206,7 +213,7 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 
 1. **用 `PrefixStabilityGuard` 抓出隐形缓存杀手**：阅读 [context-manager.ts](../../code-examples/src/context/context-manager.ts)（`L65–L113`），核对 `buildStablePrefix` 如何借助 `compareCodePoint` 消除工具顺序抖动并生成 `prefixHash`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（参考 `L261–L276`）中补充一条测试：连续 3 轮保持指令不变但交替打乱 `tools` 数组顺序，断言 `guard.record(...)` 始终返回 `cacheStable === true`、`invalidations === 0`；第 4 轮往 `projectContract` 末尾注入一个动态时间戳或请求编号，断言立刻返回 `cacheStable === false` 且 `invalidations === 1`。**验收目标**：执行 `npm test` 全绿，把“禁塞动态字段”变成一条不可绕过的 CI 回归护栏。
 2. **校验 Tier-1 可逆卸载指针、有损标注与 CJK 体积估算**：阅读 [context-manager.ts](../../code-examples/src/context/context-manager.ts)（`L22–L40`）与 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L71–L94`）。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中构造包含两条超长历史工具输出（均超过 `prunedToolPreviewChars * 2`）的消息序列：第一条带 `offloadedPath: "/tmp/ci-run.log"`，第二条未落盘（不传 `offloadedPath`）。调用 `compactContext` 触发 `strategy === "tier1_tool_pruning"`，断言第一条裁剪后保留 `offloaded=/tmp/ci-run.log`、第二条显式标记 `lossy=true`；同时对一段含 200 个中文字符与 70 个 ASCII 字符的混合文本断言 `estimateTokens` 精确等于 `220`。**验收目标**：执行 `npm test` 全绿。
-3. **压力测试连续两轮 Tier-2 压缩的单调污点继承与 `overBudget` 逃生舱**：打开 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L38–L48`、`L96–L161`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L277–L326`）。编写一条多轮压缩回归用例：先触发第一次 Tier-2 压缩得到携带 `provenance: "untrusted_external"` 与 `compactedToolNames: ["read_secrets"]` 的摘要消息，再往后追加若干新对话轮次并触发**第二次** Tier-2 压缩；断言新摘要依然单调继承 `provenance === "untrusted_external"` 且 `compactedToolNames` 仍包含 `"read_secrets"`，送入 `createPolicyHook` 后继续拒绝外发 `http_post`，且保留尾窗首条消息绝不是孤立的 `role: "tool"`。最后再构造一条“仅含单个极大工具输出、即使回溯到索引 `0` 也无法拆分”的历史，断言返回 `compacted === false` 且 `overBudget === true`。**验收目标**：执行 `npm test` 全绿。
+3. **压力测试连续两轮 Tier-2 压缩的结构化合并、单调污点继承与 `overBudget` 逃生舱**：打开 [compactor.ts](../../code-examples/src/context/compactor.ts)（`L38–L48`、`L96–L201`）与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)（`L620–L707`）。编写一条多轮压缩回归用例：先触发第一次 Tier-2 压缩得到携带 `provenance: "untrusted_external"`、`compactedToolNames: ["read_secrets"]` 以及 `compactionSummary`（含失败记录与落盘指针）的摘要消息，再往后追加若干新对话轮次并触发**第二次** Tier-2 压缩；断言新摘要依然单调继承 `provenance === "untrusted_external"`、`compactedToolNames` 仍包含 `"read_secrets"`、首轮失败记录与 `offloadedPath` 指针依然完整，且保留尾窗首条消息绝不是孤立的 `role: "tool"`。最后再构造一条“仅含单个极大工具输出、即使回溯到索引 `0` 也无法拆分”的历史，断言返回 `compacted === false` 且 `overBudget === true`。**验收目标**：执行 `npm test` 全绿。
 
 ---
 
@@ -225,3 +232,5 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 [6] OpenAI. *Prompt caching — OpenAI API Docs*. https://developers.openai.com/api/docs/guides/prompt-caching — 说明自动前缀 Prompt Caching 机制、静态前缀置顶原则及其对首 Token 延迟与输入成本的优化作用，支撑本章静态置顶分层架构。
 
 [7] Charles Packer et al. (2023-10-12). *MemGPT: Towards LLMs as Operating Systems*. https://arxiv.org/abs/2310.08560 — 借鉴操作系统虚拟内存分层思想管理主上下文与外部存储的换入换出，支撑本章将上下文窗口类比为高速工作内存的心智模型。
+
+[8] Geoffrey Huntley (2025/2026). *Ralph Wiggum as a "software engineer"*. https://ghuntley.com/ralph/ — 支撑第 3.3 节关于在具备完整磁盘状态与测试验收的长程编码任务中，以“外层干净上下文重开”替代反复有损压缩的架构对照。

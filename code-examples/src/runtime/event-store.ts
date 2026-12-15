@@ -1,19 +1,22 @@
 /**
  * Append-Only JSONL Event Store for Event Auditing & Crash-Safe Replay (Ch08).
  *
- * Guarantees:
+ * Guarantees (single-host POSIX filesystem scope; multi-host clusters use PostgreSQL `infra/schema.sql`):
  * - Lossless lowercase hex filenames (immune to case-insensitive macOS/Windows collisions),
  *   with verified `sessionId`-checked fallback migration for legacy `base64url` logs
- * - Lazy sequence recovery from existing disk log across process restarts
- * - Trims ONLY an unterminated torn trailing line (`!raw.endsWith("\n")`) atomically before
- *   new appends; throws loudly on any complete newline-terminated corrupt record
- * - Per-session serialized writes (no interleaved sequence numbers)
+ * - Cross-instance & cross-process atomic file lock (`O_CREAT|O_EXCL`) around recovery + seq
+ *   allocation + append, guaranteeing strictly increasing monotonic `seq` across concurrent writers
+ * - Validates strict `seq` monotonicity on read/recovery; trims ONLY an unterminated torn
+ *   trailing line (`!raw.endsWith("\n")`) atomically before new appends; fails loudly on corrupt records
  */
 
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "../core/events.js";
+
+const STALE_LOCK_MS = 30_000;
+const LOCK_TIMEOUT_MS = 10_000;
 
 export interface StoredEnvelope {
   readonly seq: number;
@@ -52,18 +55,29 @@ export class JsonlEventStore {
     const validLines: string[] = [];
     let hadTornTail = false;
 
+    let prevSeq = 0;
     for (let i = 0; i < rawLines.length; i++) {
       const line = rawLines[i]!;
       const isUnterminatedTail = i === rawLines.length - 1;
       if (line.trim().length === 0) continue;
       try {
         const parsed = JSON.parse(line) as StoredEnvelope;
+        if (
+          typeof parsed.seq !== "number" ||
+          !Number.isInteger(parsed.seq) ||
+          parsed.seq <= prevSeq
+        ) {
+          throw new Error(
+            `Non-monotonic or invalid seq ${String(parsed.seq)} after ${prevSeq}`
+          );
+        }
+        prevSeq = parsed.seq;
         envelopes.push(parsed);
         validLines.push(line);
       } catch (parseErr) {
         // Tolerate ONLY an unterminated partial last line from an abrupt crash.
-        // Any newline-terminated invalid record (even if followed by spaces) MUST fail loudly.
-        if (isUnterminatedTail) {
+        // Any newline-terminated invalid or non-monotonic record MUST fail loudly.
+        if (isUnterminatedTail && parseErr instanceof SyntaxError) {
           hadTornTail = true;
           break;
         }
@@ -135,19 +149,67 @@ export class JsonlEventStore {
     return envelopes.length > 0 ? envelopes[envelopes.length - 1]!.seq : 0;
   }
 
+  private async withSessionFileLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    await mkdir(this.baseDir, { recursive: true });
+    const lockPath = `${this.fileFor(sessionId)}.lock`;
+    const token = `${process.pid}:${randomUUID()}`;
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    let delayMs = 4;
+
+    while (true) {
+      try {
+        const handle = await open(lockPath, "wx");
+        try {
+          await handle.writeFile(token, "utf8");
+        } finally {
+          await handle.close();
+        }
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        try {
+          const info = await stat(lockPath);
+          if (Date.now() - info.mtimeMs > STALE_LOCK_MS) {
+            await unlink(lockPath).catch(() => undefined);
+            continue;
+          }
+        } catch {
+          // Lock vanished between EEXIST and stat; retry immediately.
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out acquiring event log lock for session "${sessionId}"`);
+        }
+        await new Promise((r) => setTimeout(r, delayMs));
+        delayMs = Math.min(delayMs * 2, 40);
+      }
+    }
+
+    try {
+      return await fn();
+    } finally {
+      // Remove lock ONLY if we still own the lock token.
+      const current = await readFile(lockPath, "utf8").catch(() => "");
+      if (current === token) {
+        await unlink(lockPath).catch(() => undefined);
+      }
+    }
+  }
+
   async append(event: AgentEvent): Promise<StoredEnvelope> {
     const prev = this.writeChains.get(event.sessionId) ?? Promise.resolve();
-    const task = prev.then(async () => {
-      await mkdir(this.baseDir, { recursive: true });
-      // Always verify disk integrity and recover latest seq inside the serialized chain
-      // so even an existing store instance refuses to append onto a corrupted log.
-      const lastSeq = await this.recoverSession(event.sessionId);
-      const nextSeq = lastSeq + 1;
-      this.seqMap.set(event.sessionId, nextSeq);
-      const envelope: StoredEnvelope = { seq: nextSeq, event };
-      await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
-      return envelope;
-    });
+    const task = prev.then(() =>
+      this.withSessionFileLock(event.sessionId, async () => {
+        // Always verify disk integrity and recover latest seq under the cross-process lock
+        // so multiple instances / processes writing the same session NEVER collide on seq.
+        const lastSeq = await this.recoverSession(event.sessionId);
+        const nextSeq = lastSeq + 1;
+        this.seqMap.set(event.sessionId, nextSeq);
+        const envelope: StoredEnvelope = { seq: nextSeq, event };
+        await appendFile(this.fileFor(event.sessionId), JSON.stringify(envelope) + "\n", "utf8");
+        return envelope;
+      })
+    );
     this.writeChains.set(
       event.sessionId,
       task.catch(() => undefined)

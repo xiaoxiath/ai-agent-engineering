@@ -203,9 +203,9 @@ export class StatelessMcpHandler {
     }
 
     if (req.method === "tools/call") {
-      const name = String(req.params?.name ?? "");
+      const name = typeof req.params?.name === "string" ? req.params.name : "";
       const headerToolName = getHeaderCaseInsensitive(requestHeaders, "mcp-name");
-      if (!headerToolName || headerToolName !== name) {
+      if (!name || !headerToolName || !matchesMcpParamHeader(headerToolName, name)) {
         return {
           status: 400,
           headers: responseHeaders,
@@ -359,13 +359,46 @@ export class StatelessMcpHandler {
       }
     }
 
+    // Validate MCP 2026-07-28 `Mcp-Name` header mirroring for `resources/read` (`params.uri`)
+    // and `prompts/get` (`params.name`) before returning 404/-32601 for the unimplemented subset.
+    if (req.method === "resources/read" || req.method === "prompts/get") {
+      const expectedTarget =
+        req.method === "resources/read"
+          ? typeof req.params?.uri === "string"
+            ? req.params.uri
+            : ""
+          : typeof req.params?.name === "string"
+            ? req.params.name
+            : "";
+      const headerName = getHeaderCaseInsensitive(requestHeaders, "mcp-name");
+      if (!expectedTarget || !headerName || !matchesMcpParamHeader(headerName, expectedTarget)) {
+        return {
+          status: 400,
+          headers: responseHeaders,
+          body: {
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32020,
+              message: !headerName
+                ? `Missing required header Mcp-Name for ${req.method}`
+                : `Header Mcp-Name ("${headerName}") does not match ${req.method} target ("${expectedTarget}")`,
+            },
+          },
+        };
+      }
+    }
+
     return {
       status: 404,
       headers: responseHeaders,
       body: {
         jsonrpc: "2.0",
         id: req.id,
-        error: { code: -32601, message: `Unsupported MCP method "${req.method}"` },
+        error: {
+          code: -32601,
+          message: `Unsupported MCP method "${req.method}" (reference server implements server/discover, tools/list, tools/call)`,
+        },
       },
     };
   }

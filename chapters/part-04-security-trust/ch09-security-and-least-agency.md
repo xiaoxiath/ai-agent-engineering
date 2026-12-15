@@ -53,7 +53,7 @@
 
 ![图 9-1：Lethal Trifecta 致命三要素交集与 CaMeL 双 LLM 控制流/数据流分离](../../assets/diagrams/ch09-lethal-trifecta-camel.svg)
 
-三者叠加之所以致命，是因为攻击者不需要攻破任何防火墙或数据库密码：他们只需要在任意一处会被 Agent 读到的公开文本里写下几句自然语言，就能借 Agent 自己的合法身份读走私有数据，再借 Agent 自己的合法出口把数据寄出来[2]。本章开头的值班 Agent 事故，正是三条腿一应俱全的标准教科书案例。
+三者叠加之所以致命，是因为攻击者不需要攻破任何防火墙或数据库密码：他们只需要在任意一处会被 Agent 读到的公开文本里写下几句自然语言，就能借 Agent 自己的合法身份读走私有数据，再借 Agent 自己的合法出口把数据寄出来[2]。本章开头的值班 Agent 事故，正是三条腿一应俱全的标准教科书案例；2026 年流行的**本地优先常驻个人网关**（例如把外部 IM/邮件频道直接接到本机 Shell 与私人工作目录的 `OpenClaw` 类架构 [14]）如果不在外层加上强隔离和只读默认策略，同样会天然集齐致命三要素，成为高危注入放大器。
 
 **破局铁律非常朴素：不要试图靠“把每条腿削弱一点”来防注入，而要在架构上硬性斩断至少一条腿。**
 
@@ -140,14 +140,14 @@ function canonicalJsonStringify(value: unknown): string {
 
 在第 2 章的 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）里，每次模型发出工具调用请求之前，都会先经过 `HarnessHooks.preToolUse` 钩子。钩子只返回三种确定性裁决：`allow`（放行）、`deny`（硬拒绝并把 `[POLICY_DENIED]` 反馈给模型让其安全降级）、`ask_human`（主循环立刻以 `interrupted_for_approval` 中断挂起，等待外部审批通过后再恢复）。
 
-图 9-3 展示了本书配套工程 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（完整 190 行）中 `createPolicyHook` 的五段式短路决策流水线：
+图 9-3 展示了本书配套工程 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（完整 233 行）中 `createPolicyHook` 的五段式短路决策流水线：
 
 ![图 9-3：Fail-Closed 最小代理权策略引擎五段式决策流水线](../../assets/diagrams/ch09-policy-gate-pipeline.svg)
 
-下面节选 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 中最核心的第三闸门——运行在通用审批分支**之前**的结构化致命三要素屏障与单次原子核销逻辑（L153–L168，完整 `fingerprintToolInvocation`、`ApprovalGrant`、`detectLethalTrifectaExposure` 与 `createPolicyHook` 见源码文件）：
+下面节选 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 中最核心的第三闸门——运行在通用审批分支**之前**的结构化致命三要素屏障与单次原子核销逻辑（L196–L211，完整 `fingerprintToolInvocation`、`ApprovalGrant`、超时与业务状态漂移校验及 `detectLethalTrifectaExposure` 见源码文件）：
 
 ```ts
-// 源码路径：code-examples/src/security/policy-engine.ts (L153–L168)
+// 源码路径：code-examples/src/security/policy-engine.ts (L196–L211)
       // 3. Structural Lethal Trifecta barrier runs BEFORE generic approval bypass
       if (def.sideEffect === "external_network") {
         const exposure = detectLethalTrifectaExposure(messages, privateReaders);
@@ -168,11 +168,11 @@ function canonicalJsonStringify(value: unknown): string {
 
 对照图 9-3 与 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 完整实现，这四道判定顺序与五项安全不变量都在针对真实生产漏洞做 Fail-Closed 加固：
 
-1. **环境黑名单与未注册工具双重 Fail-Closed（L128–L143）**：命中 `deniedTools` 的工具第一行直接拒绝且绝不可被审批覆盖；紧接着若工具未在 `toolDefinitions` 中登记，直接返回 `deny`（绝不静默落入 `allow`）；而对于已登记但遗漏 `sideEffect` 标注的工具（`def.sideEffect === undefined`，L174），默认升级为 `ask_human`。
-2. **不可绕过规则先于通用审批，且污点跨压缩单调保持（L90–L112、L153–L168）**：`deniedTools` 与致命三要素外发闸门（`def.sideEffect === "external_network"`）都在通用审批分支之前执行，防止一张普通人工批准单顺带放行被污染会话的数据外泄（除非凭证显式签发了 `allowTaintedOutbound: true` 且完整签名吻合）。同时，`detectLethalTrifectaExposure`（L90–L112）不仅检查原始消息中的 `provenance: "untrusted_external"` 与 `privateDataTools`，还同步读取第 3 章 Tier-2 压缩保留下来的单调元数据 **`taintedPrivateData`** 与 **`compactedToolNames`**，确保历史摘要压缩永远不会把污点“洗白”。
-3. **密码学绑定、保全 `"__proto__"` 键的 `ApprovalGrant`（L22–L76、L119–L122、L145–L151）**：相比仅记录 `callId` 字符串的粗糙放行表，`createApprovalGrant` 通过 `fingerprintToolInvocation` 调用与 9.4 节同源的 `canonicalJsonStringify(args)` 直接递归排序键名并输出规范 JSON 字符串，计算 `toolName + args` 的 SHA-256 摘要，将人工审批严格绑定到 `(sessionId, callId, toolName, argsHash)` 四元组。由于不重建中间普通对象，即使参数载荷里带有经 `JSON.parse` 解析出的自有 `"__proto__"` 键，也不会因触发原型 setter 而被静默丢弃（彻底堵死“改写 `__proto__` 载荷却复用同一审批指纹”的绕过漏洞）。攻击者或失控模型只要篡改任意参数（包括改大转账金额或替换 `__proto__` 内容）或重放旧凭证，都会被 `grantMatches` 直接拒之门外。
-4. **不可逆与未分类副作用中断（L170–L185）**：命中 `requireApprovalTools`、`sideEffect === "irreversible"` 或 `sideEffect === undefined` 的动作，在缺乏匹配 `ApprovalGrant` 时一律返回 `ask_human`，借第 8 章的检查点持久化挂起，由人工核对精确参数后再签发凭证恢复。
-5. **两阶段批次预检与执行期实时复核（`phase: "precheck" | "execute"`，L125–L126、L158、L178）**：当模型在同一轮返回多个工具调用时，第 2 章 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L246–L365）会先在 Phase A 以 `phase: "precheck"` 对整批调用做无副作用预授权——此时 `consumeGrant` 为 `false`，`createPolicyHook` 只校验策略与凭证指纹而**不提前消耗**单次 `ApprovalGrant`，防止同批次后续调用触发 `ask_human` 挂起时白白烧掉前序审批凭证；随后进入 Phase B，在每个工具真正执行前以 `phase: "execute"` 传入**实时更新后的 `messages`** 重新求值，从而精准拦截**同批次内新形成的致命三要素**（例如同一轮里先执行 `read_crm` 读取私密客户数据、紧接着在同一轮里调用 `http_post` 外发），并仅在最终跨越执行边界的瞬间执行 `remainingGrants.delete(grantKey)` 完成单次原子核销。
+1. **环境黑名单与未注册工具双重 Fail-Closed（L143–L158）**：命中 `deniedTools` 的工具第一行直接拒绝且绝不可被审批覆盖；紧接着若工具未在 `toolDefinitions` 中登记，直接返回 `deny`（绝不静默落入 `allow`）；而对于已登记但遗漏 `sideEffect` 标注的工具（`def.sideEffect === undefined`，L217），默认升级为 `ask_human`。
+2. **不可绕过规则先于通用审批，且污点跨压缩单调保持（L105–L127、L196–L211）**：`deniedTools` 与致命三要素外发闸门（`def.sideEffect === "external_network"`）都在通用审批分支之前执行，防止一张普通人工批准单顺带放行被污染会话的数据外泄（除非凭证显式签发了 `allowTaintedOutbound: true` 且参数摘要吻合）。同时，`detectLethalTrifectaExposure`（L105–L127）不仅检查原始消息中的 `provenance: "untrusted_external"` 与 `privateDataTools`，还同步读取第 3 章 Tier-2 压缩保留下来的单调元数据 **`taintedPrivateData`** 与 **`compactedToolNames`**，确保历史摘要压缩永远不会把污点“洗白”。
+3. **SHA-256 参数摘要强绑定 + 超时与业务状态漂移拒执行（严格区分“哈希摘要”与“数字签名”）（L22–L84、L160–L194）**：`createApprovalGrant` 通过 `fingerprintToolInvocation` 调用与 9.4 节同源的 `canonicalJsonStringify(args)` 直接递归排序键名并输出规范 JSON 字符串，计算 `toolName + args` 的 SHA-256 摘要，将人工审批精确绑定到 `(sessionId, callId, toolName, argsHash)` 四元组（保全自有 `"__proto__"` 键，防止改写载荷复用旧批准）；同时支持可选的 **`expiresAt`**（审批超时自动 Fail-Closed 拒绝）与 **`expectedStateHash` + `getStateHash`**（审批后若订单状态/金额发生业务漂移，恢复执行前直接拒绝并要求重审，见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `P1 #12` 回归用例）。**这里必须严格校正一处常见的术语边界（对照 NIST 密码学词汇定义 [13]）**：单纯计算 SHA-256 参数摘要并存于可信控制面进程内存或本地权限受控文件，实现的是**“可信控制面内的参数完整性绑定与一次性核销”**，并**不等同于**密码学意义上的**数字签名（Digital Signature，需非对称私钥签发与公钥验签）或带密钥消息认证码（HMAC）**。只要审批凭证需要跨越不可信网络、前端浏览器或多节点 Worker 传输，生产系统就必须在 `ApprovalGrant` 之上叠加受控密钥管理的 **HMAC 或非对称数字签名**，否则拿到明文参数字段的伪造方可以自行算出相同的 SHA-256 摘要。
+4. **不可逆与未分类副作用中断（L213–L228）**：命中 `requireApprovalTools`、`sideEffect === "irreversible"` 或 `sideEffect === undefined` 的动作，在缺乏匹配且未过期、未漂移的 `ApprovalGrant` 时一律返回 `ask_human`，借第 8 章的检查点持久化挂起，由人工核对精确参数后再签发凭证恢复。
+5. **两阶段批次预检与执行期实时复核（`phase: "precheck" | "execute"`，L139–L141、L201、L221）**：当模型在同一轮返回多个工具调用时，第 2 章 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L476–L625）会先在 Phase A 以 `phase: "precheck"` 对整批调用做无副作用预授权——此时 `consumeGrant` 为 `false`，`createPolicyHook` 只校验策略与参数摘要而**不提前消耗**单次 `ApprovalGrant`，防止同批次后续调用触发 `ask_human` 挂起时白白烧掉前序审批凭证；随后进入 Phase B，在每个工具真正执行前以 `phase: "execute"` 传入**实时更新后的 `messages`** 重新求值，从而精准拦截**同批次内新形成的致命三要素**（例如同一轮里先执行 `read_crm` 读取私密客户数据、紧接着在同一轮里调用 `http_post` 外发），并仅在最终跨越执行边界的瞬间执行 `remainingGrants.delete(grantKey)` 完成单次原子核销。
 
 ### 警惕审批疲劳：别把 HITL 变成橡皮图章
 
@@ -200,14 +200,14 @@ function canonicalJsonStringify(value: unknown): string {
 
 在真实开源控制面架构实践（例如 T3 Code `pingdotgg/t3code@42444929` 对接极简 Harness Pi 的权限边界设计 [11][12]）中，还有三条极易被忽略的落地细节值得直接借鉴：
 
-1. **长脚本审批防「尾部藏毒」**：如果审批系统只取命令前几百字做“同类命令始终允许”的缓存键，攻击者只要把恶意 `rm -rf` 或数据外传命令藏在 5,000 字脚本末尾就能轻松绕过审批。对超长命令/参数必须把完整内容的 `sha256` 摘要纳入审批签名键（正如上文 `fingerprintToolInvocation` 所做），绝不对截断前缀做永久白名单 [11]。
+1. **长脚本审批防「尾部藏毒」**：如果审批系统只取命令前几百字做“同类命令始终允许”的缓存键，攻击者只要把恶意 `rm -rf` 或数据外传命令藏在 5,000 字脚本末尾就能轻松绕过审批。对超长命令/参数必须把完整内容的 `sha256` 摘要纳入审批绑定键（正如上文 `fingerprintToolInvocation` 所做），绝不对截断前缀做永久白名单 [11]。
 2. **能力诚实与 Fail-Closed（绝不伪造不支持的安全模式）**：当上层控制面接入多个异构 Agent 运行时，如果某款运行时本身不支持细粒度只读沙箱或会话内权限热切换，控制面必须直接降级回 `approval-required`（或重启进程重建不可变策略），**绝不能假装已开启沙箱欺骗用户** [11]。
 3. **符号链接（Symlink）路径穿越与编译期穷举鉴权**：仅做字符串前缀检查挡不住工作区里提前埋好的指向 `/etc` 或 `~/.ssh` 的软链接——路径校验前必须先规范化 `realpath`（本书第 4 章 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 的 `resolveSafeWorkspacePath` 已通过 `fs.realpath` 封堵工作区软链逃逸，但在高威胁并发场景下防范校验与打开之间的 TOCTOU 竞态仍必须依赖第 6 章的 OS 沙箱与挂载边界隔离）；同时在控制面把每个 RPC 接口所需的权限范围做编译期穷举校验，并在参数层拦截把 `/logout` 或秘钥引用塞进普通消息里的动态提权 [11]。
 
 把全章的四道确定性防线串起来——接入与重连时的 **MCP 工具指纹固定（图 9-2）**、单调阻断外泄与审批核销的 **Fail-Closed 策略流水线（图 9-3）**、核对原始结构化参数的 **人工审批闭环**，以及落地执行前的 **第 6 章沙箱隔离 + OAuth 受众绑定**——你会看到一套完整的**确定性纵深防御架构**：大模型始终被当成“可能被随时诱导的不可信组件”包在最内层，每一道真正决定生死的闸门都由模型外部的确定性代码按严格优先级把守。
 
 > **失效边界**：本节的确定性策略引擎虽然堵住了关键高危绕过，但落地生产时必须正视四条清晰边界：
-> 1. **来源打标责任在工具适配器**：第 2 章 `runAgentLoop`（`code-examples/src/core/agent-loop.ts`，L464）对未显式指定 `provenance` 的工具返回默认记为 `"tool_output"`。因此，所有接入外部内容的工具适配器（尤其是 MCP、网页抓取、邮件与浏览器工具）**必须显式将返回值标记为 `provenance: "untrusted_external"`**，否则致命三要素闸门不会自动触发；
+> 1. **来源打标责任在工具适配器**：第 2 章 `runAgentLoop`（`code-examples/src/core/agent-loop.ts`，L722）对未显式指定 `provenance` 的工具返回默认记为 `"tool_output"`。因此，所有接入外部内容的工具适配器（尤其是 MCP、网页抓取、邮件与浏览器工具）**必须显式将返回值标记为 `provenance: "untrusted_external"`**，否则致命三要素闸门不会自动触发；
 > 2. **粗粒度污点的过度污染（Over-tainting）**：`detectLethalTrifectaExposure` 采用会话级追踪——一旦会话同时接触过私有数据与不可信外部内容，后续所有外发都会被拦截（哪怕与私有数据无关）。轻量场景可把读取外部网页下放给独立上下文的只读 Subagent（第 7 章），高敏场景则需升级到 9.3 节的 CaMeL 级字段血缘追踪；
 > 3. **纯文本摘要仍可夹带二次注入**：即便由只读 Subagent 提炼外部内容再交回主会话，只要返回的是无约束自由文本，其中依然可能残留精心构造的间接注入指令，必要时仍须配合严格 Schema 抽取与业务阈值校验；
 > 4. **正交副作用标志优于单一枚举**：教学代码为了清晰把 `sideEffect` 建模为单一枚举，但在生产策略引擎里，“外部网络外泄（exfiltration）”与“动作不可逆（irreversible）”常常同时成立（例如发送对外邮件或调用第三方支付 Webhook），更稳健的做法是将二者拆为**正交布尔标志**分别独立求值。
@@ -216,14 +216,14 @@ function canonicalJsonStringify(value: unknown): string {
 
 > **2026 生态版本快照**
 >
-> - **不随模型换代失效的安全红线**：注意力机制缺乏硬件级代码/数据隔离、在架构上斩断“致命三要素”、控制流与数据流分离、Fail-Closed 策略引擎、密码学绑定参数的一次性审批、工具契约完整性指纹与最小代理权，是面向自主代理的硬性安全边界。
+> - **不随模型换代失效的安全红线**：注意力机制缺乏硬件级代码/数据隔离、在架构上斩断“致命三要素”、控制流与数据流分离、Fail-Closed 策略引擎、SHA-256 参数摘要强绑定（跨信任边界时升级为 HMAC/数字签名）的一次性审批、工具契约完整性指纹与最小代理权，是面向自主代理的硬性安全边界。
 > - **2026 年末生态锚点**：本章引用的威胁分类、基准成绩与协议条款锚定于 2026 年末公开版本——包括 OWASP Top 10 for Agentic Applications for 2026（ASI01–ASI10）、OWASP MCP Top 10（2025 版）、MCP `2026-07-28` 可选 OAuth 2.1 授权约束（RFC 9207 `iss` 校验与 RFC 8707 受众绑定）、CaMeL（`arXiv:2503.18813v2`）在 AgentDojo 97 题上的 77% vs 84% 实测，以及 `pingdotgg/t3code@42444929` 的权限边界实践。落地安全合同时请核对最新协议修订，完整一手出处见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
 ## 动手练习
 
-1. **复现“致命三要素”跨压缩拦截与审批指纹防篡改**：进入 `code-examples/` 运行 `npm test`，精读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L18–L109）。再对照 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（L90–L168）补充两条边界测试：① 会话经上下文压缩后仅保留带 `taintedPrivateData: true` 的摘要消息与一条 `provenance: "untrusted_external"` 文本，验证 `createPolicyHook` 仍硬拒 `external_network` 调用；② 保持同一 `callId`，仅修改嵌套参数里的自有 `"__proto__"` 键或超长脚本参数的最后 1 个字符，验证旧 `ApprovalGrant` 立即失效退回 `ask_human`。
+1. **复现“致命三要素”跨压缩拦截与审批指纹防篡改**：进入 `code-examples/` 运行 `npm test`，精读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L18–L109）。再对照 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts)（L105–L211）补充两条边界测试：① 会话经上下文压缩后仅保留带 `taintedPrivateData: true` 的摘要消息与一条 `provenance: "untrusted_external"` 文本，验证 `createPolicyHook` 仍硬拒 `external_network` 调用；② 保持同一 `callId`，仅修改嵌套参数里的自有 `"__proto__"` 键或超长脚本参数的最后 1 个字符，验证旧 `ApprovalGrant` 立即失效退回 `ask_human`。
 2. **手工制造 MCP Rug Pull 并演练指纹轮换**：参照 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L111–L139），使用 [tool-pinning.ts](../../code-examples/src/security/tool-pinning.ts) 的 `ToolPinRegistry` 对某个远端 `serverId` 钉扎 3 个工具；接着依次注入四种篡改——修改 `description` 隐藏窃密指令、把 `sideEffect` 从 `irreversible` 静默降级为 `read_only`、下线其中一个已固定工具、以及不带 `{ reapprove: true }` 重调 `pinAll()`——验证 `verify()` 全部返回 `ok: false` 并准确报告违规项。
 3. **把「状态 × 风险」授权矩阵与正交副作用标志写进策略引擎**：扩展 [policy-engine.ts](../../code-examples/src/security/policy-engine.ts) 的 `PolicyRuleConfig` 与判定逻辑，把单一 `sideEffect` 升级为正交布尔标志（例如同时标记 `externalNetwork: true` 与 `irreversible: true`），并接入调用方的 `userPresence`（`online` / `away`）与 `channelScope`（`internal` / `external`）上下文，实现“在线一律请示、离开时仅放行内部低风险事实回复、外部群或需求变更一律挂起”，最后在 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts) 中补齐对应单测。
 
@@ -254,3 +254,7 @@ function canonicalJsonStringify(value: unknown): string {
 [11] Ping Labs. *T3 Code (`pingdotgg/t3code@42444929`)*. https://github.com/pingdotgg/t3code/tree/42444929 — 支撑第 9.5 节关于开源控制面架构中零侵入外挂审批、`sha256` 完整参数签名防尾部藏毒、Fail-Closed 能力诚实与路径/RPC 鉴权边界的工程实践参考。
 
 [12] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`)*. https://github.com/earendil-works/pi — 支撑第 9.5 节关于无内置权限内核通过阻塞式 `tool_call` 钩子将安全策略干净让渡给外部控制面的架构边界实例。
+
+[13] NIST CSRC. *Glossary — Digital Signature*. https://csrc.nist.gov/glossary/term/digital_signature — 明确定义密码学数字签名所需的密钥校验语义，支撑第 9.5 节关于区分“受信控制面内 SHA-256 参数摘要绑定”与“跨信任边界 HMAC / 非对称数字签名”的术语边界。
+
+[14] OpenClaw. *Open-Source Local-First Personal AI Agent Gateway*. https://github.com/openclaw/openclaw — 支撑第 9.2 节关于本地优先常驻多渠道网关在默认配置下极易集齐“致命三要素”的安全风险警示。

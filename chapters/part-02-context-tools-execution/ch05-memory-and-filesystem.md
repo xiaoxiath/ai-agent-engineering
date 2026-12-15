@@ -60,6 +60,11 @@
 - **值得吸收的四条本地记忆纪律**：① **极小启动预算**——新会话只预读规则文件、核心身份与唯一活跃焦点文件（如 `NOW.md`），历史流水永不预读、查旧账靠 `grep`；② **只记“判断”，不抄“流水”**——外部日历/工单/邮件等实时数据按需只读拉取，本地只沉淀决策原因与偏好，不存易过期的派生值（如“还剩几天”）；③ **显式区分事实与推断**——用户亲口确认的条目与模型推断的条目打不同来源标记，并把高敏隐私文件单独隔离、禁止透传给无关子 Agent；④ **只追加纠偏记录**——每次踩坑把教训浓缩为一条规则写入本地契约，随 Git 版本可控演化。
 - **需要警惕的过度预设陷阱（作者的架构评析 / 架构推断）**：部分重型个人 AI 脚手架（包括 PAI / LifeOS 中高度细化的固定认知阶段、繁复钩子机制与大量内置技能包 [13]）在工程上容易重新滑向第 1 章讨论的「对模型过度预设」——把思考步骤写死成教条、或一次性堆叠过多钩子与技能，反而容易引发路由失灵、维护复杂度飙升与 Token 浪费。**取其「纯文本优先 + Git 可审阅 + 按需加载」之骨，舍其「硬编码思考流程与重型钩子」之壳**，才更符合薄 Harness 哲学。
 
+2026 年文件优先记忆范式还衍生出两条极具参考价值的进阶形态，正好分别补齐“知识沉淀”与“长程任务状态”两块短板：
+
+- **摄入优先的复利知识库（LLM Wiki，Andrej Karpathy，2026-04 [15]）**：传统 Query-time RAG 每次提问才临时切块检索原始文档，既重复消耗推理又容易遗漏跨文档关联；Karpathy 提出的 **LLM Wiki** 思路反转了时机——在新资料进入时，让 Agent 主动编纂并持续维护一组跨链接 Markdown 专题页、索引与矛盾标注，把“每次临时翻原始资料”变成“持续复利的清晰 Wiki”。它的工程代价同样明确：摄入端会消耗额外整理 Token，且源文档撤回或更正时必须触发下文 5.4 节的**派生页失效传播**，否则过时结论会在 Wiki 里长期残留。
+- **Git 化结构任务图谱（`Beads`，Steve Yegge [16]）**：多日跨会话的大型重构任务往往死在“每次重开会话就失忆（50 First Dates）”以及纯手工 Markdown TODO 列表越写越乱。`Beads`（`gastownhall/beads`）将任务节点、子依赖与阻塞状态以版本受控的结构化记录直接放进仓库，让编码 Agent 像使用轻量 Issue Tracker 一样跨会话接力进度，天然适配第 2 章对比的“外层干净上下文循环”。
+
 > **失效边界**：文件系统 + `grep`/`rg` 并不是银弹。一旦语料膨胀到数万份异构企业文档（PDF、客服工单、Wiki、会议纪要），且用户习惯用口语提问而文档充斥专有名词（存在明显词汇鸿沟），纯字面搜索会频繁漏召回；另外，在多租户高并发在线服务里，直接扫描共享磁盘也难以满足低延迟隔离检索需求。此时就必须升级到后文的长期记忆引擎或混合检索。
 
 ---
@@ -138,6 +143,15 @@ Chhikara 等人在 *Mem0: Building Production-Ready AI Agents with Scalable Long
 - **一键导出人类可审阅视图**（`exportMarkdown`, L109–L119）：随时将活跃 JSONL 记忆渲染为带 `[category | source | date]` 标签的 Markdown 列表纳入 PR/diff 审查；线上一旦发现异常记忆，打开 `MEMORY.jsonl` 删掉一行即可立刻止血。
 
 > **失效边界**：千万不要把 `suspicious` 这类正则校验当成绝对防线——正则只是宿主污点追踪之外的一层**低覆盖率启发式辅助检查**，只能拦住直白的英文指令词，挡不住同义改写、多语言或隐蔽的社会工程诱导。真正起结构性防御作用的是**来源溯源与宿主会话级污点门禁**（`source === "untrusted_external" || writeCtx.sessionHasUntrustedInput` 一律禁止直写长期记忆）：来自外部网页、邮件或受污染会话的候选信息若确需长期保留，必须先经人工确认或脱离受污染会话后的严格结构化提炼，绝不原样落盘。另外，虽然 `fs.appendFile` 已经安全解决了单进程并发追加的丢更新问题，但一旦演进为**跨进程、多实例或多机器共享同一记忆库**，仍需升级为具备事务与并发控制的持久化存储（如 SQLite WAL 或 PostgreSQL）（工程经验）。
+
+### 统一数据生命周期：保留、纠偏、删除与派生失效
+
+写门禁管的是“入口不放毒”，但生产记忆库上线两周后一定会遇到第二个硬问题：**用户要求“删掉上周记错的那条过敏史/财务规则”，怎么确保它真的从全系统消失？** 如果只删了源记录，向量索引、LLM Wiki 摘要页和进行中的会话压缩快照里还留着它的影子，下周 Agent 照样会拿着已撤回的旧规则翻车。完整的记忆数据生命周期必须把四步串成闭环（架构推断）：
+
+1. **源记录纠偏与删除语义分层**：业务纠偏（如“优先成本改为优先交付”）采用**封口旧记录 + 追加新版本**（保留审计时间线）；合规删除（GDPR/个人隐私撤回）则执行**物理删除源条目**，不留明文原文。
+2. **派生索引与摘要的级联失效（Cascade Invalidation）**：每条派生产物——包括 BM25/向量切片、LLM Wiki 汇总页和导出的 Markdown 视图——都必须记录 `sourceRecordIds` 血缘指针；源条目一旦撤回或修改，异步清理队列立即删除关联切片并标脏/重建受影响摘要页，严禁“删了源文、留着毒向量”。
+3. **活跃会话工作内存隔离**：对仍在进行中的长会话（特别是已走过 Tier-2 压缩的会话），在 `beforeModelCall` 注入记忆时按最新有效版本拉取，避免已撤回的外部偏好继续留在摘要里回响。
+4. **保留期（Retention）与定期清扫**：为每类记忆设定默认 TTL（如临时排障上下文 7 天、长期偏好需显式确认），配合定期归档/物理清扫任务，既防信息腐化也守合规底线。
 
 ---
 
@@ -251,3 +265,7 @@ $$\text{RRF}(d) = \sum_{r \in \{\text{BM25}, \text{Vector}\}} \frac{1}{k + \text
 [13] Daniel Miessler. *LifeOS (原 Personal AI Infrastructure / PAI)*. https://github.com/danielmiessler/LifeOS — 开源个人 AI 基础设施项目，倡导文本优先（Text-First）的 Markdown 记忆与工作流理念，支撑本章 5.2 节关于纯文本可审阅记忆范式及其架构权衡的分析。
 
 [14] Gordon V. Cormack, Charles L. A. Clarke & Stefan Buettcher (SIGIR 2009). *Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods*. https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf — 提出倒数名次融合（RRF）算法及平滑常数 `k = 60` 经验取值，是混合检索多路排名融合的经典原论文。
+
+[15] Andrej Karpathy (2026-04). *LLM Wiki (`karpathy/llm-wiki.md` Gist)*. https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f — 提出摄入优先的跨链接 Markdown 知识库范式（LLM Wiki），与传统查询时 RAG 形成互补对照，支撑本章 5.2 节文件优先记忆演进分析。
+
+[16] Steve Yegge. *Beads (`gastownhall/beads`) — Distributed, Git-Backed Issue Tracker & Memory for Coding Agents*. https://github.com/gastownhall/beads — 将跨会话任务图谱与依赖状态版本化存进仓库以缓解长程编码 Agent 失忆，支撑本章 5.2 节结构化任务记忆分析。

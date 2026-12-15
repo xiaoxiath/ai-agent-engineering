@@ -54,7 +54,7 @@
 - **带坐标头与严格越界校验的切片读取**（`read_file`, L64–L109）：默认最多返回 200 行（`start + 199`），顶部标明 `lines ${start}-${end} of ${lines.length}`，对 `startLine > lines.length` 显式返回 `[READ_OUT_OF_RANGE]`、对 `endLine < startLine` 返回 `[INVALID_RANGE]`，再由 `truncateToolOutput(..., 8000)` 兜底，避免静默返回空内容误导模型以为文件为空。
 - **宁可拒改也不盲改的唯一片段替换**（`edit_file`, L111–L158）：先拒绝空字符串 `oldText`（防止 `indexOf("") === 0` 导致静默往文件头部错插内容），再同时校验未命中（`firstIdx === -1`）与多处歧义命中（`indexOf(oldText, firstIdx + 1) !== -1`）；失败时文件毫发无损，并直接告诉模型调用 `read_file` 或补充上下文重新定位。
 - **零 ReDoS 与防爆仓的线性字面量搜索**（`grep_files`, L160–L229）：刻意采用**纯线性时间的字面量精确子串匹配**（`line.includes(pattern)`），完全不暴露主线程同步 JavaScript `RegExp` 入口，从根源上杜绝模型生成的灾难性回溯正则（ReDoS）把 Node.js 单线程事件循环直接冻死（生产环境若确需正则检索，应交由保证线性时间复杂度的 RE2 引擎或受控 `ripgrep` 子进程执行）；遍历时自动跳过符号链接与 `.git`/`node_modules`/`dist`、忽略超过 256KB 的大文件、响应 `ctx.signal?.aborted` 取消信号，并将总命中硬限在 30 条（单行预览限 140 字符）。
-- **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L562–L573、L609）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
+- **全路径一致的参数校验与严格有界截断**（[registry.ts](../../code-examples/src/tools/registry.ts), L24–L84）：`validateToolArgs` 在校验必填项与基本类型之外，显式拒绝**未知键名**（防止拼错参数名被静默吞掉）、拒绝 `NaN`/`Infinity`（`!Number.isFinite(val)`）并要求 `object` 参数必须是纯对象（非 `null`、非数组）；`truncateToolOutput` 将截断横幅长度一并计入预算，严格守住 `result.length <= maxChars`（预算充裕时按 **70% 头部 + 省略提示 + 30% 尾部**切分，因为单测异常堆栈与汇总结论往往落在末尾几十行，工程经验）。第 2 章的 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（L646–L661、L693）同样在所有**直接工具调用**路径上统一执行了这两道不变量，确保直接调用与延迟调用共享同一套防错底线。
 
 ### 生产代码编辑引擎：匹配回退、格式保真与并发写锁
 
@@ -165,6 +165,12 @@
 | **KV Cache 表现** | 工具少且排序固定时最优 | 静态前缀极小且不变，搜索结果沉底追加 | 前缀固定在极简执行入口级别（如工具暴露开销约 1,000 tokens [4]） |
 | **安全与审批门槛** | 逐次调用天然易于对接 `preToolUse` 细粒度审批 | `tool_invoke` 内解包目标工具走 `authorizeTarget` / `preToolUse` 二次鉴权 | **强依赖隔离沙箱、`allowed_callers` 路由限制与宿主策略 Hook 协同拦截** [13]，不可逆动作保持 `direct` 审批 |
 | **典型失效边界** | 工具超过数十个后选型退化、前缀暴涨 | 关键词检索召回不全时模型找不到工具（可升级混合检索） | 简单单次操作反而多出写代码与沙箱冷启动开销 |
+
+### 补充选型：CLI + 落盘快照 vs MCP（警惕“MCP 上下文税”）
+
+2026 年在编码与浏览器自动化领域还冒出一条非常务实的反潮流经验：**当 Agent 本身已经拥有受控 Shell 与文件系统访问权时，不一定非要把每个本地或浏览器能力都接成常驻 MCP Server。** 以浏览器自动化为例，挂载完整的 Playwright MCP（通常包含 20+ 个工具定义，且将完整无障碍树直接回传进对话历史）会持续吞噬可观的上下文与输入 Token；而面向编码 Agent 优化的轻量命令行工具——如 Vercel Labs 的 **`agent-browser`**（Rust CLI，以紧凑的 `@e1`/`@e2` 元素引用做单步快照循环 [15]）与 Microsoft 官方的 **`playwright-cli`**（通过简短子命令驱动浏览器并把大体积快照落盘供按需检索，配合 `SKILL.md` 教授用法 [16]）——能把固定工具前缀压缩到几乎为零。
+
+选型界线很干脆：**无 Shell 的远程托管/多租户 Web Agent 优先走 MCP（或 Code Mode）以获得标准鉴权与结构化契约；自带受控终端的 Coding Agent 做偶发性 CLI/浏览器自检时，优先用“薄 CLI + 落盘快照 + `SKILL.md`”避开 MCP 上下文税**（与第 13 章 MCP 协议边界、第 15 章浏览器蓝图呼应）。
 
 ---
 
@@ -277,3 +283,7 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 [13] Anthropic. *Programmatic tool calling — Claude Platform Docs*. https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling — 官方 PTC 技术文档，定义 `allowed_callers`（明确指出其为调用路由属性而非独立授权边界）、隔离容器暂停/回填协议及原始工具结果旁路上下文窗口机制，支撑 `ptc-runner.ts` 设计。
 
 [14] Linux Foundation / Agentic AI Foundation (2026-10-22). *Agentic AI Foundation Announces Four New Projects*. https://aaif.io/news/agentic-ai-foundation-announces-four-new-projects — 官方公告确认 Anthropic 捐赠的 Agent Skills（`SKILL.md`）正式加入 Linux Foundation AAIF，支撑本章 4.3 节标准化时间线。
+
+[15] Vercel Labs. *`agent-browser` — Browser Automation CLI for AI Agents*. https://github.com/vercel-labs/agent-browser — 面向 AI Agent 的原生命令行浏览器自动化工具，采用紧凑元素引用（`@eN`）快照循环降低工具 Schema 与上下文开销，支撑本章 4.2 节 CLI vs MCP 选型对比。
+
+[16] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 面向编码 Agent 优化的高 Token 效率浏览器 CLI 与可安装技能包，支撑本章 4.2 节与第 15 章关于 CLI 落盘快照与 MCP 对比的工程依据。

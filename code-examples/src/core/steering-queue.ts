@@ -117,12 +117,14 @@ export function classifyModelError(input: {
     }
   }
 
-  // 1. Spend-limit 429 carries no retry-after and MUST stop retrying immediately.
+  // 1. Spend-limit / quota exhaustion (HTTP 400 or 429 depending on provider/tier, typically no
+  // retry-after) MUST stop retrying immediately rather than looping in SDK exponential backoff.
   if (
     code.includes("enforced_spend_limit") ||
     code.includes("insufficient_quota") ||
     msg.includes("enforced_spend_limit_reached") ||
     msg.includes("spend limit reached") ||
+    msg.includes("credit balance is too low") ||
     msg.includes("insufficient_quota")
   ) {
     return {

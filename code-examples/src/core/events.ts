@@ -21,11 +21,33 @@ export type AgentEvent =
       readonly timestamp: number;
     }
   | {
+      readonly type: "model_call_started";
+      readonly sessionId: string;
+      readonly step: number;
+      readonly timestamp: number;
+      readonly model: string;
+      readonly channel?: string;
+    }
+  | {
+      readonly type: "model_call_failed";
+      readonly sessionId: string;
+      readonly step: number;
+      readonly timestamp: number;
+      readonly model: string;
+      readonly channel?: string;
+      readonly durationMs: number;
+      readonly statusCode?: number;
+      readonly errorCode: string;
+      readonly message: string;
+    }
+  | {
       readonly type: "model_responded";
       readonly sessionId: string;
       readonly step: number;
       readonly timestamp: number;
       readonly model: string;
+      readonly channel?: string;
+      readonly durationMs?: number;
       readonly finishReason: string;
       readonly usage: TokenUsage;
       readonly contentPreview: string;

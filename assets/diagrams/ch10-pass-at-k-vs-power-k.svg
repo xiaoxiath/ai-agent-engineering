@@ -62,9 +62,9 @@
 <text x="570" y="154" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#881337">pass^k = p^k</text>
 <polygon points="122.0,248.5 194.0,186.6 266.0,171.2 338.0,167.3 410.0,166.3 482.0,166.1 554.0,166.0 626.0,166.0 626.0,463.0 554.0,452.0 482.0,437.3 410.0,417.7 338.0,391.6 266.0,356.8 194.0,310.4 122.0,248.5" fill="#6366F1" fill-opacity="0.07" />
 <line x1="626.0" y1="176.0" x2="626.0" y2="453.0" stroke="#94A3B8" stroke-width="1.4" stroke-dasharray="4,3" />
-<rect x="372" y="274" width="218" height="44" rx="8" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" filter="url(#card-shadow)" />
+<rect x="364" y="274" width="234" height="44" rx="8" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2" filter="url(#card-shadow)" />
 <text x="481" y="293" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">k = 8 时剪刀差达 90.0%</text>
-<text x="481" y="310" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" fill="#475569">99.99% (上限) vs 10.0% (稳定)</text>
+<text x="481" y="310" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" fill="#475569">99.9985% (上限) vs 10.0% (稳定)</text>
 <path d="M 122.0 248.5 C 134.0 238.2, 170.0 199.5, 194.0 186.6 C 218.0 173.7, 242.0 174.4, 266.0 171.2 C 290.0 167.9, 314.0 168.1, 338.0 167.3 C 362.0 166.5, 386.0 166.5, 410.0 166.3 C 434.0 166.1, 458.0 166.1, 482.0 166.1 C 506.0 166.0, 530.0 166.0, 554.0 166.0 C 578.0 166.0, 614.0 166.0, 626.0 166.0" fill="none" stroke="#2563EB" stroke-width="3" stroke-linecap="round" />
 <path d="M 122.0 248.5 C 134.0 258.8, 170.0 292.3, 194.0 310.4 C 218.0 328.4, 242.0 343.2, 266.0 356.8 C 290.0 370.3, 314.0 381.4, 338.0 391.6 C 362.0 401.7, 386.0 410.1, 410.0 417.7 C 434.0 425.3, 458.0 431.6, 482.0 437.3 C 506.0 443.0, 530.0 447.7, 554.0 452.0 C 578.0 456.2, 614.0 461.1, 626.0 463.0" fill="none" stroke="#E11D48" stroke-width="3" stroke-linecap="round" />
 <circle cx="122.0" cy="248.5" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2" />
@@ -78,8 +78,8 @@
 <circle cx="482.0" cy="166.1" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2" />
 <circle cx="554.0" cy="166.0" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2" />
 <circle cx="626.0" cy="166.0" r="5.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2" />
-<rect x="593.5" y="177.3" width="57.1" height="21.5" rx="10.8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1" />
-<text x="622.0" y="191.7" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E3A8A">99.99%</text>
+<rect x="584.0" y="177.3" width="68.0" height="21.5" rx="10.8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1" />
+<text x="618.0" y="191.7" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E3A8A">99.9985%</text>
 <circle cx="122.0" cy="248.5" r="6.5" fill="#4F46E5" stroke="#FFFFFF" stroke-width="2.2" />
 <rect x="138.7" y="237.8" width="50.6" height="21.5" rx="10.8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1" />
 <text x="164.0" y="252.2" text-anchor="middle" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#1E1B4B">p=75%</text>
@@ -105,7 +105,7 @@
 <text x="730.0" y="138.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.0" font-weight="700" fill="#1E3A8A">pass@k：探索能力上限</text>
 <text x="730.0" y="159.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 来源：Codex（Chen et al., 2021）</text>
 <text x="730.0" y="175.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 含义：k 次独立尝试中至少成功 1 次的概率</text>
-<text x="730.0" y="190.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 走势：随 k 增大单调上升（75% → 99.99%）</text>
+<text x="730.0" y="190.5" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 走势：随 k 增大单调上升（75% → 99.9985%）</text>
 <text x="730.0" y="206.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#1E40AF">· 适用：研发探索、Best-of-N 采样、单测兜底代码生成</text>
 <rect x="1030" y="104" width="54" height="18" rx="9" fill="#DBEAFE" stroke="#3B82F6" stroke-width="0.9" />
 <text x="1057.0" y="116.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#1D4ED8">探索上限</text>
@@ -130,5 +130,5 @@
 <text x="1057.0" y="442.5" text-anchor="middle" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700" fill="#92400E">上线门禁</text>
 <rect x="28" y="584" width="1064" height="42" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1" />
 <rect x="28" y="584" width="4" height="42" rx="2" fill="#475569" />
-<text x="42" y="609.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">警惕指标错配：单次 75% 成功率对应 pass@8 = 99.99%，极易在汇报中制造「几乎完美」幻觉；但对应的 pass^8 暴跌至 10.0%——多轮生产工作流必须用 pass^k 守门。</text>
+<text x="42" y="609.0" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#334155">警惕指标错配：单次 75% 成功率对应 pass@8 = 99.9985%，极易在汇报中制造「几乎完美」幻觉；但对应的 pass^8 暴跌至 10.0%——多轮生产工作流必须用 pass^k 守门。</text>
 </svg>

@@ -60,7 +60,14 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 ## 14.3 端到端实战拆解：`coding-agent-demo.ts` 全链路装配
 
-理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的真实案例：[coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)。该演示使用确定性的 `ScriptedModelProvider` 模拟 4 轮模型决策，但驱动的是**真实的临时工作区磁盘读写、真实的 `LocalRestrictedSandbox` 测试进程与循环外独立终态验证**。仓库里预置了三份文件：
+理论讲清后，我们把第 1～11 章的组件装进一个零外部依赖、可直接运行的参考案例：[coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts)。
+
+> **本案证据边界（真实 / 模拟 / 未覆盖）**
+> - **真实系统执行**：临时工作区真实磁盘读写、`LocalRestrictedSandbox` 真实子进程执行 `math.test.mjs`、循环外独立测试复验与磁盘源码断言、真实 OTel Span 采集与缓存感知费用核算。
+> - **确定性模拟**：模型侧使用 4 轮固定脚本的 `ScriptedModelProvider` 与模拟 Token 用量，确保离线 100% 可复现。
+> - **本演示未覆盖**：真实前沿模型的推理波动、大仓多文件重构以及多租户 MicroVM 硬件隔离（后者请按第 6、12 章接口替换）。
+
+仓库里预置了三份文件：
 
 1. `AGENTS.md`：写入明确的前馈契约——`Always run run_tests after modifying math.mjs.`
 2. `math.mjs`：包含真实 Bug 的源码——`return price + (price * pct) / 100;`（减号写成了加号）
@@ -226,7 +233,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 | :--- | :--- | :--- | :--- |
 | **轴 1：运行中引导与续接**（第 2 / 8 章） | Agent 正在跑长循环时，用户追加约束或改变方向 | 双队列 `SteeringQueue`（`steer` 工具批边界抢占 vs `followUp` 回合尾队列）与 `interrupt` 硬中止 | **严禁在工具批次中途插话破坏 `tool_call ↔ tool_result` 配对**；多 Provider 经 `CommandPolicyCapability` 协商降级 |
 | **轴 2：规划模式（Plan Mode）** | 动辄改十个文件的复杂任务，先调研对齐方案再落笔 | 保持完整工具 Schema 不变（保住 KV Cache），由 `preToolUse` Hook + 沙箱只读门禁拦住写操作；审定后通过 **`ExitPlanMode` 确定性控制流**切回执行态 | **只靠 Prompt 说“请勿改文件”不可信**；必须由 Hook 与只读边界硬兜底，且绝不因进出 Plan Mode 而改写前置工具定义击穿缓存 |
-| **轴 3：显式提问与表单追问（Ask-User）** | 需求存在多义性或关键选型未决，防模型拍脑袋 | 宿主内置 `AskUserQuestion` 工具，或通过 **MCP `elicitation`**（第 13 章，Form / URL 双模式）暂停挂起等待用户输入 | **必须与高危审批（`ApprovalGrant`）严格分离**：Ask-User 收集的是业务偏好/参数，不具备密码学绑定的不可逆副作用放行效力 |
+| **轴 3：显式提问与表单追问（Ask-User）** | 需求存在多义性或关键选型未决，防模型拍脑袋 | 宿主内置 `AskUserQuestion` 工具，或通过 **MCP `elicitation`**（第 13 章，Form / URL 双模式）暂停挂起等待用户输入 | **必须与高危审批（`ApprovalGrant`）严格分离**：Ask-User 收集的是业务偏好/参数，不具备参数哈希强绑定（跨信任边界配签名）的不可逆副作用放行效力 |
 | **轴 4：运行权限梯度与隐式纠偏** | 不同场景（只读排障 vs 日常写码 vs 沙箱全自动）需要不同自治授权，且需防“敷衍收工” | 权限梯度（`approval-required` < `auto-accept-edits` < `auto` < `full-access`）+ **Stop Hook（`onTurnEnd`，第 2 章）** + 尾部上下文提示注入 | 切入高自治档位必须以**隔离沙箱**为硬前提；`onTurnEnd` 必须配 `stopHookActive` / 重试上限防死循环 |
 
 其中两处最容易被照猫画虎写错的实现细节，值得专门挑明：
@@ -282,7 +289,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
    打开 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 与 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)，尝试修改 `ScriptedModelProvider` 的脚本，构造两种经典作弊路径：（A）根本不修 `math.mjs`，仅调用 `read_file("math.test.mjs")` 让 `"ALL_TESTS_PASSED"` 出现在工具回显里后直接宣布完成；（B）用 `edit_file` 把 `math.test.mjs` 中的断言 `80` 篡改成 `120` 强行过测试。运行 `npm run demo:coding` 观察循环外独立验证在哪一步识破它们，再为 `runAgentLoop` 叠加一条禁止在业务修复任务中修改 `*.test.*` 文件的 `preToolUse` Hook。
 
 2. **压测预算熔断与 KV Cache 失效账单**
-   在 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 中，先把 `SessionCostTracker` 的预算上限从 `0.5` 调低到 `0.008`（低于默认 `$0.011625`），观察执行在哪一轮被 `asBudgetGuardHook()` 拦截并记录 `stopReason`；随后恢复预算，将第 2～4 轮模拟用量里的 `cacheReadTokens` 归零并加回 `inputTokens`（模拟系统提示词里误塞变动时间戳导致缓存击穿），重新运行并核算总费用涨幅，体会为何“前缀稳定性”应当作为硬指标写进自动化回归套件。
+   在 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 中，先把 `SessionCostTracker` 的预算上限从 `0.5` 调低到 `0.008`（低于默认 `$0.011625`），观察执行在哪一轮被 `asBudgetGuardHook()` 拦截并记录 `stopReason`；随后恢复预算，仅将第 2～4 轮模拟用量里的 `cacheReadTokens` 归零（**注意**：因 `TokenUsage.inputTokens` 已采用归一化总输入口径——详见第 11 章 `normalizeAnthropicUsage`，只需把 `cacheReadTokens` 置 `0`，**切勿**重复加回 `inputTokens`），模拟系统提示词里误塞变动时间戳导致缓存击穿，重新运行会看到总费用从 `$0.011625` 涨至 **`$0.022425`**（接近翻倍），亲身体会为何“前缀稳定性”应当作为硬指标写进自动化回归套件。
 
 3. **扩展确定性测试传感器与死循环超时强杀演练**
    基于 [coding-agent-demo.ts](../../code-examples/src/examples/coding-agent-demo.ts) 中的 `math.test.mjs` 与 `runTestsTool`，追加 2 条边界断言（例如 `discountPrice(100, 0) === 100` 与异常折扣校验），随后故意在 `math.mjs` 里写入一段死循环代码并缩短 `timeoutMs` 至 `1000` 毫秒。执行演示与 [end-to-end-cases.test.ts](../../code-examples/tests/end-to-end-cases.test.ts)，验证 `LocalRestrictedSandbox` 是否能按时强杀子进程组、返回非零退出码而不挂死主进程，并检查生成的 OTel Span 中是否准确标记了该次工具错误。

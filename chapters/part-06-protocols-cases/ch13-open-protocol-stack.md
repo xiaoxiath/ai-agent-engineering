@@ -19,14 +19,14 @@
 | **MCP** [2] | Agent ↔ 工具 / 数据源 | 工具发现、调用与上下文接入 | 默认无状态 Streamable HTTP / 本地 stdio（JSON-RPC 2.0） | `server/discover`、`tools/list`、`tools/call`、可选 OAuth 2.1、扩展插件 | Linux Foundation **AAIF** [1] |
 | **A2A v1.0** [6] | Agent ↔ 对等 Agent | 跨框架、跨组织任务委派与协同 | JSON-RPC / gRPC / HTTP+JSON（REST）+ 流式推送 | Agent Card、`SendMessage`（直接 `Message` 或长任务 `Task`）、Artifact | Linux Foundation **AAIF**（已吸收原 IBM ACP）[1][6][7] |
 | **ACP** [8] | 代码编辑器 / IDE ↔ 编码 Agent | AI 编程 Agent 界的 LSP | 本地 stdio 行分隔 JSON-RPC 2.0 | `session/new`、`session/prompt`、编辑器能力代理（`fs/*`、`terminal/*`）、ACP Registry | Zed 与 JetBrains 主导 [8] |
-| **AG-UI** [9] | Agent 后端 ↔ 用户前端 | 实时状态流、增量补丁与人机纠偏 | Agent→Client 单向事件流（SSE / WebSocket），客户端输入经标准 HTTP 请求提交 | `RUN_STARTED`、`STATE_SNAPSHOT`、`TOOL_CALL_*`、`STATE_DELTA` | **CopilotKit 发起**的开放协议社区 [9] |
+| **AG-UI** [9][19] | Agent 后端 ↔ 用户前端 | 实时状态流、增量补丁与人机纠偏 | 传输层无关（SSE / WebSocket / Webhook 等，常见默认 HTTP SSE 单向事件流 + 客户端 HTTP 提交） | `RUN_STARTED`、`STATE_SNAPSHOT`、`TOOL_CALL_*`、`STATE_DELTA` | **CopilotKit 发起**的开放协议社区 [9] |
 
 > **正本清源：澄清行业里“两个 ACP”的历史混淆**
 > 2025 年前后的技术资料中经常同时出现两个缩写为 “ACP” 的协议，极易把工程师绕晕。必须明确区分：
 > 1. **原 IBM 提出的 Agent Communication Protocol**：面向服务端多 Agent 通信，现已正式并入 Linux Foundation **AAIF** 下的 **A2A（Agent2Agent）** 协议体系 [1][6][7]，不再作为独立竞争标准分叉。
 > 2. **Zed 与 JetBrains 推进的 Agent Client Protocol（当前语境下的 ACP）**：专为代码编辑器/IDE 与编码 Agent 之间设计的客户端协议 [8]。本书及 2026 年工程实践中提及 ACP，统一指代后者。
 
-在治理层面，Linux Foundation 于 2025 年 12 月联合发起设立的 **Agentic AI Foundation（AAIF）**（创始阶段由 MCP、`AGENTS.md`、goose 三个项目起步）标志着核心标准正式走出单一商业公司背书 [1]。截至 **2026 年 10 月 22 日**的扩容公告，AAIF 已在厂商中立治理下汇集 **10 个核心开源项目**——**MCP、A2A、`AGENTS.md`、Agent Skills（`SKILL.md`）、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router** [1][14]。对企业架构师而言，这意味着押注这套开放生态不必再担心某家模型厂商单方面修改游戏规则。
+在治理层面，Linux Foundation 于 2025 年 12 月联合发起设立的 **Agentic AI Foundation（AAIF）**（创始阶段由 MCP、`AGENTS.md`、goose 三个项目起步）标志着核心标准正式走出单一商业公司背书 [1]。截至 **2026 年 10 月 22 日**的扩容公告，AAIF 已在厂商中立治理下汇集 **10 个核心开源项目**——**MCP、A2A、`AGENTS.md`、Agent Skills（`SKILL.md`）、goose、Open Responses、OpenEnv、OpenSandbox、agentgateway 与 Agent Router** [1][14]。对企业架构师而言，这意味着押注这套开放生态能显著降低对单一商业厂商私有协议的绑定风险。
 
 ---
 
@@ -41,7 +41,7 @@ MCP（Model Context Protocol）是四层协议中落地最广的一层，负责�
 **MCP `2026-07-28` 规范** [2] 对云端传输层动了一次彻底的外科手术，确立了**默认无状态（Stateless by Default）的 Streamable HTTP** 模型：
 1. **默认无需 `Mcp-Session-Id` 与有状态 `initialize` 握手**：每一次 HTTP POST 请求都是完整自洽的无状态调用，可以由负载均衡器自由调度到任意健康副本，零粘性路由依赖，天然适配 Serverless 与弹性伸缩 [2]。
 2. **每请求强制双通道版本声明（`MCP-Protocol-Version` 与 `_meta["io.modelcontextprotocol/protocolVersion"]`）**：在现代无状态模式下，每次 POST 请求都**必须同时携带** `MCP-Protocol-Version` HTTP 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 且两者完全一致——任一缺失或两者不一致均返回 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }` 供客户端协商降级或升级 [2]。
-3. **必填入站路由请求头 `Mcp-Method` 与 `Mcp-Name`**：由**客户端在发起 HTTP 请求时写入请求头**——其中 **`Mcp-Method` 在所有请求中均为必填（REQUIRED）**，**`Mcp-Name` 在 `tools/call` 请求中为必填（REQUIRED）**，使前置 L7 API 网关、WAF、限流器与观测代理在**请求转发至 MCP Server 之前**就能免解析 JSON Body，直接针对 `tools/call` 里的特定高危工具施加精细路由、配额与审计策略；与此同时，**MCP Server 收到请求后必须校验这些必填请求头是否完整且与 JSON-RPC Body 一致**，一旦发现**缺失或伪造不匹配**，立即返回 HTTP `400` 与标准 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`）[2]。
+3. **必填入站路由请求头 `Mcp-Method` 与 `Mcp-Name`**：由**客户端在发起 HTTP 请求时写入请求头**——其中 **`Mcp-Method` 在所有请求中均为必填（REQUIRED）**，**`Mcp-Name` 在 `tools/call`（对应 `params.name`）、`resources/read`（对应 `params.uri`）与 `prompts/get`（对应 `params.name`）请求中均为必填（REQUIRED）**，且与 `Mcp-Param-*` 一样兼容 `=?base64?...?=` UTF-8 哨兵编码以承载非 ASCII 名称或 URI；前置 L7 API 网关、WAF、限流器与观测代理借此在**请求转发至 MCP Server 之前**就能免解析 JSON Body，直接按方法、工具或资源施加精细路由、配额与审计策略；与此同时，**MCP Server 收到请求后必须校验这些必填请求头是否完整且与 JSON-RPC Body 一致**，一旦发现**缺失或伪造不匹配**，立即返回 HTTP `400` 与标准 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`）[2]。
 4. **新增 `server/discover` 发现端点**：取代过去混杂在连接建立阶段的能力协商，客户端可按需无状态探测服务端的 `supportedVersions`、`capabilities` 与 `_meta["io.modelcontextprotocol/serverInfo"]` 等发现元数据 [2]。
 
 ### 可选 OAuth 2.1 企业级安全加固
@@ -60,13 +60,29 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 另一个高频生产陷阱是“工具越多越聪明”的幻觉：直接把几十台 MCP Server 的 `tools/list` 全量注入模型上下文，不仅迅速撑爆输入 Token 账单，还会稀释模型对关键工具的选择准确率。Anthropic 的 **Code execution with MCP** [11] 与 Cloudflare 的 **Code Mode** [12]（将超过 2,500 个 API 端点折叠为 `search()` 与 `execute()` 约 1,000 tokens，通过动态沙箱执行 TypeScript 代码按需编排）已经给出了清晰答案——面对高基数远程工具，应当在代码执行环境里按需检索与组合，而不是一次性塞满上下文窗口。
 
-### 架构与契约剖析：无状态 Streamable HTTP 四道入站校验
+### 架构与契约剖析：无状态 Streamable HTTP 线缆报文与四道入站校验
 
-本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L486，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler`、`extractXMcpHeaders` 与 `buildMcpParamHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 13-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
+在看代码之前，先直观瞄一眼 MCP `2026-07-28` 无状态 `POST /mcp` 的真实 HTTP 报文长什么样——一眼就能看懂请求头与 JSON-RPC Body 之间的双通道镜像契约：
+
+```http
+POST /mcp HTTP/1.1
+Host: 127.0.0.1:3877
+Content-Type: application/json
+Accept: application/json, text/event-stream
+MCP-Protocol-Version: 2026-07-28
+Mcp-Method: tools/call
+Mcp-Name: audit_workspace
+
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"audit_workspace","arguments":{"root":"."}}}
+```
+
+正常响应直接返回 `HTTP 200`（带 `MCP-Protocol-Version: 2026-07-28` 响应头与 `resultType: "complete"` 载荷）；而一旦请求头缺失或与 Body 矛盾，在触及业务逻辑之前就会被当场拦截返回 `400 / -32020`。
+
+本书配套实现 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)（L19–L519，含 `MCP_PROTOCOL_VERSION = "2026-07-28"`、`StatelessMcpHandler`、`extractXMcpHeaders` 与 `buildMcpParamHeaders`）以零外部依赖的**进程内分发器（in-process dispatcher）**，把 `2026-07-28` 的无状态线缆契约、必填入站路由头与协议版本校验以及 JSON-RPC 错误语义透明地摊开给读者（真实生产 HTTP 部署应直接使用官方 **`@modelcontextprotocol/sdk` v2** [3] 承载底层传输、流式响应与 OAuth 集成）。图 13-2 描绘了从 L7 网关到 MCP Server 四道强制入站校验闸门的完整流水线：
 
 ![图 13-2：MCP 2026-07-28 无状态 Streamable HTTP 四道入站校验流水线](../../assets/diagrams/ch13-mcp-stateless-validation.svg)
 
-`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L57–L371）的每一道校验闸门与标准响应语义对照如下：
+`StatelessMcpHandler.handlePost()`（[mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，L57–L404）的每一道校验闸门与标准响应语义对照如下：
 
 | 流水线阶段 | 源码位置 | 校验规则 / 行为 | 失败或异常返回语义 |
 | :--- | :--- | :--- | :--- |
@@ -74,8 +90,8 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 | **闸门 1：方法头匹配** | L89–L106 | 所有 POST 请求必填 `Mcp-Method` 头且严格等于 `req.method` | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
 | **闸门 2：双通道版本一致** | L108–L133 | `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]` 均必填且完全相等 | HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`） |
 | **闸门 3：支持版本检查** | L135–L153 | 对全部请求（含 `server/discover`）统一校验版本号是否受服务端支持 | HTTP `400` + JSON-RPC **`-32022`** + `data: { supported, requested }` |
-| **闸门 4：`tools/call` 校验** | L205–L320 | 校验必填 `Mcp-Name` 头匹配 `params.name`，再检工具存在性、`validateToolArgs()` Schema 与递归 `properties` 上声明了 `x-mcp-header` 的 `Mcp-Param-*` 头（含 `=?base64?...?=` UTF-8 哨兵） | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
-| **无状态分发与异常捕获** | L155–L203、L322–L370 | `server/discover` 与 `tools/list`（工具按 UTF-16 码元排序）均附 `resultType: "complete"`、`ttlMs` / `cacheScope`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未知方法返 **`404 / -32601`** |
+| **闸门 4：`Mcp-Name` 与 `Mcp-Param-*` 校验** | L205–L320、L364–L390 | 校验 `tools/call`（`params.name`）、`resources/read`（`params.uri`）与 `prompts/get`（`params.name`）必填 `Mcp-Name` 头（支持 `=?base64?...?=` UTF-8 哨兵），再检 `tools/call` 工具存在性、`validateToolArgs()` Schema 与递归 `properties` 声明了 `x-mcp-header` 的 `Mcp-Param-*` 头 | 头缺失/伪造：`400 / -32020`；未知工具或非法参数：`200 / -32602` |
+| **无状态分发与异常捕获** | L155–L203、L322–L403 | `server/discover` 与 `tools/list`（工具按 UTF-16 码元排序）均附 `resultType: "complete"`、`ttlMs` / `cacheScope`；`tools/call` 附 `resultType: "complete"` 并包裹 `try/catch` | 正常 `200`；工具内部抛错转为 `200 + isError: true`；未实现方法（如 `resources/read`）在通过头校验后返 **`404 / -32601`** |
 
 以闸门 3 的版本协商拒绝逻辑为例，不到 20 行代码清晰兑现了“对所有方法的过旧或未知版本统一回报 `-32022` 与支持列表”的契约：
 
@@ -104,16 +120,16 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 结合完整源码 [mcp-stateless-http.ts](../../code-examples/src/protocols/mcp-stateless-http.ts)，留意五处与生产运维和安全直接相关的设计细节：
 - **零连接状态（L46–L55、L155–L179）**：类字段里没有任何 `sessions` 字典，单次 `server/discover` 或 `tools/call` 无需前置握手即可落到任意副本返回 `200`；`server/discover` 按规范输出 `resultType: "complete"`、`ttlMs`、`cacheScope`、`supportedVersions` 与 `_meta["io.modelcontextprotocol/serverInfo"]`。
-- **必填入站路由头校验，堵死网关绕过（L57–L64、L89–L106、L205–L223）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call` **必填**）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法或工具名限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致，一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
+- **必填入站路由头校验，堵死网关绕过（L57–L64、L89–L106、L205–L223、L364–L390）**：`Mcp-Method`（所有请求**必填**）与 `Mcp-Name`（`tools/call`、`resources/read` 与 `prompts/get` **必填**，并支持 `=?base64?...?=` UTF-8 哨兵以承载非 ASCII 名称）是**客户端发送的入站请求头**，供前置 API 网关在转发前按方法、工具或资源限流与路由；服务端必须在 `handlePost(req, requestHeaders?)` 中强校验这两个请求头存在且与 JSON-RPC Body 一致（即便是本参考子集尚未实现的 `resources/read` / `prompts/get`，也会先执行 `Mcp-Name` 校验再按未实现方法返回 `404 / -32601`，回归测试见 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts)），一旦**缺失或伪造不匹配**（例如在头里伪装成 `tools/list` 却在 Body 里偷调高危工具，或干脆省略 `Mcp-Name` 绕过按工具名限流），立刻返回 HTTP `400` 与 JSON-RPC 错误码 **`-32020`**（`HeaderMismatch`，配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L265–L297）。响应头则只回传 `content-type` 与 `mcp-protocol-version`。
 - **每请求必填双通道版本校验与标准错误码 `-32022`（L108–L153）**：同时强校验 `MCP-Protocol-Version` 请求头与 `params._meta["io.modelcontextprotocol/protocolVersion"]`——任一缺失或两者不一致均以 HTTP `400` + JSON-RPC **`-32020`**（`HeaderMismatch`）拒绝；若两者匹配但版本号不被服务端支持，则对**所有方法（含 `server/discover`）统一**返回 HTTP `400` + JSON-RPC **`-32022`**（`UnsupportedProtocolVersionError`），并在 `error.data` 中附带 `{ supported, requested }`（配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L299–L329）。
 - **保护调用方 KV Cache 与缓存元数据（L181–L203）**：`tools/list` 输出前按 UTF-16 码元顺序稳定排序（L183），跨容器、跨区域 locale 字节序完全确定，并按 MCP `2026-07-28` 缓存规范返回 `resultType: "complete"`、`ttlMs: 0` 与 `cacheScope: "private"`——还记得第 11 章的教训吗？工具列表顺序只要跨副本抖动一次，上游 Agent 的 Prompt Caching 前缀就会瞬间失效。
-- **参数校验与规范的 JSON-RPC 错误捕获（L225–L370）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，静态可达 `properties` 链（含任意嵌套层级）上声明了 `x-mcp-header` 的工具参数则同步核验 `Mcp-Param-*` 入站头（自动兼容非 ASCII/含首尾空白的 `=?base64?...?=` 哨兵编码，缺失、伪造或未匹配参数的额外 `Mcp-Param-*` 头均返回 `400 / -32020`）；而对未实现的 RPC 方法（如未知 `method`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具执行结果按线缆契约携带 `resultType: "complete"`，工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
+- **参数校验与规范的 JSON-RPC 错误捕获（L225–L403）**：未知工具、非法参数对象或 `validateToolArgs()` 校验失败统一返回 HTTP 200 载荷内的 JSON-RPC `-32602`，静态可达 `properties` 链（含任意嵌套层级）上声明了 `x-mcp-header` 的工具参数则同步核验 `Mcp-Param-*` 入站头（自动兼容非 ASCII/含首尾空白的 `=?base64?...?=` 哨兵编码，缺失、伪造或未匹配参数的额外 `Mcp-Param-*` 头均返回 `400 / -32020`）；而对未实现的 RPC 方法（如未知 `method`，以及通过头校验后的 `resources/read` / `prompts/get`），严格按 MCP `2026-07-28` Streamable HTTP 规范返回 HTTP `404` + JSON-RPC `-32601` 载荷（区分不支持方法与旧版无端点 404）；工具执行结果按线缆契约携带 `resultType: "complete"`，工具内部抛出的运行时异常则通过 `try/catch` 转为 `isError: true` 的结构化文本反馈，避免整个 HTTP 连接崩断。
 
 进程内分发器只能帮你把协议字段看清楚；一旦真的拉起 TCP 监听端口、甚至把 MCP Server 挂上 OAuth 2.1 对外服务，传输层与认证状态机的坑会密集冒出来。
 
 > **一线手记（Keith）：从内存 Handler 到真实回环 HTTP MCP，以及 Remote MCP OAuth 的五大并发暗坑**
 >
-> 很多教程讲完进程内 `handlePost()` 就收工了，可一旦把代码塞进 `node:http` 跑在真实端口上，第一批安全债马上现形。我在配套仓库里专门补了零 Mock 的本机回环服务端 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 与独立 CLI（[mcp-server-cli.ts](../../code-examples/src/examples/mcp-server-cli.ts)，`npm run mcp:server` 默认只暴露只读工具 `audit_workspace`，需显式 `--enable-staging --approval-grants` 才在服务端验签放行暂存写操作），有四条硬规矩半步不能让：
+> 很多教程讲完进程内 `handlePost()` 就收工了，可一旦把代码塞进 `node:http` 跑在真实端口上，第一批安全债马上现形。我在配套仓库里专门补了零 Mock 的本机回环服务端 [mcp-http-server.ts](../../code-examples/src/protocols/mcp-http-server.ts) 与独立 CLI（[mcp-server-cli.ts](../../code-examples/src/examples/mcp-server-cli.ts)，`npm run mcp:server` 默认只暴露只读工具 `audit_workspace`，需显式 `--enable-staging --approval-grants` 才在服务端核验绑定参数摘要的受信授权文件后放行暂存写操作），有四条硬规矩半步不能让：
 > 1. **本机监听默认锁死 `127.0.0.1`**——千万别顺手绑成 `0.0.0.0`，否则咖啡馆或办公网里的同网段机器直接就能调你本机的文件工具。
 > 2. **严格核验 `Host` 与 `Origin` 格式防 DNS 重绑定**——别以为绑了 `127.0.0.1` 就高枕无忧。只要开发者浏览器打开一个恶意网页，攻击者把自家域名 DNS 记录先指向公网再切回 `127.0.0.1`，就能借浏览器把你的本机 MCP 端当同源接口打穿；必须在读请求体之前先按严格格式拦掉所有非回环或带畸形路径的 `Host`/`Origin`（直接返 `403`）。
 > 3. **流式封顶单请求体量（默认 `1 MiB`）与连接池收口**——绝不能先全量 `JSON.parse` 再看大小；超限立刻暂停流并返回 `413 Payload Too Large` + `Connection: close`，待响应刷完再温和断开连接，避免复用连接池里的后续正常请求撞上 `ECONNRESET`；同时把非 `POST /mcp`（`404`/`405`）和非 `application/json`（`415`）挡在解析之外，并在客户端发送 `Accept: application/json, text/event-stream` 与 `clientCapabilities` 兼容 JSON 与 SSE 双响应。
@@ -130,6 +146,8 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 > **失效边界：什么时候不该强行把工具做成远程 MCP？**
 > 如果某个工具只给当前单个 Agent 进程内部使用，且需要微秒级高频访问本地内存数据结构或文件句柄（例如编码 Agent 的本地正则检索、AST 解析），硬套一层 HTTP + JSON-RPC MCP 服务端只会平白增加序列化开销、网络超时与运维进程数。MCP 的真正价值在于**跨进程、跨团队、跨权限域的工具复用**。
+
+此外，2026 年工具接入协议生态还在向云端与浏览器两端自然延展：在云端 BaaS 侧，主流托管后端开始直接以官方 **MCP Server + Agent Skills** 打包交付数据库、鉴权与托管运维能力（例如 Google 的 **Firebase MCP Server** [17]，让编码 Agent 直接查询项目配置、安全规则与部署状态，而无需手写脆弱的脚本拼装）；在浏览器端，**Chrome WebMCP** [18] 正推动将工具契约搬进网页自身，允许页面通过浏览器原生接口向页面内 Agent 暴露结构化可调用工具，与服务端远程 MCP 及第 4 章的 CLI 落盘模式形成三端互补。
 
 ---
 
@@ -163,15 +181,15 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 回到用户侧前端：普通问答应用靠 SSE 吐纯文本就够了，但生产级 Agent 往往要跑几十秒甚至几分钟，期间穿插多次工具调用、中间结构化状态更新、高危操作审批弹窗，以及用户在看到 Agent 跑偏时的**运行中实时纠偏**。如果每个团队都为前后端自造一套私有流协议，前端组件就和后端 Harness 死死绑在一起。
 
-由 **CopilotKit** 发起的 **AG-UI（Agent-User Interaction Protocol）** [9] 专门标准化“Agent 后端 ↔ 用户前端”的交互契约：
-- **Agent→Client 单向事件流 + 客户端 HTTP 提交**：服务端通过 **SSE 或 WebSocket** 向前端单向推送标准生命周期与工具事件（如携带 `runId` 的 `RUN_STARTED` 与携带显式 `outcome` 的 `RUN_FINISHED`、`STEP_STARTED`、`TOOL_CALL_START` / `TOOL_CALL_END` / `TOOL_CALL_RESULT`），而客户端的用户新消息、人工审批结果与运行中纠偏指令则通过标准 **HTTP 请求** 提交回宿主后端 [9]。
+由 **CopilotKit** 发起的 **AG-UI（Agent-User Interaction Protocol）** [9][19] 专门标准化“Agent 后端 ↔ 用户前端”的交互契约：
+- **传输层无关（默认常见 HTTP SSE）的事件流 + 客户端输入提交**：AG-UI 架构设计为**传输层无关（transport-agnostic）**，可承载于 HTTP SSE、WebSocket、Webhook 等任意通道之上 [19]；最常见的 Web 落地形态是服务端经 **SSE 或 WebSocket** 向前端单向推送标准生命周期与工具事件（如携带 `runId` 的 `RUN_STARTED` 与携带显式 `outcome` 的 `RUN_FINISHED`、`STEP_STARTED`、`TOOL_CALL_START` / `TOOL_CALL_END` / `TOOL_CALL_RESULT`），客户端的用户新消息、人工审批结果与运行中纠偏指令则通过标准 **HTTP 请求** 提交回宿主后端 [9][19]。
 - **状态基线（`STATE_SNAPSHOT`）与增量补丁（`STATE_DELTA`）**：先以 `STATE_SNAPSHOT` 下发完整状态基线，再用基于 RFC 6902 JSON Patch 的 `STATE_DELTA` 增量同步 UI 状态，前端无需反复全量拉取即可实时渲染执行面板、待审批卡片与阻断记录 [9]。
 - **与 MCP Apps / A2UI 生成式 UI 的三层分工**：当产品不仅需要“流式推送状态”，还需要 Agent 动态拼出表单、审批卡或交互图表时，2026 年前端生态已经形成职责正交的三层分工——**AG-UI 管传输管道、Google A2UI 管声明式原生界面载荷、MCP Apps 管远端工具自带的隔离微界面** [2][9][15][16]：
 
 | 协议层 | 职责定位 | 典型载体与安全模型 | 适用边界 |
 | :--- | :--- | :--- | :--- |
 | **AG-UI 1.0** [9] | 传输通道与会话生命周期总线 | SSE / WebSocket 单向事件流 + 客户端 HTTP 提交（`RUN_*`、`TOOL_CALL_*`、`STATE_DELTA`） | 整条会话的主干状态同步、审批中断与运行中纠偏 |
-| **Google A2UI v1.0** [15][16] | 声明式生成式 UI 载荷（"Data, not code"） | Agent 向渲染器流式发送纯 JSON 信封（`createSurface`、`updateComponents`、`updateDataModel`、`deleteSurface`）与 `@path` 数据绑定；客户端仅渲染协商白名单 `catalogId` 内的原生组件（React / Flutter / SwiftUI 等），**绝不执行模型生成的 JS/HTML**，天然免疫 XSS | 跨端（Web / 移动端 / 桌面）需要跟随宿主设计体系、强类型校验的动态表单与业务卡片（可承载于 AG-UI 事件流之上） |
+| **Google A2UI v1.0** [15][16] | 声明式生成式 UI 载荷（"Data, not code"） | Agent 向渲染器流式发送纯 JSON 信封（`createSurface`、`updateComponents`、`updateDataModel`、`deleteSurface`）与 `@path` 数据绑定；客户端仅渲染协商白名单 `catalogId` 内的原生组件（React / Flutter / SwiftUI 等），**绝不执行模型生成的 JS/HTML**，大幅降低任意脚本注入与代码执行风险（仍须依赖宿主机组件白名单及渲染器对 URL/属性的严格校验） | 跨端（Web / 移动端 / 桌面）需要跟随宿主设计体系、强类型校验的动态表单与业务卡片（可承载于 AG-UI 事件流之上） |
 | **MCP Apps**（`io.modelcontextprotocol/ui`）[2] | 远端 MCP 工具自带的交互微界面 | 沙箱 `iframe` 内联渲染远端工具返回的完整 HTML/JS 交互界面，与宿主凭证严格隔离 | 第三方或独立团队维护的 MCP Server 需要交付自定义复杂可视化（如地图、BI 图表、外部配置器） |
 
 > **选型克制**：普通文本聊天、Diff 审阅与固定样式的审批弹窗，直接用 **AG-UI `STATE_DELTA` + 宿主机固定组件** 最轻最快；只有当 Agent 需要跨多端动态编排业务界面且禁止任意脚本执行时，才值得叠加 **A2UI**；而涉及第三方独立 UI 资产时，才用 **MCP Apps** 放进无凭证沙箱 `iframe` 隔离运行。
@@ -182,7 +200,7 @@ MCP 的鉴权机制本身是**可选的（Optional）**——例如本机 stdio 
 
 ### 契约与代码剖析：内部 Harness 事件映射为 AG-UI 1.0 最小化 SSE 流与帧级断线续传
 
-配套实现 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)（L16–L291）是对齐 **AG-UI 1.0 核心事件契约的最小化子集**。因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射、SSE 帧编码（`translateToAgUiEvents`，L84–L213），以及面向浏览器断线重连的帧级重放缓冲（`AgUiReplayBuffer`，L252–L291）：
+配套实现 [ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts)（L16–L306）是对齐 **AG-UI 1.0 核心事件契约的最小化子集**。因为第 2 章已经把所有运行期事实收口到了 `AgentEvent`，适配层薄得像一层透明玻璃——不含业务逻辑，只做纯粹的事件翻译、`RunFinishedOutcome` 终态映射、SSE 帧编码（`translateToAgUiEvents`，L84–L213），以及面向浏览器断线重连的帧级重放缓冲（`AgUiReplayBuffer`，L252–L306）：
 
 | 内部 `AgentEvent` | 译出的 AG-UI 1.0 事件流 | 关键语义与安全不变量 |
 | :--- | :--- | :--- |
@@ -229,7 +247,7 @@ export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
 2. **`STATE_SNAPSHOT` 先建立基线再发 `STATE_DELTA`（L90–L98）**：`run_started` 同步发射 `RUN_STARTED` 与 `STATE_SNAPSHOT`（初始化 `{ pendingApproval: null, blockedToolCalls: [] }`），保证后续 RFC 6902 JSON Patch 补丁能干净地作用于确定路径，不会因目标路径不存在而报错。
 3. **审批卡片与硬拒绝彻底分流（L122–L160）**：这是最容易踩出安全事故的细节——当 `tool_call_blocked` 的 `requiresApproval === true` 时，`STATE_DELTA` 经 `replace /pendingApproval` 推送待审批记录并附带完整的结构化 **`arguments`** 供人工核验；而当策略引擎判定为硬拒绝（`requiresApproval === false`，如 Lethal Trifecta 外泄阻断）时，改为经 `add /blockedToolCalls/-` 追加到阻断日志数组，**绝不允许硬拒绝调用误渲染成带“批准”按钮的审批卡片**（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L358–L371 验证）。
 4. **AG-UI 1.0 `RunFinishedOutcome` / `RUN_ERROR` 与有状态翻译器 `createAgUiTranslator(runId)`（L16–L26、L69–L82、L161–L232）**：AG-UI 1.0 严格区分正常/中断/取消与失败终态——当 Harness 因人工审批挂起（`stopReason === "interrupted_for_approval"`）时，**必须**输出 `RUN_FINISHED` 携带 `outcome: { type: "interrupt", interrupts: [{ id, reason, message, toolCallId }] }`（**绝不可默认上报 `success`**）；当运行被中止（`stopReason === "aborted"`）时输出 `outcome: { type: "cancelled" }`；仅在 `stopReason === "completed"` 时输出 `outcome: { type: "success" }` 并附带 `result`；而 `budget_exceeded`、`doom_loop`、`max_steps`、`truncated`、`error` 等异常终止则映射为 **`RUN_ERROR`**，绝不伪报成功。生产接入应为每次运行实例化 **`createAgUiTranslator(runId)`**，确保最终 `RUN_FINISHED` 中的 `interrupts` 精准携带对应的 `toolCallId` 与 `message`（对应 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)，L373–L406 验证）。
-5. **复合帧游标 `(seq, frameIndex)` 与生产补全（L234–L291）**：一条内部 `AgentEvent`（单个 `seq`）往往展开成多条 SSE 帧（例如 `tool_call_completed` 会连续发射 `TOOL_CALL_END` 与 `TOOL_CALL_RESULT`）。若客户端恰好在两帧之间断线，仅拿粗粒度 `seq` 做 `Last-Event-ID` 会要么丢掉第二帧、要么重复吐出第一帧；[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts) 中的 `AgUiReplayBuffer`（L252–L291，对应 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 验证）改用 `${seq}:${frameIndex}` 复合游标精确续传，并在历史游标已滚出环形窗口时返回 `requiresSnapshot: true` 触发全量 `STATE_SNAPSHOT` 重同步。完整生产部署还应补齐配对的 `STEP_FINISHED`、流式文本 `TEXT_MESSAGE_*` 帧，以及审批通过后将 `/pendingApproval` 清空为 `null` 的 `STATE_DELTA`。
+5. **复合帧游标 `(seq, frameIndex)`、驱逐基线守卫与生产补全（L234–L306）**：一条内部 `AgentEvent`（单个 `seq`）往往展开成多条 SSE 帧（例如 `tool_call_completed` 会连续发射 `TOOL_CALL_END` 与 `TOOL_CALL_RESULT`）。若客户端恰好在两帧之间断线，仅拿粗粒度 `seq` 做 `Last-Event-ID` 会要么丢掉第二帧、要么重复吐出第一帧；[ag-ui-stream.ts](../../code-examples/src/protocols/ag-ui-stream.ts) 中的 `AgUiReplayBuffer`（L252–L306，对应 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 与 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 验证）改用 `${seq}:${frameIndex}` 复合游标精确续传：不仅在历史游标已滚出环形窗口时返回 `requiresSnapshot: true`，**当全新客户端（未携带 `Last-Event-ID`）接入时若初始 `STATE_SNAPSHOT` 已被驱逐且缓冲内没有更新的快照基线，也会强制返回 `requiresSnapshot: true`**，彻底杜绝向无基线前端喂入孤儿 `STATE_DELTA` 补丁。完整生产部署还应补齐配对的 `STEP_FINISHED`、流式文本 `TEXT_MESSAGE_*` 帧，以及审批通过后将 `/pendingApproval` 清空为 `null` 的 `STATE_DELTA`。
 
 > **失效边界**：对于无 UI 界面的后台定时巡检、Webhook 自动工单分拣或离线批处理 Agent，引入 AG-UI 毫无收益，直接把事件写进 OTel Trace 与 `JsonlEventStore` 即可。
 
@@ -245,7 +263,7 @@ export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
 | 跨团队 / 跨语言共享工具、接入第三方 SaaS 或需 OAuth 2.1 细粒度鉴权 | **MCP `2026-07-28`**（无状态 HTTP 或本地 stdio） | **需要 MCP** | 一次封装多 Agent 复用；入站路由头校验与 RFC 8707 令牌绑定满足企业治理要求 [2][5] |
 | 跨部门、跨组织、不同框架构建的独立 Agent 协同委派 | **A2A v1.0** | **需要 A2A** | 通过 Agent Card 发现与不透明任务边界，守住各自提示词、数据与责任边界 [6] |
 | 打造或接入面向开发者的本地编码 Agent 与 IDE 插件生态 | **Zed/JetBrains ACP** | **需要 ACP** | 用 $M + N$ 替代 $M \times N$ 适配；依托编辑器能力代理提供流畅的文件/Diff/终端协同体验（隔离仍靠沙箱）[8] |
-| 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI**（复杂动态原生界面按需叠加 **A2UI**） | **需要 AG-UI** | 标准化前后端事件流、帧级游标续传与 `STATE_DELTA`；需跨端声明式动态表单时叠加 A2UI 防 XSS [9][15] |
+| 面向人类用户的多步骤交互产品（含实时进度、审批卡片、运行中纠偏） | **AG-UI**（复杂动态原生界面按需叠加 **A2UI**） | **需要 AG-UI** | 标准化前后端事件流、帧级游标续传与 `STATE_DELTA`；需跨端声明式动态表单时叠加 A2UI 降低脚本注入风险 [9][15] |
 | Harness 对接多上游模型供应商与多租户预算配额 | **原生协议透传网关**（见第 12 章） | **走原生端点** | 保留推理签名与缓存亲和，不强转有损统一 Chat Completions 格式 |
 
 一句话收束全章的演进哲学（工程经验）：**先用进程内本地函数把核心 Harness 和评测跑稳，再只在真正出现“跨进程、跨安全域、跨团队、跨宿主”的物理边界处，精准铺上对应的那一层开放协议。** 协议是用来守住清晰边界的护栏，绝不是用来给单机脚本叠床架屋的装饰品。下一章，我们将把全书从第 1 章到第 13 章的所有组件——循环、上下文、工具、沙箱、安全策略、持久执行、可观测性与协议适配——装进两个端到端的真实生产级案例里完整跑通。
@@ -301,3 +319,9 @@ export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
 [15] Google. *A2UI (Agent to User Interface) Specification (v1.0)*. https://a2ui.org — 支撑本章关于声明式生成式 UI 载荷（"Data, not code"、`createSurface` / `updateComponents` / `updateDataModel` / `@path` 绑定与信任组件目录白名单）的规范说明。
 
 [16] Google. *A2UI Open-Source Repository (Apache 2.0)*. https://github.com/google/A2UI — 支撑本章关于 A2UI 开源实现及与 AG-UI、MCP Apps 三层协同分工的参考依据。
+
+[17] Google Firebase. *Firebase MCP Server*. https://firebase.google.com/docs/cli/mcp-server — 支撑本章关于云端 BaaS 生态通过官方 MCP Server + Skills 暴露受控后端运维能力的生态案例。
+
+[18] Chrome for Developers. *WebMCP*. https://developer.chrome.com/docs/ai/webmcp — 支撑本章关于浏览器页面原生暴露结构化工具、与服务端 MCP 和 CLI 工具形成三端互补的生态演进说明。
+
+[19] CopilotKit / AG-UI Protocol. *AG-UI Architecture Concepts*. https://docs.ag-ui.com/concepts/architecture — 支撑本章关于 AG-UI 传输层无关（支持 SSE、WebSocket、Webhook 等）架构模型的规范出处。

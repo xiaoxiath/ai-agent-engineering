@@ -18,7 +18,7 @@
 
 换个直觉类比：传统 APM 像给汽车装了水温表和车速表，却没有行车记录仪和瞬时油耗表。车子没抛锚、也没超速，但它可能正在原地绕着环岛兜了二十圈——直到油箱见底你才发现不对劲。
 
-本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L69–L428）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（[events.ts](../../code-examples/src/core/events.ts)，L78–L96）。可观测性追踪器 `GenAiTelemetryCollector`、缓存感知成本账本 `SessionCostTracker` 以及轨迹持久化器 `JsonlEventStore` 都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑（详见图 11-1 的追踪隔离拓扑与图 11-2 的成本熔断闭环）。
+本书第 2 章确立的架构边界在这里派上了大用场：核心循环 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L72–L789）保持极薄，只负责把运行期事实源源不断地发射到只追加的 `EventBus`（[events.ts](../../code-examples/src/core/events.ts)，L100–L118）。可观测性追踪器 `GenAiTelemetryCollector`、缓存感知成本账本 `SessionCostTracker` 以及轨迹持久化器 `JsonlEventStore` 都作为独立订阅者挂载在 `EventBus` 上，彼此解耦，互不侵入业务逻辑（详见图 11-1 的追踪隔离拓扑与图 11-2 的成本熔断闭环）。
 
 这条单向事件总线带来两个直接收益：一是**观测零侵入**，本书配套的 `GenAiTelemetryCollector` 为了零依赖教学与单元测试，先在内存中构建符合规范的 Span 树，上线生产只需接入 OpenTelemetry SDK 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog，全程无需改动 Agent 循环代码；二是**观测与控制闭环**，成本账本实时消费 `model_responded` 事件，同时向 `beforeModelCall` Hook 暴露预算熔断能力，在下一轮昂贵推理发出前直接踩下刹车。需要提前划清一条安全边界：下文 `GenAiTelemetryCollector` 的 `captureContent: false` 开关**仅管辖遥测 Span**，并不会自动替同在总线上的 `JsonlEventStore` 脱敏——轨迹持久层若要记录工具入参与输出，必须单独做脱敏或权限隔离。
 
@@ -50,26 +50,27 @@ OpenTelemetry GenAI 语义规范刻意反其道而行之：**默认绝不在标�
 
 ### 架构剖析：OTel GenAI 语义采集与并发隔离
 
-本书配套代码库 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 中的 `GenAiTelemetryCollector`（L34–L162）订阅第 2 章的共享 `EventBus`，把内部 `AgentEvent` 翻译为严格对齐 OTel GenAI 语义规范的内存 Span 树，并将 `captureContent` 默认锁定为 `false`。图 11-1 完整展示了共享总线的多会话并发隔离、三层低基数 Span 树与生产 OTLP 导出架构：
+本书配套代码库 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 中的 `GenAiTelemetryCollector`（L34–L211）订阅第 2 章的共享 `EventBus`，把内部 `AgentEvent` 翻译为严格对齐 OTel GenAI 语义规范的内存 Span 树，并将 `captureContent` 默认锁定为 `false`。图 11-1 完整展示了共享总线的多会话并发隔离、三层低基数 Span 树与生产 OTLP 导出架构：
 
 ![图 11-1：OpenTelemetry GenAI SemConv 追踪树与共享 EventBus 隔离架构](../../assets/diagrams/ch11-otel-trace-tree.svg)
 
-`GenAiTelemetryCollector.onEvent()`（[telemetry.ts](../../code-examples/src/observability/telemetry.ts)，L50–L161）将五类内部事件映射为精确的 Span 生命周期与属性契约：
+`GenAiTelemetryCollector.onEvent()`（[telemetry.ts](../../code-examples/src/observability/telemetry.ts)，L51–L210）将核心内部事件映射为精确的 Span 生命周期与属性契约：
 
 | 订阅事件 | 低基数 Span 名 | 标准 `gen_ai.*` 属性 | `agent.*` 扩展与错误语义 |
 | :--- | :--- | :--- | :--- |
-| `run_started`（L52–L74） | `invoke_agent` | `gen_ai.operation.name = "invoke_agent"`、`gen_ai.provider.name`、`gen_ai.request.model`；仅 `isRoot !== false` 时写入 `gen_ai.agent.invocation.root = true` | `agent.session.id`；以 `sessionId` 为键存入 `activeRoots` |
-| `model_responded`（L76–L108） | `chat <model>` | `gen_ai.operation.name = "chat"`、`gen_ai.request.model`、`gen_ai.usage.input_tokens` / `output_tokens`、`gen_ai.usage.cache_read.input_tokens` / `cache_write.input_tokens`、`gen_ai.response.finish_reasons: string[]` | `agent.step`；仅当显式开启 `captureContent` 时才写 `agent.output.preview`；`finishReason === "error"` 时标 `status = "error"` |
-| `tool_call_started`（L110–L133） | `execute_tool <name>` | `gen_ai.operation.name = "execute_tool"`、`gen_ai.tool.name`、`gen_ai.tool.call.id` | 仅当 `captureContent` 为真时写 `agent.tool.call.arguments`；以 `${sessionId}::${toolCallId}` 存入 `inflightTools` |
-| `tool_call_completed`（L135–L145） | 闭合对应工具 Span | — | 写入 `agent.tool.duration_ms`、按 `result.isError` 标记状态并从 `inflightTools` 清理 |
-| `run_finished`（L147–L159） | 闭合根 `invoke_agent` Span | — | 写入 `agent.stop_reason` 与 `agent.steps`；`stopReason` 为 `error` 或 `doom_loop` 时将根 Span 标红为 `status = "error"` 并释放 `activeRoots` |
+| `run_started`（L53–L75） | `invoke_agent` | `gen_ai.operation.name = "invoke_agent"`、`gen_ai.provider.name`、`gen_ai.request.model`；仅 `isRoot !== false` 时写入 `gen_ai.agent.invocation.root = true` | `agent.session.id`；以 `sessionId` 为键存入 `activeRoots` |
+| `model_call_started` / `model_call_failed`（L77–L114） | `chat <model>`（失败 Span） | `gen_ai.operation.name = "chat"`、`gen_ai.request.model`、标准 HTTP 状态码 `http.response.status_code` 与 `error.type` | 记录真实推理起止与 `agent.chat.duration_ms`、`agent.channel`，精准归因单渠道 429/5xx 故障 |
+| `model_responded`（L116–L157） | `chat <model>` | `gen_ai.operation.name = "chat"`、`gen_ai.request.model`、`gen_ai.usage.input_tokens` / `output_tokens`、`gen_ai.usage.cache_read.input_tokens` / `cache_write.input_tokens`、`gen_ai.response.finish_reasons: string[]` | 还原真实 `startTimeMs → endTimeMs`、`agent.chat.duration_ms`、`agent.channel` 与 `agent.step`；仅开启 `captureContent` 时写 `agent.output.preview`；异常 `finishReason` 标 `status = "error"` |
+| `tool_call_started`（L159–L182） | `execute_tool <name>` | `gen_ai.operation.name = "execute_tool"`、`gen_ai.tool.name`、`gen_ai.tool.call.id` | 仅当 `captureContent` 为真时写 `agent.tool.call.arguments`；以 `${sessionId}::${toolCallId}` 存入 `inflightTools` |
+| `tool_call_completed`（L184–L194） | 闭合对应工具 Span | — | 写入 `agent.tool.duration_ms`、按 `result.isError` 标记状态并从 `inflightTools` 清理 |
+| `run_finished`（L196–L208） | 闭合根 `invoke_agent` Span | — | 写入 `agent.stop_reason` 与 `agent.steps`；`stopReason` 为 `error` 或 `doom_loop` 时将根 Span 标红为 `status = "error"` 并释放 `activeRoots` |
 
 落地这套追踪器时，务必守住五个生产级对齐细节（完整源码见 [telemetry.ts](../../code-examples/src/observability/telemetry.ts)）：
-- **严格对齐 OTel GenAI 语义规范（L53–L106）**：缓存读写属性采用规范要求的点分拼写 `gen_ai.usage.cache_read.input_tokens` 与 `gen_ai.usage.cache_write.input_tokens`（而非错误的全下划线拼写）；`gen_ai.response.finish_reasons` 编码为 `string[]` 数组；`chat` Span 显式记录 `gen_ai.request.model`；`gen_ai.agent.invocation.root: true` 仅在 `event.isRoot !== false` 时写入（L60–L62），嵌套子 Agent 绝不写入 `false`。
-- **低基数 Span 命名与干净的命名空间隔离（L57、L66、L86、L95、L101、L119、L125、L141）**：Span 名固定为 `invoke_agent`、`chat <model>`、`execute_tool <name>`，绝不把 `sessionId` 或 `step` 拼进 Span 名里炸毁观测后端基数；所有 Harness 扩展字段统一放入 `agent.*`（`agent.session.id`、`agent.step`、`agent.output.preview`、`agent.tool.call.arguments`、`agent.tool.duration_ms`），不污染保留的 `gen_ai.*`。
-- **多会话并发隔离，杜绝 Span 串扰（L38–L39、L71、L130、L136、L156）**：用 `activeRoots`（按 `sessionId` 索引）和 `inflightTools`（按 `${sessionId}::${toolCallId}` 复合键索引）追踪活跃 Span，并在 `tool_call_completed` / `run_finished` 时清理。哪怕多个并发或嵌套子 Agent 会话共享同一条 `EventBus`，Span 树也绝不会互相覆盖。
-- **默认脱敏与语义级错误归因（L94–L96、L118–L120、L153–L155）**：在配套测试 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）中，即使 `model_responded` 传入了 `contentPreview: "secret text must not be stored"`，只要 `captureContent: false`，`chat` Span 上的 `agent.output.preview` 严格为 `undefined`（工具参数同理）。同时 `run_finished` 把 Harness 捕获的 `doom_loop` 也标为 `status = "error"`——即便 HTTP 200 占满 100%，监控大盘依然会立刻标红。
-- **教学简化与生产补全的诚实边界**：`GenAiTelemetryCollector` 是零外部依赖的**内存 Span 采集器**，用于本地验证与架构演示；生产部署应切换至标准 OpenTelemetry Tracer 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog。另外，`model_responded` 分支里 `startTimeMs` 与 `endTimeMs` 暂取同一时间戳（L102–L103），是因为最小化 `EventBus` 省略了 `model_call_started` 事件——上线时在 `provider.generate()` 前补发该事件即可精确计算整轮推理耗时（`durationMs`），若需流式首字体验还应单独采集 TTFT。最后再次提醒：`captureContent: false` 仅作用于遥测 Span，不会自动清洗 `JsonlEventStore` 中的持久化工具事件。
+- **严格对齐 OTel GenAI 语义规范（L53–L156）**：缓存读写属性采用规范要求的点分拼写 `gen_ai.usage.cache_read.input_tokens` 与 `gen_ai.usage.cache_write.input_tokens`（而非错误的全下划线拼写）；`gen_ai.response.finish_reasons` 编码为 `string[]` 数组；`chat` Span 显式记录 `gen_ai.request.model`；`gen_ai.agent.invocation.root: true` 仅在 `event.isRoot !== false` 时写入（L61–L63），嵌套子 Agent 绝不写入 `false`。
+- **低基数 Span 命名与干净的命名空间隔离**：Span 名固定为 `invoke_agent`、`chat <model>`、`execute_tool <name>`，绝不把 `sessionId` 或 `step` 拼进 Span 名里炸毁观测后端基数；所有 Harness 扩展字段统一放入 `agent.*`（`agent.session.id`、`agent.step`、`agent.channel`、`agent.chat.duration_ms`、`agent.output.preview`、`agent.tool.call.arguments`、`agent.tool.duration_ms`），不污染保留的 `gen_ai.*`。
+- **多会话并发隔离，杜绝 Span 串扰（L38–L40、L72、L179、L191、L205）**：用 `activeRoots`（按 `sessionId` 索引）、`inflightChats`（按 `${sessionId}::${step}` 索引）与 `inflightTools`（按 `${sessionId}::${toolCallId}` 索引）追踪活跃 Span 并在结束时清理。哪怕多个并发或嵌套子 Agent 会话共享同一条 `EventBus`，Span 树也绝不会互相覆盖。
+- **真实推理耗时与渠道级 429 归因（L85–L156）**：[agent-loop.ts](../../code-examples/src/core/agent-loop.ts) 在每次 `provider.generate()` 前后实测 `durationMs` 并携带 `channel: config.provider.name` 写入 `model_responded`；推理失败（如外部上游返回 HTTP 429）时发射 `model_call_failed`。`GenAiTelemetryCollector` 据此还原真实的 `startTimeMs → endTimeMs` 耗时窗口与带 `http.response.status_code`、`agent.channel` 的错误 `chat` Span（已由 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) `P1 #8` 回归实测验证）；默认 `captureContent: false` 持续保障敏感内容不进 Span。
+- **教学简化与生产补全的诚实边界**：`GenAiTelemetryCollector` 是零外部依赖的**内存 Span 采集器**，用于本地验证与架构演示；生产部署应切换至标准 OpenTelemetry Tracer 并经 OTLP 导出至 Jaeger、Langfuse、Arize Phoenix 或 Datadog，若需监控流式首字体验还应在首个流式 Chunk 到达时另行采集专门的 TTFT 指标。最后再次提醒：`captureContent: false` 仅作用于遥测 Span，不会自动清洗 `JsonlEventStore` 中的持久化工具事件。
 
 > **失效边界：什么时候 OTel 全量追踪会反噬系统？**
 > 1. **在生产环境盲目全局开启 `captureContent: true`**：不仅触发 PII 与密钥合规事故，还会让包含大段代码文件或网页抓取结果的 Span 体积急剧膨胀，直接打爆 OTLP Collector 内存与存储账单。生产排障应采用“骨架全量采样 + 敏感内容默认关闭 + 异常轨迹脱敏后定点采样”（工程经验）。
@@ -111,7 +112,7 @@ $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot 
 
 完全相同的模型、完全相同的上下文内容，仅仅因为 KV Cache 命中率从 90% 掉到 0%，输入侧账单就从 **`$0.57` 暴涨到 `$3.00`**，凭空贵了五倍多。这也是为什么 Manus 团队在总结生产级上下文工程教训时，把 **KV Cache 命中率列为第一优化指标** [7]：
 1. **静态前缀铁板一块**：绝不要在 System Prompt 头部拼入 `Current time: 2026-12-10 10:03:42` 这类每轮变化的字符串；时间信息应放在最后一条用户消息或工具返回里。
-2. **工具定义稳定排序**：正如本书第 2 章 `runAgentLoop` 在组装 `activeDefinitions` 时按工具名做 UTF-16 码点确定性排序（`compareCodePoint`，`agent-loop.ts` L87–L90）一样，确保每轮发送给模型的工具 JSON Schema 在跨容器、跨区域 locale 下字节序完全确定，避免字典遍历顺序抖动击穿缓存。
+2. **工具定义稳定排序**：正如本书第 2 章 `runAgentLoop` 在组装 `activeDefinitions` 时按工具名做 UTF-16 码点确定性排序（`compareCodePoint`，`agent-loop.ts` L90–L93）一样，确保每轮发送给模型的工具 JSON Schema 在跨容器、跨区域 locale 下字节序完全确定，避免字典遍历顺序抖动击穿缓存。
 3. **历史消息严格只追加（Append-Only）**：不要在对话中途修改或删除早期消息的字段——改掉第 2 轮的一个字符，第 3 轮到第 40 轮的缓存全部失效。
 
 顺带算一下 Anthropic 两种缓存写入 TTL 的盈亏平衡点 [5]：
@@ -253,7 +254,7 @@ export function normalizeAnthropicUsage(raw: {
 
 1. **实测 OTel GenAI 语义对齐与多会话并发隔离**：进入 `code-examples/` 运行 `npm test`，细读 [security-eval-obs-proto.test.ts](../../code-examples/tests/security-eval-obs-proto.test.ts)（L197–L234）。接着基于 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 编写一条并发用例：在共享 `EventBus` 上交错发射根会话（`isRoot: true`）与嵌套子会话（`isRoot: false`）的事件，验证两者 `traceId` 与 `inflightTools` 互不串扰、子会话不写入 `gen_ai.agent.invocation.root`、`captureContent: false` 时 `agent.output.preview` 与工具参数严格为 `undefined`，且当会话以 `doom_loop` 结束时根 Span 自动标红为 `status: "error"`。
 2. **量化缓存失效惩罚与扩展呼叫前预算预留**：使用 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的 `SessionCostTracker` 模拟一段 20 轮会话，对比 90% 缓存命中与 0% 命中（模拟头部混入动态时间戳）下的 `summary()` 成本差距，并验证 5m（`1.25×`）与 1h（`2.0×`）写入档位拆算（参考 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts)）；最后动手把 `asBudgetGuardHook()`（L156–L168）改造成支持**分模型定价表**与**呼叫前预留（Pre-flight Reservation）**的绝对硬顶守卫。
-3. **补齐首轮/续轮拆分与单一渠道 429 排障切片**：消费 [telemetry.ts](../../code-examples/src/observability/telemetry.ts) 产出的 `GenAiSpan[]` 与 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts) 的单轮费用记录，写一段统计脚本把 `agent.step === 1`（首轮）与 `agent.step > 1`（续轮）切开，分别输出费用、缓存命中率与耗时的 **P75 / P80 / P95**；再人为往其中一个模拟外部渠道注入 15% 的 `429` 限流慢重试样本，观察全局均值如何掩盖真相，以及按渠道 + 分位切片后如何秒级定位根因。
+3. **实测真实推理耗时与单渠道 HTTP 429 故障切片**：参考 [astra-hardening.test.ts](../../code-examples/tests/astra-hardening.test.ts) 的 `P1 #8` 用例与 [telemetry.ts](../../code-examples/src/observability/telemetry.ts)（L85–L156），使用两个命名不同的 `ModelProvider`（`channel-primary-us` 模拟 20 ms 正常响应，`channel-backup-eu` 抛出 `Provider returned HTTP 429: rate_limit_exceeded`）在共享 `EventBus` 上各跑 10 次会话（其中第 1 步记为首轮、第 2 步记为续轮），编写聚合脚本按 `agent.channel` 与 `agent.step === 1` / `> 1` 切分输出成功数、错误数及 `agent.chat.duration_ms` 的 **P75 / P80 / P95**。**期望验收结果**：`channel-primary-us` 错误率为 `0%` 且 `endTimeMs > startTimeMs`；`channel-backup-eu` 的 `chat` Span 精确带有 `status === "error"`、`http.response.status_code === 429` 与 `error.type === "http_429"`，一目了然地把单渠道限流与全局 Prompt 问题区分开来。
 
 ---
 

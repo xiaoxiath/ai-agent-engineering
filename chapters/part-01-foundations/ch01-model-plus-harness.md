@@ -141,22 +141,22 @@ Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指�
 
 架构原则如果只停留在框图里，落地时很容易走样。全书配套的零第三方依赖 TypeScript 工程（`code-examples/`）从第一行代码起，就在 [types.ts](../../code-examples/src/core/types.ts) 与 [mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中用严格的类型契约把 Model、Harness 和 Control Plane 的边界钉死。
 
-下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L155`）中跨越全书的核心契约与架构预埋字段：
+下表浓缩了 [types.ts](../../code-examples/src/core/types.ts)（`L7–L166`）中跨越全书的核心契约与架构预埋字段：
 
 | 核心类型 | 源码位置 | 关键字段 | 跨章工程职责 |
 |---|---|---|---|
 | `ToolCall` | `L9–L15` | `id`, `name`, `arguments`, `rawArgumentsError?` | 归一化工具调用；畸形 JSON 参数通过 `rawArgumentsError` 交由主循环转成可恢复错误喂回模型 |
 | `TokenUsage` | `L24–L32` | `inputTokens`, `outputTokens`, `cacheReadTokens?`, `cacheWrite5mTokens?`, `cacheWrite1hTokens?` | `inputTokens` 统一为**归一化总输入口径**（`uncached + cacheRead + cacheWrite`），并支持按 5m / 1h TTL 拆分缓存写入成本 |
 | `OpaqueReasoningBlock` | `L40–L45` | `providerFamily`, `kind`, `opaque`, `signature?` | 同供应商族内原样透传 Anthropic `thinking` 签名、OpenAI 加密推理与 Gemini `thoughtSignature`，跨厂商时显式剥离（第 12 章） |
-| `Message` | `L47–L64` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `reasoningBlocks?` | 贯穿上下文压缩（可逆落盘指针）、推理态保留与安全策略（来源标签与单调污点继承） |
-| `ToolDefinition` / `ToolResult` | `L79–L103` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
-| `ModelRequest` / `ModelResponse` | `L110–L123` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断误判为成功 |
-| `AgentRunResult` | `L141–L155` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与累计账单，彻底告别解析异常字符串 |
+| `Message` / `CompactionHandoffState` | `L48–L74` | `role`, `content`, `toolCalls?`, `offloadedPath?`, `provenance?`, `taintedPrivateData?`, `compactionSummary?`, `reasoningBlocks?` | 贯穿上下文压缩（可逆落盘指针与多轮结构化交接合并）、推理态保留与安全策略（来源标签与单调污点继承） |
+| `ToolDefinition` / `ToolResult` | `L89–L113` | `sideEffect?`, `deferred?`, `offloadedPath?`, `provenance?` | 区分只读与不可逆副作用、支持延迟工具发现（第 4 章）及大输出落盘指针透传 |
+| `ModelRequest` / `ModelResponse` | `L120–L133` | `systemPrompt`, `messages`, `tools`, `finishReason`, `usage` | `finishReason` 显式区分 `stop` / `tool_calls` / `length` / `content_filter` / `error`，杜绝把截断或安全拦截误判为成功 |
+| `AgentRunResult` | `L151–L166` | `sessionId`, `stopReason`, `finalOutput`, `steps`, `totalUsage` | 向 Control Plane 交付结构化终态与分 TTL 累计账单，彻底告别解析异常字符串 |
 
 其中，[types.ts](../../code-examples/src/core/types.ts) 的 `Message` 契约直接承载了全书上下文管理、推理态与安全防线的元数据地基：
 
 ```ts
-// code-examples/src/core/types.ts (L47-L64)
+// code-examples/src/core/types.ts (L55-L74)
 export interface Message {
   readonly role: Role;
   readonly content: string;
@@ -164,7 +164,7 @@ export interface Message {
   readonly toolCallId?: string;
   readonly toolName?: string;
   readonly isError?: boolean;
-  /** Optional disk pointer preserved across Tier-1 compaction when raw output was offloaded. */
+  /** Optional disk pointer preserved across Tier-1/Tier-2 compaction when raw output was offloaded. */
   readonly offloadedPath?: string;
   /** Provenance / taint tag used by Ch09 capability policy checks. */
   readonly provenance?: "trusted_user" | "system" | "untrusted_external" | "tool_output";
@@ -172,6 +172,8 @@ export interface Message {
   readonly taintedPrivateData?: boolean;
   /** Tool names absorbed into a compacted summary (for monotonic security auditing). */
   readonly compactedToolNames?: readonly string[];
+  /** Structured state preserved and merged across repeated Tier-2 compactions (Ch03). */
+  readonly compactionSummary?: CompactionHandoffState;
   /** Optional provider-native opaque reasoning state carried across same-provider turns. */
   readonly reasoningBlocks?: readonly OpaqueReasoningBlock[];
 }
@@ -186,7 +188,7 @@ export interface Message {
 再看把三层边界彻底立住的两段核心契约——单方法模型供应商接口 `ModelProvider` 与九态显式终态 `StopReason`：
 
 ```ts
-// code-examples/src/core/types.ts (L125-L139)
+// code-examples/src/core/types.ts (L135-L149)
 export interface ModelProvider {
   readonly name: string;
   generate(request: ModelRequest, signal?: AbortSignal): Promise<ModelResponse>;
@@ -212,7 +214,7 @@ export type StopReason =
 有了 `ModelProvider` 这道隔离墙，我们立刻获得一个对工程质量至关重要的副产品：**全离线、100% 确定性的 Harness 单元测试能力**。真实大模型响应慢、花钱且带采样随机性；为此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 同时提供了测试替身与生产适配器两套实现：
 
 1. **`ScriptedModelProvider`（`L8–L38`）——可控故障注入与不可变录像**：接收静态响应或动态回调构成的 `ScriptedTurn` 序列，可在毫秒级离线单测中精确编排「非法工具名 → 连续三次重复报错 → 触发外泄拦截」及 `AbortSignal` 抛出 `AbortError` 的全部分支；每次 `generate()` 在录制前会先执行 `structuredClone(request)` 深拷贝写入 `recordedRequests`，确保主循环后续向 `messages` 追加消息绝不污染早期录像，便于精准断言 `tools` 顺序逐字节一致、拒绝消息按 `toolCallId` 正确回填以及压缩后 Token 确实下降。
-2. **`OpenAICompatibleProvider`（`L50–L196`）——零依赖教学与快速对接适配器**：基于 Node.js 原生 `fetch` 实现同一个 `ModelProvider` 接口，可快速对接 OpenAI Chat Completions、vLLM 或兼容网关。它透传 `AbortSignal`，提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，对工具参数的 `JSON.parse` 做安全包裹（畸形或非对象 JSON 写入 `rawArgumentsError` 而非抛异常炸毁会话），并原样保留上游真实的 `finish_reason`。**生产协议降级警示**：该适配器采用非流式 `/chat/completions` 最小公约数格式，便于理解最小闭环，但在真实多轮深度思考 Agent 中，把 Anthropic Messages（`thinking` 签名、`cache_control` 断点）、OpenAI Responses（加密推理项）或 Gemini（`thoughtSignature`）强行压成 Chat Completions 会触发 `400` 校验失败或缓存命中归零——生产环境应优先走各厂商原生协议透传（配合 `Message.reasoningBlocks` 保留不透明推理态），详见[第 12 章](../part-05-eval-observability/ch12-production-platform.md)。
+2. **`OpenAICompatibleProvider`（`L50–L206`）——零依赖教学与快速对接适配器**：基于 Node.js 原生 `fetch` 实现同一个 `ModelProvider` 接口，可快速对接 OpenAI Chat Completions、vLLM 或兼容网关。它透传 `AbortSignal`，提取 `prompt_tokens_details.cached_tokens` 填入 `cacheReadTokens`，对工具参数的 `JSON.parse` 做安全包裹（畸形或非对象 JSON 写入 `rawArgumentsError` 而非抛异常炸毁会话），并且**严格优先保留上游异常 `finish_reason`**（只要上游返回 `length`、`content_filter` 或未知错误状态，即使响应里同时附带 `tool_calls`，也绝不改写成 `"tool_calls"`，防止截断或安全拦截响应绕过主循环防线执行副作用）。**生产协议降级警示**：该适配器采用非流式 `/chat/completions` 最小公约数格式，便于理解最小闭环，但在真实多轮深度思考 Agent 中，把 Anthropic Messages（`thinking` 签名、`cache_control` 断点）、OpenAI Responses（加密推理项）或 Gemini（`thoughtSignature`）强行压成 Chat Completions 会触发 `400` 校验失败或缓存命中归零——生产环境应优先走各厂商原生协议透传（配合 `Message.reasoningBlocks` 保留不透明推理态），详见[第 12 章](../part-05-eval-observability/ch12-production-platform.md)。
 
 **`ScriptedModelProvider` 的失效边界**：脚本化 Mock 只能验证 **Harness 的确定性代码逻辑**（循环控制、Hook 拦截、事件发射、压缩算法），绝不能替代面向真实模型的端到端能力评测。模型到底能不能看懂你写的工具描述、面对真实脏数据会不会犯糊涂，必须留给第 10 章的真实模型评测套件来回答。
 
@@ -245,9 +247,9 @@ export type StopReason =
 
 以下练习全部锚定本书零依赖配套工程，请在 `code-examples/` 目录下以 `npm test` 验证每一步改动（先保证原始测试套件全绿，再开始动手）：
 
-1. **验证非正常终态绝不误判为 `completed`**：打开 [types.ts](../../code-examples/src/core/types.ts)（`L119–L139`）对照 `ModelResponse.finishReason` 与九态 `StopReason` 契约，再到 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L219–L292`）查看截断工具拒执行与无工具调用分支的终态分流逻辑。随后在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中仿照 `finishReason: "length"` 的用例（`L79–L92`），新增一条返回 `finishReason: "content_filter"` 的 `ScriptedModelProvider` 断言，验证结果必为 `stopReason === "error"` 且 `errorMessage` 包含 `content_filter`。**验收目标**：运行 `npm test`，全部测试（含新增用例）通过。
+1. **验证非正常终态绝不误判为 `completed`**：打开 [types.ts](../../code-examples/src/core/types.ts)（`L129–L150`）对照 `ModelResponse.finishReason` 与九态 `StopReason` 契约，再到 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L289–L360`）查看截断/异常终态工具拒执行与无工具调用分支的分流逻辑。随后在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中仿照 `finishReason: "length"` 的用例（`L79–L92`），新增一条返回 `finishReason: "content_filter"` 的 `ScriptedModelProvider` 断言，验证结果必为 `stopReason === "error"` 且 `errorMessage` 包含 `content_filter`。**验收目标**：运行 `npm test`，全部测试（含新增用例）通过。
 2. **锁定入口 Guides 前馈约束（重名拒绝 + 码点排序 + 延迟隔离）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L82–L94`），确认初始化阶段如何校验工具名唯一性、按码点排序并过滤 `deferred: true`。在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增一条离线单测：（a）传入两个同名 `RegisteredTool`，用 `assert.rejects` 断言抛出 `Duplicate tool registration`；（b）按 `[zeta, alpha]` 乱序注册两个普通工具和一个 `deferred: true` 的工具，通过 `provider.recordedRequests[0].tools` 断言实际发往模型的工具名严格为 `["alpha", "zeta"]`。**验收目标**：运行 `npm test` 全绿，体会如何用确定性单测零成本守住前馈契约。
-3. **亲手走一遍「证据阶梯」差异**：对照 [types.ts](../../code-examples/src/core/types.ts)（`L17–L32`）的归一化 `TokenUsage` 契约，在本地临时改动 `AgentRunResult` 里的一个字段名（例如把 `totalUsage` 的某个属性改名），依次执行 `npm run typecheck` → `npm run build` → `npm test`，观察每一级究竟捕获了哪类错误；接着故意只修改一处运行时逻辑（例如把 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) `L243` 的 `"truncated"` 临时改为 `"completed"`），观察 `npm run typecheck` 和 `npm run build` 如何“一路绿灯”却在 `npm test` 处立刻翻红。**验收目标**：还原所有临时改动后重新执行 `npm test` 恢复全绿，亲手验证为什么“编译过了”远不等于“行为正确”。
+3. **亲手走一遍「证据阶梯」差异**：对照 [types.ts](../../code-examples/src/core/types.ts)（`L17–L32`）的归一化 `TokenUsage` 契约，在本地临时改动 `AgentRunResult` 里的一个字段名（例如把 `totalUsage` 的某个属性改名），依次执行 `npm run typecheck` → `npm run build` → `npm test`，观察每一级究竟捕获了哪类错误；接着故意只修改一处运行时逻辑（例如把 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts) `L346` 的 `"truncated"` 临时改为 `"completed"`），观察 `npm run typecheck` 和 `npm run build` 如何“一路绿灯”却在 `npm test` 处立刻翻红。**验收目标**：还原所有临时改动后重新执行 `npm test` 恢复全绿，亲手验证为什么“编译过了”远不等于“行为正确”。
 
 ---
 

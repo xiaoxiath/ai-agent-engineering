@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/tests/*.test.js",
+    "demo:minimal": "npm run build && node dist/src/examples/minimal-50-line-loop.js",
     "demo:coding": "npm run build && node dist/src/examples/coding-agent-demo.js",
     "demo:enterprise": "npm run build && node dist/src/examples/enterprise-agent-demo.js",
     "demo:mcp-lab": "npm run build && node dist/src/examples/local-hygiene-mcp-demo.js",

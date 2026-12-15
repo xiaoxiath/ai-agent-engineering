@@ -171,14 +171,17 @@ export class OpenAICompatibleProvider implements ModelProvider {
       cacheReadTokens: json.usage?.prompt_tokens_details?.cached_tokens ?? 0,
     };
 
+    // Preserve abnormal upstream finish_reason FIRST—NEVER let presence of tool_calls
+    // overwrite `length`, `content_filter`, or `error` into a normal `"tool_calls"` turn!
+    const rawFinish = choice.finish_reason;
     let finishReason: ModelResponse["finishReason"];
-    if (toolCalls && toolCalls.length > 0) {
-      finishReason = "tool_calls";
-    } else if (choice.finish_reason === "length") {
+    if (rawFinish === "length") {
       finishReason = "length";
-    } else if (choice.finish_reason === "content_filter") {
+    } else if (rawFinish === "content_filter") {
       finishReason = "content_filter";
-    } else if (choice.finish_reason === "stop") {
+    } else if (rawFinish === "tool_calls" || (rawFinish === "stop" && toolCalls && toolCalls.length > 0)) {
+      finishReason = "tool_calls";
+    } else if (rawFinish === "stop") {
       finishReason = "stop";
     } else {
       finishReason = "error";

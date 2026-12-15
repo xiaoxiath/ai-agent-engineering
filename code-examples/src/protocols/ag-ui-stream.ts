@@ -252,6 +252,7 @@ export function encodeSseFrame(ev: AgUiEvent, cursorId?: string): string {
 export class AgUiReplayBuffer {
   private readonly frames: AgUiCursorFrame[] = [];
   private readonly maxFrames: number;
+  private evictedCount = 0;
 
   constructor(maxFrames = 512) {
     if (!Number.isInteger(maxFrames) || maxFrames <= 0) {
@@ -273,7 +274,9 @@ export class AgUiReplayBuffer {
       added.push(frame);
     }
     if (this.frames.length > this.maxFrames) {
-      this.frames.splice(0, this.frames.length - this.maxFrames);
+      const overflow = this.frames.length - this.maxFrames;
+      this.frames.splice(0, overflow);
+      this.evictedCount += overflow;
     }
     return added;
   }
@@ -283,6 +286,15 @@ export class AgUiReplayBuffer {
     readonly requiresSnapshot: boolean;
   } {
     if (!lastEventId) {
+      if (this.evictedCount > 0) {
+        // Never feed orphan STATE_DELTA patches to a fresh client once the initial baseline
+        // STATE_SNAPSHOT has been evicted from the bounded ring buffer.
+        const firstSnapshotIdx = this.frames.findIndex((f) => f.event.type === "STATE_SNAPSHOT");
+        if (firstSnapshotIdx === -1) {
+          return { frames: [], requiresSnapshot: true };
+        }
+        return { frames: this.frames.slice(firstSnapshotIdx), requiresSnapshot: false };
+      }
       return { frames: [...this.frames], requiresSnapshot: false };
     }
     const idx = this.frames.findIndex((f) => f.cursor === lastEventId);

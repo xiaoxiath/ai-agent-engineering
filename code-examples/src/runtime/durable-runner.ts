@@ -8,6 +8,12 @@
  * - Canonical `v3.effect.<sha256(JSON.stringify([tenantId, key]))>.json` records stay mathematically
  *   disjoint across tenants while transparently migrating/reconciling legacy `v2.effect` records
  *   (strictly verifying `tenantId` and `idempotencyKey` equality before adopting).
+ * - **Upgrade precondition (local filesystem store)**: upgrading an existing local `stateDir` from
+ *   legacy `v1`/`v2.effect` format to `v3.effect` + Lamport Bakery locking requires a **stop-the-world
+ *   quiesce** (drain and stop legacy workers before starting v3 workers). Mixed-version concurrent
+ *   writers against the same local directory are unsupported (v3 fails closed if a live legacy
+ *   `v2.effect.*.lock` holder is detected); zero-downtime rolling upgrades require a shared transactional
+ *   database (`infra/schema.sql`) or distributed durable engine (Temporal / Restate).
  * - Distinguishes `"pending"` (intent written before external call), `"succeeded"` (replayable),
  *   and transient failed attempts (`isError: true` is NOT permanently cached so retries can succeed).
  * - Becomes **effectively-once end-to-end** ONLY when the downstream payment/API service also
@@ -17,7 +23,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Message, ToolCall, ToolResult } from "../core/types.js";
 import { withCrossProcessFileLock, type FileLockOptions } from "./file-lock.js";
@@ -57,6 +63,45 @@ function encodeLegacyV2ScopeKey(tenantId: string, idempotencyKey: string): strin
   return `${tenantId}::${idempotencyKey}`;
 }
 
+function isLocalPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/**
+ * Builds a strictly tenant-isolated checkpoint view so a cross-tenant call on the same
+ * `sessionId` NEVER inherits or leaks another tenant's `tenantId`, `messages`, `pendingReason`,
+ * `pendingToolCall`, or `completedEffects` across success, replay, or `isError` branches.
+ */
+function buildIsolatedTenantCheckpoint(
+  fallback: SessionCheckpoint,
+  tenantId: string,
+  completed?: { readonly key: string; readonly result: ToolResult }
+): SessionCheckpoint {
+  const fallbackMatchesTenant = (fallback.tenantId ?? "default") === tenantId;
+  const completedEffects: Record<string, ToolResult> = {};
+  const effectTenants: Record<string, string> = {};
+  if (completed) {
+    completedEffects[completed.key] = completed.result;
+    effectTenants[completed.key] = tenantId;
+  }
+  return {
+    sessionId: fallback.sessionId,
+    tenantId,
+    status: fallbackMatchesTenant ? fallback.status : "running",
+    messages: fallbackMatchesTenant ? fallback.messages : [],
+    pendingToolCall: fallbackMatchesTenant ? fallback.pendingToolCall : undefined,
+    pendingReason: fallbackMatchesTenant ? fallback.pendingReason : undefined,
+    completedEffects,
+    effectTenants,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export class FileCheckpointStore {
   private readonly dir: string;
   private readonly lockOptions: FileLockOptions;
@@ -93,6 +138,13 @@ export class FileCheckpointStore {
     return path.join(
       this.dir,
       `v2.effect.${this.hashKey(encodeLegacyV2ScopeKey(tenantId, idempotencyKey))}.json`
+    );
+  }
+
+  private legacyV2EffectLockPath(tenantId: string, idempotencyKey: string): string {
+    return path.join(
+      this.dir,
+      `v2.effect.${this.hashKey(encodeLegacyV2ScopeKey(tenantId, idempotencyKey))}.lock`
     );
   }
 
@@ -136,6 +188,43 @@ export class FileCheckpointStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
+  }
+
+  /**
+   * Detects whether another tenant already owns a `v2.effect` / `v3.effect` record for the same
+   * `(sessionId, idempotencyKey)`, preventing an untagged legacy checkpoint from misattributing
+   * another tenant's mirrored `completedEffects` entry to `"default"`.
+   */
+  async hasForeignEffectRecordForSession(
+    sessionId: string,
+    idempotencyKey: string,
+    tenantId: string
+  ): Promise<boolean> {
+    let entries: string[];
+    try {
+      entries = await readdir(this.dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw err;
+    }
+    for (const name of entries) {
+      if (!/^v[23]\.effect\.[0-9a-f]+\.json$/.test(name)) continue;
+      try {
+        const raw = await readFile(path.join(this.dir, name), "utf8");
+        const parsed = JSON.parse(raw) as Partial<IdempotentEffectRecord>;
+        if (
+          parsed.sessionId === sessionId &&
+          parsed.idempotencyKey === idempotencyKey &&
+          typeof parsed.tenantId === "string" &&
+          parsed.tenantId !== tenantId
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore transient/unrelated entries during scan.
+      }
+    }
+    return false;
   }
 
   async loadEffectRecord(tenantId: string, idempotencyKey: string): Promise<IdempotentEffectRecord | null> {
@@ -195,10 +284,36 @@ export class FileCheckpointStore {
     await this.removeVerifiedLegacyV2Effect(tenantId, idempotencyKey);
   }
 
+  private async assertNoLiveLegacyV2Lock(tenantId: string, idempotencyKey: string): Promise<void> {
+    const legacyLock = this.legacyV2EffectLockPath(tenantId, idempotencyKey);
+    let raw: string;
+    try {
+      raw = await readFile(legacyLock, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw err;
+    }
+    const pidMatch = /^(\d+):/.exec(raw.trim());
+    const legacyPid = pidMatch ? Number(pidMatch[1]) : NaN;
+    if (!Number.isInteger(legacyPid) || legacyPid <= 0 || isLocalPidAlive(legacyPid)) {
+      throw new Error(
+        `Mixed-version concurrent execution detected for "${idempotencyKey}": active legacy v2 lock present. Quiesce/stop legacy workers before starting v3 workers on the same stateDir.`
+      );
+    }
+  }
+
   async withEffectLock<T>(tenantId: string, idempotencyKey: string, fn: () => Promise<T>): Promise<T> {
     const scopeKey = encodeEffectScopeKey(tenantId, idempotencyKey);
     const lockPath = path.join(this.dir, `v3.effect.${this.hashKey(scopeKey)}.lock`);
-    return withCrossProcessFileLock(lockPath, scopeKey, fn, this.lockOptions);
+    return withCrossProcessFileLock(
+      lockPath,
+      scopeKey,
+      async () => {
+        await this.assertNoLiveLegacyV2Lock(tenantId, idempotencyKey);
+        return fn();
+      },
+      this.lockOptions
+    );
   }
 
   /** Serializes read-modify-write updates to a single session checkpoint file across processes. */
@@ -217,14 +332,11 @@ export class FileCheckpointStore {
         const latest = (await this.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
         const checkpointTenant = latest.tenantId ?? "default";
         if (checkpointTenant !== tenantId) {
-          // Never write into or leak another tenant's session-local `completedEffects` map;
-          // return a tenant-scoped view backed by this tenant's `v3.effect.<hash>.json` record.
-          return {
-            ...latest,
-            tenantId,
-            completedEffects: { [idempotencyKey]: result },
-            effectTenants: { [idempotencyKey]: tenantId },
-          };
+          // Never write into or inherit another tenant's session-local checkpoint state.
+          return buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
+            key: idempotencyKey,
+            result,
+          });
         }
         const updated: SessionCheckpoint = {
           ...latest,
@@ -282,14 +394,16 @@ export async function executeIdempotentEffect(
 
   return store.withEffectLock(tenantId, idempotencyKey, async () => {
     const existingRecord = await store.loadEffectRecord(tenantId, idempotencyKey);
+    const diskCp = await store.load(fallbackCheckpoint.sessionId);
+    const initialCp = diskCp ?? fallbackCheckpoint;
+    const diskBelongsToTenant = diskCp !== null && (diskCp.tenantId ?? "default") === tenantId;
 
-    // 1. Check cross-session effect ledger first, then tenant-verified legacy checkpoint fallback.
+    // 1. Authoritative cross-session effect ledger (`v3.effect` / verified legacy `v2.effect`):
+    //    check `"succeeded"` AND `"pending"` BEFORE any legacy checkpoint fallback!
     if (existingRecord?.status === "succeeded" && existingRecord.result) {
-      const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-      const checkpointTenant = latest.tenantId ?? "default";
       const synced =
-        checkpointTenant === tenantId && latest.completedEffects[idempotencyKey] !== undefined
-          ? latest
+        diskBelongsToTenant && Object.hasOwn(diskCp.completedEffects, idempotencyKey)
+          ? diskCp
           : await store.recordCompletedEffectOnSession(
               fallbackCheckpoint,
               tenantId,
@@ -299,16 +413,7 @@ export async function executeIdempotentEffect(
       return { result: existingRecord.result, replayed: true, checkpoint: synced };
     }
 
-    const initialCp = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-    const legacyOwner = initialCp.effectTenants?.[idempotencyKey] ?? initialCp.tenantId ?? "default";
-    const legacyCached =
-      legacyOwner === tenantId ? initialCp.completedEffects[idempotencyKey] : undefined;
-    if (legacyCached && !legacyCached.isError) {
-      return { result: legacyCached, replayed: true, checkpoint: initialCp };
-    }
-
-    // 2. If a prior attempt crashed in the dual-write window (`status === "pending"`),
-    //    query downstream via `reconcile()` BEFORE risking a duplicate remote call!
+    // 2. Pending intent MUST ALWAYS be reconciled BEFORE touching legacy checkpoint fallbacks!
     if (existingRecord?.status === "pending") {
       if (!options.reconcile) {
         throw new Error(
@@ -342,7 +447,32 @@ export async function executeIdempotentEffect(
       // `remoteReceipt === null` means downstream authoritatively confirmed it NEVER ran -> safe to proceed.
     }
 
-    // 3. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
+    // 3. Legacy session-local checkpoint fallback (ONLY when no v2/v3 ledger record exists):
+    //    use `Object.hasOwn()` to prevent prototype-key hits (`"constructor"`, `"toString"`),
+    //    and refuse untagged legacy entries if another tenant already owns a ledger record for it.
+    if (existingRecord === null && Object.hasOwn(initialCp.completedEffects, idempotencyKey)) {
+      const hasExplicitTag =
+        initialCp.effectTenants !== undefined && Object.hasOwn(initialCp.effectTenants, idempotencyKey);
+      const explicitOwner = hasExplicitTag ? initialCp.effectTenants![idempotencyKey] : initialCp.tenantId;
+      let canTrustLegacy = false;
+      if (explicitOwner !== undefined) {
+        canTrustLegacy = explicitOwner === tenantId;
+      } else if (tenantId === "default") {
+        canTrustLegacy = !(await store.hasForeignEffectRecordForSession(
+          initialCp.sessionId,
+          idempotencyKey,
+          tenantId
+        ));
+      }
+      if (canTrustLegacy) {
+        const legacyCached = initialCp.completedEffects[idempotencyKey];
+        if (legacyCached && !legacyCached.isError) {
+          return { result: legacyCached, replayed: true, checkpoint: initialCp };
+        }
+      }
+    }
+
+    // 4. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
     //    If `effectFn()` throws (e.g., crash or unknown network outcome), `"pending"` stays
     //    on disk so recovery must reconcile before retrying.
     await store.saveEffectRecord(tenantId, idempotencyKey, {
@@ -355,15 +485,19 @@ export async function executeIdempotentEffect(
 
     const freshResult = await effectFn();
 
-    // 4. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
-    //    do NOT poison `completedEffects` so callers can safely retry!
+    // 5. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
+    //    do NOT poison `completedEffects` (or leak another tenant's checkpoint state) so callers can retry!
     if (freshResult.isError) {
       await store.deleteEffectRecord(tenantId, idempotencyKey);
-      const latest = (await store.load(fallbackCheckpoint.sessionId)) ?? fallbackCheckpoint;
-      return { result: freshResult, replayed: false, checkpoint: latest };
+      const latest = await store.load(fallbackCheckpoint.sessionId);
+      const safeCheckpoint =
+        latest !== null && (latest.tenantId ?? "default") === tenantId
+          ? latest
+          : buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId);
+      return { result: freshResult, replayed: false, checkpoint: safeCheckpoint };
     }
 
-    // 5. Commit `"succeeded"` receipt to cross-session effect store AND session checkpoint
+    // 6. Commit `"succeeded"` receipt to cross-session effect store AND session checkpoint
     //    under a short per-session lock so concurrent keys never clobber each other!
     await store.saveEffectRecord(tenantId, idempotencyKey, {
       tenantId,

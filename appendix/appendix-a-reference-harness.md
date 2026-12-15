@@ -129,7 +129,9 @@ docker compose exec postgres psql -U agent_app -d agent_runtime -c "\dt"
 
 > 安全与旧卷升级说明：
 > 1. `docker-compose.yml` 刻意将端口绑定为 `127.0.0.1:5432:5432`（仅限本机回环）并拒绝无口令启动；每次 `docker compose up` 会通过 `postgres-migrate` 幂等执行 `02-init-app-role.sh`，自动补齐 `rejected` 状态约束与跨会话 `(tenant_id, idempotency_key)` 幂等账本权限，创建非超级用户角色 `agent_app`（`NOSUPERUSER`），对只追加事件日志表 `agent_events` 严格仅授予 `SELECT / INSERT`（禁止改写历史），对需经历 `pending -> succeeded / failed_terminal` 状态迁移的 `idempotent_effects` 与 `agent_checkpoints` 授予 `SELECT / INSERT / UPDATE`。
-> 2. **复用已有数据卷做原地升级时**：遵循官方 `postgres` Docker 镜像行为，`POSTGRES_PASSWORD` **仅在数据卷为空的首次初始化时生效**。因此原地升级已有旧卷时，**切勿**重新随机生成 `AGENT_PG_ADMIN_PASSWORD`，而应填入该旧卷初始化时设定的原管理员口令（若原管理员用户名不是默认的 `agent`，同步指定 `AGENT_PG_ADMIN_USER`），`AGENT_APP_PASSWORD` 则可正常设置或轮换；否则 `postgres-migrate` 会因管理员认证失败返回退出码 `2`。
+> 2. **存量 PostgreSQL 幂等表升级与冲突处置**：若旧卷 `idempotent_effects`（旧主键 `(session_id, idempotency_key)`）中已存在跨会话同键重复行：`02-init-app-role.sh` 在切主键前会先做冲突预检——对于 `request_hash` 与 `result_payload` 完全一致的同义重复回执，脚本将其无损归档至 `idempotent_effects_migration_archive` 后保留最早规范行完成收敛；若检测到同键但摘要/回执不同的**分歧冲突行**，则立刻 Fail-Closed 中止并输出精准核查 SQL，要求人工核销后再重跑迁移，绝不静默丢弃业务回执。
+> 3. **本地文件态 `FileCheckpointStore` 升级前置条件**：从旧版（`v1` / `v2.effect`）升级至 `v3.effect` + Lamport Bakery 锁时，**不支持新旧版本进程同时挂载并并发写入同一本地 `stateDir`**——必须先停机排空旧版 Worker（stop-the-world quiesce）再启动新版进程执行兼容迁移（新版若探测到存活旧版 `v2.effect.*.lock` 会主动 Fail-Closed 拒绝混跑）；多版本零停机滚动升级请使用本节 PostgreSQL 方案或 Temporal / Restate。
+> 4. **复用已有数据卷做原地升级时**：遵循官方 `postgres` Docker 镜像行为，`POSTGRES_PASSWORD` **仅在数据卷为空的首次初始化时生效**。因此原地升级已有旧卷时，**切勿**重新随机生成 `AGENT_PG_ADMIN_PASSWORD`，而应填入该旧卷初始化时设定的原管理员口令（若原管理员用户名不是默认的 `agent`，同步指定 `AGENT_PG_ADMIN_USER`），`AGENT_APP_PASSWORD` 则可正常设置或轮换；否则 `postgres-migrate` 会因管理员认证失败返回退出码 `2`。
 
 ### 接入真实 LLM 供应商（注意原生协议边界）
 

@@ -643,6 +643,143 @@ test("P0-3: executeIdempotentEffect deduplicates across sessions, allows retry a
     );
     assert.equal(otherTenantOnLegacyHash.replayed, false);
     assert.equal(otherTenantOnLegacyHash.result.output, "foo-bar-fresh");
+
+    // 7. Prototype-property keys ("constructor", "toString") MUST execute normally, NEVER replay Object.prototype!
+    for (const protoKey of ["constructor", "toString"] as const) {
+      let protoRuns = 0;
+      const protoRes = await executeIdempotentEffect(store, cpA, protoKey, async () => {
+        protoRuns++;
+        return { output: `ran-${protoKey}`, isError: false };
+      });
+      assert.equal(protoRuns, 1);
+      assert.equal(protoRes.replayed, false);
+      assert.equal(protoRes.result.output, `ran-${protoKey}`);
+    }
+
+    // 8. Legacy untagged checkpoint containing tenant A's receipt + default's pending v2.effect:
+    //    default recovery MUST run reconcile() and NEVER replay tenant A's receipt!
+    const sharedMixSess = "sess-legacy-mix";
+    const mixKey = "refund-req:MIX-PEND";
+    const mixCp: SessionCheckpoint = {
+      sessionId: sharedMixSess,
+      status: "running",
+      messages: [{ role: "user", content: "secret-tenant-A-msg", provenance: "trusted_user" }],
+      pendingReason: "tenant-A-pending-reason",
+      completedEffects: { [mixKey]: { output: "tenant-A-secret-receipt" } },
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(mixCp);
+    const tenantAHash = createHash("sha256").update(`tenant-A::${mixKey}`).digest("hex");
+    await writeFile(
+      path.join(dir, `v2.effect.${tenantAHash}.json`),
+      JSON.stringify({
+        tenantId: "tenant-A",
+        idempotencyKey: mixKey,
+        sessionId: sharedMixSess,
+        status: "succeeded",
+        result: { output: "tenant-A-secret-receipt" },
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    const defaultPendingHash = createHash("sha256").update(`default::${mixKey}`).digest("hex");
+    await writeFile(
+      path.join(dir, `v2.effect.${defaultPendingHash}.json`),
+      JSON.stringify({
+        tenantId: "default",
+        idempotencyKey: mixKey,
+        sessionId: sharedMixSess,
+        status: "pending",
+        updatedAt: new Date().toISOString(),
+      }),
+      "utf8"
+    );
+    let defaultReconcileCalls = 0;
+    const defaultRec = await executeIdempotentEffect(
+      store,
+      mixCp,
+      mixKey,
+      async () => ({ output: "SHOULD_NOT_RUN" }),
+      {
+        tenantId: "default",
+        reconcile: async () => {
+          defaultReconcileCalls++;
+          return { output: "default-reconciled-ok", isError: false };
+        },
+      }
+    );
+    assert.equal(defaultReconcileCalls, 1);
+    assert.equal(defaultRec.reconciled, true);
+    assert.equal(defaultRec.result.output, "default-reconciled-ok");
+
+    // 9. Cross-tenant isolation on BOTH isError and success branches:
+    //    Tenant B on Tenant A's session MUST NEVER receive A's tenantId, messages, pendingReason, or completedEffects!
+    const isoSess = "sess-tenant-iso";
+    const cpTenantA: SessionCheckpoint = {
+      sessionId: isoSess,
+      tenantId: "tenant-A",
+      status: "waiting_human_approval",
+      messages: [{ role: "user", content: "CONFIDENTIAL_A", provenance: "trusted_user" }],
+      pendingReason: "SECRET_REASON_A",
+      completedEffects: {},
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(cpTenantA);
+    await executeIdempotentEffect(
+      store,
+      cpTenantA,
+      "iso-key",
+      async () => ({ output: "receipt-A", isError: false }),
+      { tenantId: "tenant-A" }
+    );
+
+    const cpBFallback: SessionCheckpoint = {
+      sessionId: isoSess,
+      tenantId: "tenant-B",
+      status: "running",
+      messages: [],
+      completedEffects: {},
+      updatedAt: new Date().toISOString(),
+    };
+    const bErr = await executeIdempotentEffect(
+      store,
+      cpBFallback,
+      "iso-key",
+      async () => ({ output: "transient-B", isError: true }),
+      { tenantId: "tenant-B" }
+    );
+    assert.equal(bErr.checkpoint.tenantId, "tenant-B");
+    assert.deepEqual(bErr.checkpoint.completedEffects, {});
+    assert.deepEqual(bErr.checkpoint.messages, []);
+    assert.equal(bErr.checkpoint.pendingReason, undefined);
+
+    const bOk = await executeIdempotentEffect(
+      store,
+      cpBFallback,
+      "iso-key",
+      async () => ({ output: "receipt-B", isError: false }),
+      { tenantId: "tenant-B" }
+    );
+    assert.equal(bOk.checkpoint.tenantId, "tenant-B");
+    assert.equal(bOk.checkpoint.completedEffects["iso-key"]?.output, "receipt-B");
+    assert.deepEqual(bOk.checkpoint.messages, []);
+    assert.equal(bOk.checkpoint.pendingReason, undefined);
+
+    // 10. Mixed-version guard: active live legacy v2.effect.*.lock MUST fail closed
+    const liveLegacyLockHash = createHash("sha256").update("default::live-legacy-key").digest("hex");
+    await writeFile(
+      path.join(dir, `v2.effect.${liveLegacyLockHash}.lock`),
+      `${process.pid}:legacy-live-token`,
+      "utf8"
+    );
+    await assert.rejects(
+      () =>
+        executeIdempotentEffect(store, cpA, "live-legacy-key", async () => ({
+          output: "SHOULD_NOT_RUN",
+          isError: false,
+        })),
+      /Mixed-version concurrent execution detected/
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

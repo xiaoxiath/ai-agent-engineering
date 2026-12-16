@@ -18,7 +18,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 ```bash
 git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples && npm install
-npm test                  # 69 unit, contract, interaction race, UI projection, ACL, security, SSE gateway, HTTP MCP & e2e tests
+npm test                  # 80 unit, contract, cloud-guard, interaction race, UI projection, ACL, security, SSE gateway, HTTP MCP & e2e tests
 npm run test:conformance  # 12-Invariant Fail-Closed Harness Conformance Scorecard (12/12 PASS)
 npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness vs NaiveLoop
 npm run demo:interaction  # Chapter 14 multi-client approvals, browser takeover epoch, SecretRef & Canvas conflicts

@@ -1,0 +1,649 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import http, { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { classifyModelError } from "../src/core/steering-queue.js";
+import {
+  NativeModelGateway,
+  StickyAffinityRouter,
+} from "../src/gateway/model-gateway.js";
+import {
+  decideRevisionAction,
+  executeIdempotentEffect,
+  FileCheckpointStore,
+} from "../src/runtime/durable-runner.js";
+import {
+  CallbackIntegrityError,
+  freezeCallback,
+  InMemoryWriteOnceStore,
+} from "../src/runtime/immutable-callback.js";
+import { TaskQuotaGuard } from "../src/tools/task-quota-guard.js";
+
+function makeAnthropicOkUpstream() {
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls += 1;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(
+        `event: message_start\ndata: ${JSON.stringify({
+          type: "message_start",
+          message: { usage: { input_tokens: 10, output_tokens: 0 } },
+        })}\n\n`
+      );
+      res.write(
+        `event: content_block_delta\ndata: ${JSON.stringify({
+          type: "content_block_delta",
+          delta: { type: "text_delta", text: "ok" },
+        })}\n\n`
+      );
+      res.write(
+        `event: message_delta\ndata: ${JSON.stringify({
+          type: "message_delta",
+          usage: { output_tokens: 4 },
+        })}\n\n`
+      );
+      res.write(`event: message_stop\ndata: {"type":"message_stop"}\n\n`);
+      res.end();
+    });
+  });
+  return {
+    server,
+    getCalls: () => calls,
+  };
+}
+
+async function listenServer(server: http.Server): Promise<{ url: string; port: number }> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Failed to bind server");
+  return { url: `http://127.0.0.1:${addr.port}`, port: addr.port };
+}
+
+test("Ch02/Ch12: BoundedRequestBody enforces exact wire bytes (exact pass, +1 byte 413, UTF-8/emoji, 3-image combined) with 0 upstream calls", async () => {
+  const upstream = makeAnthropicOkUpstream();
+  const up = await listenServer(upstream.server);
+
+  const limitBytes = 256;
+  const router = new StickyAffinityRouter([
+    { id: "dep-primary", protocolFamily: "anthropic", baseUrl: up.url, zdrCompliant: true, healthy: true },
+  ]);
+  const gateway = new NativeModelGateway({
+    router,
+    maxFailovers: 1,
+    maxRequestBodyBytes: limitBytes,
+  });
+  const gw = await gateway.listen();
+
+  try {
+    // 1. Exactly at wire-byte limit -> succeeds (200) and calls upstream once.
+    const prefix = '{"payload":"';
+    const suffix = '"}';
+    const exactFill = "a".repeat(limitBytes - Buffer.byteLength(prefix + suffix, "utf8"));
+    const exactBody = prefix + exactFill + suffix;
+    assert.equal(Buffer.byteLength(exactBody, "utf8"), limitBytes);
+
+    const okRes = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-session-id": "sess-exact" },
+      body: exactBody,
+    });
+    assert.equal(okRes.status, 200);
+    await okRes.text();
+    assert.equal(upstream.getCalls(), 1);
+
+    // 2. +1 byte over limit -> 413 locally, 0 additional upstream calls.
+    const plusOneBody = prefix + exactFill + "b" + suffix;
+    assert.equal(Buffer.byteLength(plusOneBody, "utf8"), limitBytes + 1);
+    const overRes = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-session-id": "sess-plus1" },
+      body: plusOneBody,
+    });
+    assert.equal(overRes.status, 413);
+    const overJson = (await overRes.json()) as { error: { type: string; limit_bytes: number } };
+    assert.equal(overJson.error.type, "payload_too_large");
+    assert.equal(overJson.error.limit_bytes, limitBytes);
+    assert.equal(upstream.getCalls(), 1);
+
+    // 3. Multi-byte UTF-8 / emoji: JS .length <= 256, but UTF-8 wire bytes > 256 -> 413!
+    const emojiBody = JSON.stringify({ text: "测试🚀".repeat(45) });
+    assert.ok(emojiBody.length < limitBytes, `JS length ${emojiBody.length} should be < ${limitBytes}`);
+    assert.ok(Buffer.byteLength(emojiBody, "utf8") > limitBytes);
+    const utf8Res = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: emojiBody,
+    });
+    assert.equal(utf8Res.status, 413);
+    await utf8Res.text();
+    assert.equal(upstream.getCalls(), 1);
+
+    // 4. Three individually valid Base64 image blobs combined exceed limit -> 413!
+    const singleImg = Buffer.alloc(60, 0xab).toString("base64"); // 80 ASCII bytes each
+    assert.ok(Buffer.byteLength(JSON.stringify({ images: [singleImg] }), "utf8") < limitBytes);
+    const threeImgBody = JSON.stringify({ images: [singleImg, singleImg, singleImg] });
+    assert.ok(Buffer.byteLength(threeImgBody, "utf8") > limitBytes);
+    const imgRes = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: threeImgBody,
+    });
+    assert.equal(imgRes.status, 413);
+    await imgRes.text();
+    assert.equal(upstream.getCalls(), 1);
+
+    // 5. Subsequent valid request succeeds cleanly after 413s.
+    const afterRes = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-session-id": "sess-after" },
+      body: JSON.stringify({ ok: true }),
+    });
+    assert.equal(afterRes.status, 200);
+    await afterRes.text();
+    assert.equal(upstream.getCalls(), 2);
+  } finally {
+    await gateway.close();
+    await new Promise<void>((r) => upstream.server.close(() => r()));
+  }
+});
+
+test("Ch12: BoundedRequestBody rejects chunked upload without Content-Length cleanly with 413 and Connection: close", async () => {
+  const upstream = makeAnthropicOkUpstream();
+  const up = await listenServer(upstream.server);
+  const router = new StickyAffinityRouter([
+    { id: "dep-chunked", protocolFamily: "anthropic", baseUrl: up.url, zdrCompliant: true, healthy: true },
+  ]);
+  const gateway = new NativeModelGateway({
+    router,
+    maxRequestBodyBytes: 128,
+  });
+  const gw = await gateway.listen();
+
+  try {
+    const response = await new Promise<{ status: number; connection?: string; body: string }>(
+      (resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port: gw.port,
+            path: "/v1/messages",
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "transfer-encoding": "chunked",
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                connection: res.headers.connection,
+                body: Buffer.concat(chunks).toString("utf8"),
+              });
+            });
+          }
+        );
+        req.on("error", () => {
+          // Ignore EPIPE/ECONNRESET if server closes after flushing 413 mid-upload.
+        });
+        req.write('{"chunk1":"' + "x".repeat(80) + '",');
+        req.write('"chunk2":"' + "y".repeat(80) + '"}');
+        req.end();
+      }
+    );
+
+    assert.equal(response.status, 413);
+    assert.equal(response.connection?.toLowerCase(), "close");
+    assert.match(response.body, /payload_too_large/);
+    assert.equal(upstream.getCalls(), 0);
+
+    // Server remains healthy for subsequent requests.
+    const nextRes = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"ok":true}',
+    });
+    assert.equal(nextRes.status, 200);
+    await nextRes.text();
+    assert.equal(upstream.getCalls(), 1);
+  } finally {
+    await gateway.close();
+    await new Promise<void>((r) => upstream.server.close(() => r()));
+  }
+});
+
+test("Ch02/Ch12: Upstream 413 does NOT failover; classifyModelError distinguishes payload_too_large from context_overflow", async () => {
+  let primaryCalls = 0;
+  let backupCalls = 0;
+
+  const primary = createServer((_req, res) => {
+    primaryCalls += 1;
+    res.writeHead(413, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { type: "request_too_large", message: "Request exceeds 32MB limit" } }));
+  });
+  const backup = createServer((_req, res) => {
+    backupCalls += 1;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(`event: message_stop\ndata: {"type":"message_stop"}\n\n`);
+  });
+
+  const p = await listenServer(primary);
+  const b = await listenServer(backup);
+  const router = new StickyAffinityRouter([
+    { id: "dep-a", protocolFamily: "anthropic", baseUrl: p.url, zdrCompliant: true, healthy: true },
+    { id: "dep-b", protocolFamily: "anthropic", baseUrl: b.url, zdrCompliant: true, healthy: true },
+  ]);
+  // Pick a session key that deterministically maps to dep-a (the 413-returning primary).
+  let sessionKey = "sess-413-0";
+  for (let i = 0; i < 100; i++) {
+    const candidate = `sess-413-${i}`;
+    if (router.select({ affinityKey: candidate, protocolFamily: "anthropic", skipPin: true })?.id === "dep-a") {
+      sessionKey = candidate;
+      break;
+    }
+  }
+
+  const gateway = new NativeModelGateway({ router, maxFailovers: 2 });
+  const gw = await gateway.listen();
+
+  try {
+    const res = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-session-id": sessionKey },
+      body: '{"ok":true}',
+    });
+    assert.equal(res.status, 413);
+    await res.text();
+    assert.equal(primaryCalls, 1);
+    assert.equal(backupCalls, 0, "413 payload_too_large must never fail over verbatim to backup deployment");
+
+    // Classifier assertions:
+    const http413 = classifyModelError({ status: 413, message: "Payload Too Large" });
+    assert.equal(http413.category, "payload_too_large");
+    assert.equal(http413.retryable, false);
+    assert.equal(http413.triggerCompaction, false);
+
+    const requestTooLarge = classifyModelError({
+      status: 413,
+      code: "request_too_large",
+      message: "Request exceeds maximum body size",
+    });
+    assert.equal(requestTooLarge.category, "payload_too_large");
+    assert.equal(requestTooLarge.retryable, false);
+    assert.equal(requestTooLarge.triggerCompaction, false);
+
+    // Genuine token-window overflow still triggers one-shot compaction.
+    const tokenOverflow = classifyModelError({
+      status: 400,
+      code: "context_length_exceeded",
+      message: "This model's maximum context length is 200000 tokens.",
+    });
+    assert.equal(tokenOverflow.category, "context_overflow");
+    assert.equal(tokenOverflow.retryable, true);
+    assert.equal(tokenOverflow.triggerCompaction, true);
+  } finally {
+    await gateway.close();
+    await new Promise<void>((r) => primary.close(() => r()));
+    await new Promise<void>((r) => backup.close(() => r()));
+  }
+});
+
+test("Ch04/Ch11: TaskQuotaGuard enforces synchronous reservation under 20 concurrent calls at cap=1 (strictly 1 provider call)", async () => {
+  const guard = new TaskQuotaGuard("task-001", {
+    total: 5,
+    buckets: { image: 1 },
+  });
+
+  let providerCalls = 0;
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      guard.execute("image", async () => {
+        providerCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return {
+          kind: "succeeded",
+          result: { output: `generated-${i}` },
+        };
+      })
+    )
+  );
+
+  assert.equal(providerCalls, 1);
+  const succeeded = results.filter((r) => r.metadata?.outcome !== "quota_blocked");
+  const blocked = results.filter((r) => r.metadata?.outcome === "quota_blocked");
+  assert.equal(succeeded.length, 1);
+  assert.equal(blocked.length, 19);
+  for (const r of blocked) {
+    assert.equal(r.isError, false, "Quota exhaustion must use soft-reject (isError: false)");
+    assert.equal(r.metadata?.retryable, false);
+    assert.equal(r.metadata?.persistAsSucceededReceipt, false);
+  }
+
+  const snap = guard.snapshot();
+  assert.equal(snap.totalUsed, 1);
+  assert.equal(snap.totalInFlight, 0);
+  assert.equal(snap.softRejectedCount, 19);
+  assert.equal(snap.buckets.image?.remaining, 0);
+});
+
+test("Ch04/Ch07: TaskQuotaGuard shares budget across parent + subagents while isolating separate tasks", async () => {
+  const sharedTaskGuard = new TaskQuotaGuard("task-shared", {
+    total: 2,
+    buckets: { image: 2, audio: 2 },
+  });
+  const otherTaskGuard = new TaskQuotaGuard("task-isolated", {
+    total: 2,
+    buckets: { image: 2 },
+  });
+
+  let sharedExecutions = 0;
+  const runActor = (actor: string, bucket: string) =>
+    sharedTaskGuard.execute(bucket, async () => {
+      sharedExecutions += 1;
+      await new Promise((r) => setTimeout(r, 10));
+      return { kind: "succeeded", result: { output: `${actor}:${bucket}` } };
+    });
+
+  // Parent + 2 subagents racing concurrently for 2 total slots across buckets.
+  const outcomes = await Promise.all([
+    runActor("parent", "image"),
+    runActor("subagent-1", "image"),
+    runActor("subagent-2", "audio"),
+    runActor("subagent-2", "image"),
+  ]);
+
+  assert.equal(sharedExecutions, 2);
+  assert.equal(outcomes.filter((r) => r.metadata?.outcome === "quota_blocked").length, 2);
+
+  // Separate task remains completely unaffected.
+  const isolatedRes = await otherTaskGuard.execute("image", async () => ({
+    kind: "succeeded",
+    result: { output: "isolated-ok" },
+  }));
+  assert.equal(isolatedRes.output, "isolated-ok");
+  assert.equal(otherTaskGuard.snapshot().totalUsed, 1);
+});
+
+test("Ch04: TaskQuotaGuard handles bucket vs total caps, unknown buckets fail-closed, and limit validation", async () => {
+  assert.throws(() => new TaskQuotaGuard("", { total: 1, buckets: { a: 1 } }));
+  assert.throws(() => new TaskQuotaGuard("t", { total: -1, buckets: { a: 1 } }));
+  assert.throws(() => new TaskQuotaGuard("t", { total: Number.NaN, buckets: { a: 1 } }));
+  assert.throws(() => new TaskQuotaGuard("t", { total: 1, buckets: { a: Number.POSITIVE_INFINITY } }));
+
+  // Bucket sufficient (5), total exhausted (1).
+  const totalTight = new TaskQuotaGuard("task-total-tight", {
+    total: 1,
+    buckets: { image: 5, audio: 5 },
+  });
+  await totalTight.execute("image", async () => ({ kind: "succeeded", result: { output: "ok" } }));
+  const totalBlocked = await totalTight.execute("audio", async () => {
+    throw new Error("should not execute");
+  });
+  assert.equal(totalBlocked.isError, false);
+  assert.equal(totalBlocked.metadata?.outcome, "quota_blocked");
+
+  // Total sufficient (5), bucket exhausted (1).
+  const bucketTight = new TaskQuotaGuard("task-bucket-tight", {
+    total: 5,
+    buckets: { image: 1, audio: 5 },
+  });
+  await bucketTight.execute("image", async () => ({ kind: "succeeded", result: { output: "ok" } }));
+  const bucketBlocked = await bucketTight.execute("image", async () => {
+    throw new Error("should not execute");
+  });
+  assert.equal(bucketBlocked.isError, false);
+  assert.equal(bucketBlocked.metadata?.outcome, "quota_blocked");
+  const audioOk = await bucketTight.execute("audio", async () => ({
+    kind: "succeeded",
+    result: { output: "audio-ok" },
+  }));
+  assert.equal(audioOk.output, "audio-ok");
+
+  // Unknown bucket & prototype key names fail closed (`isError: true`).
+  for (const badBucket of ["video", "toString", "constructor", "__proto__"]) {
+    const res = await bucketTight.execute(badBucket, async () => {
+      throw new Error("must not run");
+    });
+    assert.equal(res.isError, true);
+    assert.equal(res.metadata?.outcome, "unknown_bucket");
+  }
+});
+
+test("Ch04/Ch11: TaskQuotaGuard refunds explicit failures/throws once and retains reservation on unknown outcomes", async () => {
+  const guard = new TaskQuotaGuard("task-refund", {
+    total: 2,
+    buckets: { image: 2 },
+  });
+
+  // 1. Explicit failure -> refunded once.
+  const failedRes = await guard.execute("image", async () => ({
+    kind: "failed",
+    result: { output: "provider 503", isError: true },
+  }));
+  assert.equal(failedRes.isError, true);
+  assert.equal(guard.snapshot().totalRemaining, 2);
+
+  // 2. Unexpected throw -> refunded once and rethrown.
+  await assert.rejects(
+    guard.execute("image", async () => {
+      throw new Error("socket reset before send");
+    }),
+    /socket reset/
+  );
+  assert.equal(guard.snapshot().totalRemaining, 2);
+
+  // 3. Unknown outcome (timeout after send) -> reservation HELD pending reconciliation.
+  const unknownRes = await guard.execute("image", async () => ({
+    kind: "unknown",
+    result: { output: "provider timed out; outcome unknown", isError: true },
+  }));
+  assert.equal(unknownRes.isError, true);
+  assert.equal(guard.snapshot().totalUnknownHeld, 1);
+  assert.equal(guard.snapshot().totalRemaining, 1);
+
+  // 4. Only 1 slot remains now.
+  const ok = await guard.execute("image", async () => ({
+    kind: "succeeded",
+    result: { output: "final-ok" },
+  }));
+  assert.equal(ok.output, "final-ok");
+  assert.equal(guard.snapshot().totalRemaining, 0);
+
+  const blocked = await guard.execute("image", async () => {
+    throw new Error("must not run");
+  });
+  assert.equal(blocked.isError, false);
+  assert.equal(blocked.metadata?.outcome, "quota_blocked");
+});
+
+test("Ch04/Ch08: Soft-rejected quota result is NOT persisted as a succeeded idempotent receipt, and replays do not re-consume quota", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "aae-quota-durable-"));
+  try {
+    const store = new FileCheckpointStore(dir);
+    const cp = {
+      sessionId: "sess-quota-1",
+      tenantId: "tenant-a",
+      status: "running" as const,
+      messages: [],
+      completedEffects: {},
+      updatedAt: new Date().toISOString(),
+    };
+    await store.save(cp);
+
+    // Exhausted guard returns soft-reject (`isError: false`, `outcome: "quota_blocked"`).
+    const exhaustedGuard = new TaskQuotaGuard("task-001", { total: 0, buckets: { image: 0 } });
+    const blockedRun = await executeIdempotentEffect(
+      store,
+      cp,
+      "idem-img-001",
+      async () =>
+        exhaustedGuard.execute("image", async () => ({
+          kind: "succeeded",
+          result: { output: "never" },
+        }))
+    );
+    assert.equal(blockedRun.replayed, false);
+    assert.equal(blockedRun.result.isError, false);
+    assert.equal(blockedRun.result.metadata?.outcome, "quota_blocked");
+
+    // Verify NO succeeded receipt was written on disk; a subsequent attempt with available quota runs!
+    const freshGuard = new TaskQuotaGuard("task-002", { total: 1, buckets: { image: 1 } });
+    const realRun = await executeIdempotentEffect(
+      store,
+      blockedRun.checkpoint,
+      "idem-img-001",
+      async () =>
+        freshGuard.execute("image", async () => ({
+          kind: "succeeded",
+          result: { output: "asset-v1" },
+        }))
+    );
+    assert.equal(realRun.replayed, false);
+    assert.equal(realRun.result.output, "asset-v1");
+    assert.equal(freshGuard.snapshot().totalUsed, 1);
+
+    // Replaying the same idempotency key hits the durable receipt BEFORE invoking the quota guard.
+    const replayRun = await executeIdempotentEffect(
+      store,
+      realRun.checkpoint,
+      "idem-img-001",
+      async () =>
+        freshGuard.execute("image", async () => {
+          throw new Error("replay must not re-run or re-consume quota");
+        })
+    );
+    assert.equal(replayRun.replayed, true);
+    assert.equal(replayRun.result.output, "asset-v1");
+    assert.equal(freshGuard.snapshot().softRejectedCount, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Ch08: ImmutableCallbackFreeze resolves racing rolling-config replicas to one digest across push & poll paths", async () => {
+  const store = new InMemoryWriteOnceStore();
+  const key = "tenant-a/task-001/v1/external-receipt.json";
+  const baseResultBytes = Buffer.from(
+    JSON.stringify({ taskId: "task-001", revision: 1, status: "succeeded" }),
+    "utf8"
+  );
+
+  // Replica A has steer billing ON; Replica B has steer billing OFF. Both race simultaneously.
+  const [resA, resB] = await Promise.all([
+    freezeCallback(store, key, baseResultBytes, ["cmd-002", "cmd-001", "cmd-001"]),
+    freezeCallback(store, key, baseResultBytes),
+  ]);
+
+  assert.equal([resA.status, resB.status].filter((s) => s === "created").length, 1);
+  assert.equal([resA.status, resB.status].filter((s) => s === "existing").length, 1);
+  assert.equal(resA.sha256, resB.sha256, "Push and poll paths must observe identical SHA-256");
+  assert.equal(Buffer.compare(resA.body, resB.body), 0, "Winning bytes must be identical");
+
+  // If Replica A won, delivered_command_ids is deduplicated and stably sorted.
+  const parsed = JSON.parse(Buffer.from(resA.body).toString("utf8")) as {
+    taskId: string;
+    delivered_command_ids?: string[];
+  };
+  assert.equal(parsed.taskId, "task-001");
+  if (resA.status === "created") {
+    assert.deepEqual(parsed.delivered_command_ids, ["cmd-001", "cmd-002"]);
+  }
+
+  // Flipping config later on recovery/poll NEVER changes historical digest.
+  const laterPoll = await freezeCallback(store, key, baseResultBytes, ["cmd-999"]);
+  assert.equal(laterPoll.status, "existing");
+  assert.equal(laterPoll.sha256, resA.sha256);
+  assert.equal(Buffer.compare(laterPoll.body, resA.body), 0);
+});
+
+test("Ch08: ImmutableCallbackFreeze enforces maxBytes safe fallback and rejects mismatched or corrupted objects", async () => {
+  const store = new InMemoryWriteOnceStore();
+  const baseResultBytes = Buffer.from(
+    JSON.stringify({ taskId: "task-002", revision: 2, status: "succeeded" }),
+    "utf8"
+  );
+
+  // 1. Optional delivered list exceeds maxBytes -> falls back cleanly to exact base result bytes.
+  const fallback = await freezeCallback(
+    store,
+    "tenant-a/task-002/v2/external-receipt.json",
+    baseResultBytes,
+    ["cmd-very-long-identifier-exceeding-limit"],
+    { maxBytes: baseResultBytes.byteLength + 5 }
+  );
+  assert.equal(fallback.status, "created");
+  assert.equal(fallback.deliveredListOmitted, true);
+  assert.equal(Buffer.compare(fallback.body, baseResultBytes), 0);
+
+  // 2. Post-freeze crash recovery reads the exact frozen object back.
+  const recovered = await freezeCallback(
+    store,
+    "tenant-a/task-002/v2/external-receipt.json",
+    baseResultBytes,
+    ["cmd-a"]
+  );
+  assert.equal(recovered.status, "existing");
+  assert.equal(recovered.sha256, fallback.sha256);
+
+  // 3. Foreign/mismatched base result at same key MUST throw CallbackIntegrityError.
+  const foreignResultBytes = Buffer.from(
+    JSON.stringify({ taskId: "task-999", revision: 2, status: "succeeded" }),
+    "utf8"
+  );
+  await assert.rejects(
+    freezeCallback(store, "tenant-a/task-002/v2/external-receipt.json", foreignResultBytes),
+    CallbackIntegrityError
+  );
+
+  // 4. Corrupted non-JSON payload in store MUST throw CallbackIntegrityError.
+  await store.putIfAbsent("tenant-a/corrupt/external-receipt.json", Buffer.from("{bad-json", "utf8"));
+  await assert.rejects(
+    freezeCallback(store, "tenant-a/corrupt/external-receipt.json", baseResultBytes),
+    CallbackIntegrityError
+  );
+});
+
+test("Ch08/Ch11: decideRevisionAction prevents A -> B -> A state drift and stale historical success reuse", () => {
+  // 1. A succeeded -> B explicitly rejected -> remote is still A (local readiness drifted): reconcile!
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "known", revision: "revision-a", healthy: true }, "rejected"),
+    "reconcile"
+  );
+  // 2. A succeeded -> B succeeded -> rolling back to A: must re-apply A!
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "known", revision: "revision-b", healthy: true }, "succeeded"),
+    "apply"
+  );
+  // 3. B timed out (unknown outcome / unknown remote): pause writes and reconcile!
+  assert.equal(
+    decideRevisionAction("revision-b", { kind: "unknown" }, "unknown"),
+    "reconcile"
+  );
+  // 4. B explicitly failed -> resubmitting B while remote is still A: fresh apply allowed!
+  assert.equal(
+    decideRevisionAction("revision-b", { kind: "known", revision: "revision-a", healthy: true }, "rejected"),
+    "apply"
+  );
+  // 5. A previously succeeded, but current health check fails: historical receipt cannot claim ready!
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "known", revision: "revision-a", healthy: false }, "succeeded"),
+    "reconcile"
+  );
+  // 6. A previously succeeded AND remote currently serves healthy A: safe to reuse!
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "known", revision: "revision-a", healthy: true }, "succeeded"),
+    "reuse"
+  );
+  // 7. Remote target absent (deleted/recreated) even if A succeeded earlier: must apply!
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "absent" }, "succeeded"),
+    "apply"
+  );
+});

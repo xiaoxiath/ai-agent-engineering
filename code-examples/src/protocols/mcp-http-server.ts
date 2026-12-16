@@ -16,6 +16,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { RegisteredTool, ToolDefinition } from "../core/types.js";
 import {
+  ClientAbortedError,
+  PayloadTooLargeError,
+  readBoundedRequestBody,
+  writePayloadTooLargeJson,
+} from "../gateway/bounded-request-body.js";
+import {
   buildMcpParamHeaders,
   encodeMcpParamValue,
   MCP_PROTOCOL_VERSION,
@@ -86,40 +92,9 @@ function normalizeIncomingHeaders(headers: http.IncomingHttpHeaders): Record<str
   return out;
 }
 
-function readBoundedBody(req: http.IncomingMessage, maxBodyBytes: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-
-    req.on("data", (chunk: Buffer | string) => {
-      if (settled) return;
-      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      total += buf.length;
-      if (total > maxBodyBytes) {
-        const err = new Error(`Request body exceeded limit of ${maxBodyBytes} bytes.`);
-        (err as Error & { statusCode?: number }).statusCode = 413;
-        req.pause();
-        fail(err);
-        return;
-      }
-      chunks.push(buf);
-    });
-
-    req.on("end", () => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-
-    req.on("error", (err) => fail(err));
-  });
+async function readBoundedBody(req: http.IncomingMessage, maxBodyBytes: number): Promise<string> {
+  const buf = await readBoundedRequestBody(req, maxBodyBytes);
+  return buf.toString("utf8");
 }
 
 function writeJson(
@@ -224,23 +199,17 @@ export async function startMcpHttpServer(
       try {
         rawBody = await readBoundedBody(req, maxBodyBytes);
       } catch (err) {
-        const statusCode = (err as Error & { statusCode?: number }).statusCode;
-        if (statusCode === 413) {
+        if (err instanceof PayloadTooLargeError) {
           // Advertise `Connection: close` and end the socket only AFTER the 413 response flushes
           // so client connection pools retire the socket cleanly instead of seeing ECONNRESET.
-          writeJson(
-            res,
-            413,
-            {
-              jsonrpc: "2.0",
-              id: null,
-              error: { code: -32600, message: (err as Error).message },
-            },
-            { connection: "close" },
-            () => {
-              req.socket?.end();
-            }
-          );
+          writePayloadTooLargeJson(req, res, {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32600, message: err.message },
+          });
+          return;
+        }
+        if (err instanceof ClientAbortedError) {
           return;
         }
         throw err;

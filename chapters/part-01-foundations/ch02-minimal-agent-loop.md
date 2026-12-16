@@ -152,8 +152,10 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 第 1.5 层：基础设施可恢复错误——上下文溢出自救 vs 429 限流退避
 
-在“语义错喂回模型”与“系统错立刻熔断”之间，生产环境还卡着一层极易混淆的**基础设施可恢复错误**（配套分类器见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `L91–L198` `classifyModelError`）：
-- **上下文溢出（`context_overflow`）绝不能当成 429 重试**：各家报错千差万别（`prompt is too long`、`context_length_exceeded`、`413`），正确处置是将失败响应排除出模型投影、触发一次第 3 章的上下文压缩后**最多重试 1 次**——仍超限则立刻报错退出，绝不无限压缩。
+在“语义错喂回模型”与“系统错立刻熔断”之间，生产环境还卡着一层极易混淆的**基础设施可恢复错误**（配套分类器见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `L92–L230` `classifyModelError`）：
+- **严格区分「上下文窗口溢出（`context_overflow`）」与「请求体字节超限（`payload_too_large`）」**：
+  - 真正的 Token 窗口溢出（如 `prompt is too long`、`context_length_exceeded`）绝不能当成 429 盲目退避，正确处置是将失败响应排除出模型投影、触发一次第 3 章的上下文压缩后**最多重试 1 次**——仍超限则立刻报错退出，绝不无限压缩；
+  - HTTP `413` 与代理/网关报出的请求体字节上限（`request_too_large` / `payload_too_large`）则往往由多张高分辨率图片 Base64 等多模态载荷撑爆传输上限引发，此时模型 Token 窗口可能还远未见底。压缩纯文本或原样重试只会连续撞墙（工程经验），必须归类为不可原样重试的 `payload_too_large`：先在入口按传输字节封顶拦截（见第 12 章 [bounded-request-body.ts](../../code-examples/src/gateway/bounded-request-body.ts)），并由上层缩减或抽帧附件重建更小请求后再受限重试。
 - **反过来，带 `"tokens"` 字样的限流也绝不能误判为溢出**：例如 AWS Bedrock 限流常见文案 `"Too many tokens, please wait before trying again"`，若用粗糙的正则匹配 `"too many tokens"`，就会把普通 429 误送进压缩器白白丢掉对话细节（开源 `pi` 的 `overflow.ts` 专门维护了反向排除规则）；同样，月度预算耗尽型的 `429 enforced_spend_limit_reached` 不带 `retry-after`，必须立刻停试而不是无限退避（详见第 12 章模型网关错误分级表）。
 
 ### 第二层：不可恢复的系统/边界错误 → 立刻熔断退出
@@ -168,7 +170,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | 异常终态且含工具调用（`content_filter`/`error` + `toolCalls > 0`） | **整批拒执行、补齐 `[ABNORMAL_MODEL_FINISH]` 并以 `error` 熔断** | 严防安全截停或上游异常响应里夹带的残缺/恶意工具调用被静默执行 |
 | 文件不存在、命令/单测红灯（`TOOL_EXECUTION_ERROR`） | **喂回模型**（截断后返回可读摘要与修复线索） | 属于环境传感反馈，是模型自主纠偏的核心依据 |
 | 确定性策略拒绝（`POLICY_DENIED`） | **喂回模型**（附权限边界说明，跳过 `postToolUse`） | 告知红线，允许模型改走合规替代方案而不直接崩盘 |
-| 限流 429 / 过载 529 / 上下文溢出 413 | **第 1.5 层分类自救**（429 退避/切换；溢出压缩且限重试 1 次；额度耗尽停试） | 区分瞬时流控与窗口上限，避免无限重试或误压缩 |
+| 限流 429 / 过载 529 / 上下文溢出 / 请求体 413 | **第 1.5 层分类自救**（429 退避/切换；Token 溢出压缩且限重试 1 次；413 禁原样重试需先缩体；额度耗尽停试） | 区分瞬时流控、Token 窗口上限与传输字节上限，避免无限重试或误压缩 |
 | 高危动作需人工审批（`ask_human`） | **立刻熔断**（`interrupted_for_approval`，Phase A 预鉴权优先截停，多调用 Phase B 实时复检兜底） | 优先在整批执行前原地冻结实现零部分副作用，把放行权移交人类 |
 | 纯文本输出超长截断（`finishReason === "length"` + 0 tools） | **立刻熔断**（`truncated`） | 防止半截回复被误当正常完成交付给下游 |
 | 模型 API 不可恢复错误 / 内容过滤 / Hook 抛错 | **立刻熔断**（`error`） | 推理引擎或控制基础设施异常，需由外层告警 |

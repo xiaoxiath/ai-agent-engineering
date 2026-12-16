@@ -222,13 +222,14 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 - **辅助目录是惯例而非强制**：规范核心只是一个包含 `SKILL.md` 的目录，`scripts/`、`references/`、`assets/` 只是便于协作的目录约定，内部引用一律采用相对于 `SKILL.md` 所在目录的**相对路径**（避免依赖早已在生态中淘汰的自定义模板占位符）[7][11]；
 - **规范硬性要求 vs 跨 Harness 宽松兼容**：Agent Skills 官方规范**明确要求（`must`）** Frontmatter 中的 `name` 与父目录名保持一致 [7]；但在多工具共享同一份技能库时，强制阻断容易破坏软链接或版本化目录命名，因此像 Pi 这样的运行时会采用**宽松兼容策略**——在 `name` 缺失时回退到目录名、在名称不一致时记录非致命告警而非直接丢弃（`skill-loader.ts` L100–L108 的 `warnings` 字段即复现了这一折中）[11]；
 - **关于技能根目录裸 `*.md` 的扫描范围取舍**：在 `earendil-works/pi`（如提交 `cb45898` 的 `packages/coding-agent/src/core/skills.ts`）中，为了兼容轻量单文件技能，**仍保留了技能根目录直属 `*.md` 的加载路径** [11]；而在本书参考实现 `discoverSkills` 中，我们**刻意将扫描规则收敛为仅认 `<dir>/SKILL.md`**，以主动避免同目录下的 `README.md`、`AGENTS.md` 等说明文档被误注入成噪声技能。
-- **用可验证工程原则替代空泛“专家人设”**：编写代码评审或架构辅助类 `SKILL.md` 时，写一句“请像资深工程师一样严谨”几乎没有约束力。社区实践（例如将 John Carmack 公开 `.plan` 与文章提炼为审码原则的 `echo` 等 Carmack 风格 Skill [17]）表明，真正有效的是**把抽象品味翻译成带反模式清单的可验证规则**——例如“优先显式可见的控制流与状态、删除无收益的间接抽象层、先测热路径数据再做性能优化”。把这类具象检查项写进 `SKILL.md` 或 `AGENTS.md`，远比堆砌形容词更能稳定提升模型产出质量。
+- **用可验证工程原则替代空泛“专家人设”**：编写代码评审或架构辅助类 `SKILL.md` 时，写一句“请像资深工程师一样严谨”几乎没有约束力。真正有效的是**把抽象品味翻译成带反模式清单的可验证规则**——例如“优先显式可见的控制流与状态、删除无收益的间接抽象层、先测热路径数据再做性能优化”（工程经验）。把这类具象检查项写进 `SKILL.md` 或 `AGENTS.md`，远比堆砌形容词更能稳定提升模型产出质量。
+- **区分动态技能强制读取的三档强度**：当调用方为任务显式绑定了必读技能时，工程上存在三种递进约束——① 仅在提示词里叮嘱模型先读；② 记录读取成功事件并在会话结束时核验（能发现漏读，但无法阻止副作用先于读取发生）；③ 在受保护工具执行前的 `preToolUse` 钩子里验证“已读凭据”，未读直接拒绝执行（工程经验）。对涉及外部写操作或合规契约的技能，应直接落到第三档；同时在生产环境必须物理禁止调用方透传覆写技能正文的参数（详见第 9 章 §9.5）。
 
 ---
 
 ## 4.4 失效边界与生产反模式
 
-工具与技能系统是 Agent 接触真实世界的双手；手越强，失控面越大。上线前请对照以下四条红线逐一排雷：
+工具与技能系统是 Agent 接触真实世界的双手；手越强，失控面越大。上线前请对照以下五条红线逐一排雷：
 
 1. **反模式一：无沙箱裸奔 Code Mode**
    把 `execute()` 直接接到宿主机的 `eval`、未隔离的 `node -e` 或带着全量管理员环境变量的 `child_process`，相当于把服务器的 Root Shell 交给了一个可能被外部网页内容诱导的概率模型。Code Mode 必须运行在独立内核或强隔离沙箱（详见第 6 章）中，且只注入当前任务最小范围的受限令牌。
@@ -238,6 +239,8 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
    在 `AGENTS.md` 或 `SKILL.md` 里写“严禁执行 `DROP TABLE` 或读取 `.env` 密钥”，只能作为正常情况下的协作提示，绝对不是安全边界——一旦遇到藏在外部 Issue、PR 评论或网页里的间接 Prompt 注入，纯自然语言指令很容易被覆盖。真正的硬约束必须落在确定性代码层（如 `resolveSafeWorkspacePath`、`sideEffect` 分级与 `runAgentLoop` 的 `preToolUse` 策略拦截，详见第 9 章）。
 4. **反模式四：工具描述上线后从不基于失败日志迭代**
    很多团队写完工具 JSON Schema 就扔进仓库再也不看。Anthropic [2] 强调，工具描述和参数命名应当像面向用户的产品文档一样**由评测驱动持续打磨**：统计线上或离线评测中 `[INVALID_ARGUMENTS]`、`[EDIT_FAILED]` 和重复调用的高频来源，往往改掉一个有歧义的参数名、在描述里补一句格式示例，就能比堆砌 500 字 System Prompt 更直接地抬升成功率。
+5. **反模式五：并行工具缺乏同步预占，或配额耗尽返回 `isError: true` 触发重试死循环**
+   当模型开启 `parallel_tool_calls` 并发调用昂贵工具（如多模态生成或外部付费 API）时，若采用“先异步查余额、调用成功后再扣减”的朴素写法，剩余额度为 `1` 时并发涌入的 20 个调用会全部通过检查并严重超发；如果配额挂在单会话而不是跨父/子 Agent 共享的 **`taskId`** 上，拉起多个 Subagent 更会直接把限额乘倍绕过（工程经验）。更隐蔽的坑在于返回值语义：额度耗尽时若返回 `isError: true`，模型往往会将其误判为瞬时故障并陷入反复重试死循环。稳健做法见配套参考守卫 [task-quota-guard.ts](../../code-examples/src/tools/task-quota-guard.ts)（`TaskQuotaGuard`），遵循四态收口：**检查与预占之间零 `await` 同步原子完成**（多进程改用原子计数或条件写），明确失败仅退还一次，超时或结果未知保留预占待对账，额度耗尽则返回 **`isError: false` 的软拒绝**（附“请复用已有产物或改走替代方案”的明确指令）。需要守清两条边界：① 软拒绝仅用于**可预期的业务控制终态**，真实系统错误仍须返回 `isError: true`，且遥测中须单独统计软拒绝次数避免观测失明；② 软拒绝结果严禁写入第 8 章的持久 `"succeeded"` 幂等回执（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 已显式排除 `outcome === "quota_blocked"`），且任务调用次数配额不能替代第 11 章的精确供应商费用账本。
 
 > **2026 生态版本快照**
 >
@@ -288,5 +291,3 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 [15] Vercel Labs. *`agent-browser` — Browser Automation CLI for AI Agents*. https://github.com/vercel-labs/agent-browser — 面向 AI Agent 的原生命令行浏览器自动化工具，采用紧凑元素引用（`@eN`）快照循环降低工具 Schema 与上下文开销，支撑本章 4.2 节 CLI vs MCP 选型对比。
 
 [16] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 面向编码 Agent 优化的高 Token 效率浏览器 CLI 与可安装技能包，支撑本章 4.2 节与第 16 章关于 CLI 落盘快照与 MCP 对比的工程依据。
-
-[17] romene-dev. *Echo (`romene-dev/echo`) — Evidence-Grounded Engineering Principle Skills*. https://github.com/romene-dev/echo — 将公开工程文献与 `.plan` 提炼为可验证审码原则的开源实践，支撑本章 4.3 节关于“具象规则清单优于空泛专家人设”的技能编写建议。

@@ -27,7 +27,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 ```bash
 git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples && npm install
-npm test                  # 69 项单元、契约、交互竞态、UI 投影、ACL、安全加固、SSE 网关、HTTP MCP 与端到端测试
+npm test                  # 80 项单元、契约、云端生产守卫、交互竞态、UI 投影、ACL、安全加固、SSE 网关、HTTP MCP 与端到端测试
 npm run test:conformance  # 12 项 Fail-Closed Harness 生产合规评分卡（12/12 PASS）
 npm run eval:offline      # 20 题 × 5 次对照基准：同模型下 GuardedHarness vs NaiveLoop
 npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch、SecretRef 旁路与 Canvas 冲突演示
@@ -46,10 +46,10 @@ npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch
 
 ## 本书包含什么
 
-- **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及人机交互工程（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、UI 信息架构与聚合漏斗、6 类 Agent 交互方案与并发状态机）。
+- **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 17 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及人机交互工程（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、UI 信息架构与聚合漏斗、6 类 Agent 交互方案与并发状态机）。
 - **46 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
-- **一手出处与可复验代码**：正文 30 段精炼核心接口与守卫摘录由 CI 逐字节核对源码与行号；149 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
-- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **69 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+- **一手出处与可复验代码**：正文 30 段精炼核心接口与守卫摘录由 CI 逐字节核对源码与行号；148 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
+- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **80 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
 
@@ -65,7 +65,7 @@ npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch
 | **第 4 部分：安全与最小代理权** | [第 9 章](chapters/part-04-security-trust/ch09-security-and-least-agency.md) | 面对 OWASP Agentic Top 10 (2026)、致命三要素与 MCP Tool Poisoning，如何用信息流隔离、单次绑定审批与工具指纹固定守住边界？ |
 | **第 5 部分：评估、观测与生产基础设施平台** | [第 10 章](chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md) – [第 12 章](chapters/part-05-eval-observability/ch12-production-platform.md) | 如何用终态 Grader、`pass@k`/`pass^k` 驯服随机性？如何算清 *Cost per Solved Task* 与四档模型选型？中小团队到多租户如何落地原生透传网关与 Agent 上云？ |
 | **第 6 部分：开放协议、交互工程与实战案例** | [第 13 章](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md) – [第 16 章](chapters/part-06-protocols-cases/ch16-case-browser-and-enterprise.md) | MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 如何协同？6 类 Agent 如何做好用户交互、UI 信息分层与并发接管？Coding、Browser 与企业交易型 Agent 如何组装上线？ |
-| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、149 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
+| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、148 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
 
 ### 按角色推荐阅读路线
 
@@ -92,7 +92,7 @@ OPENAI_API_KEY="sk-..." npm run demo:live  # 可选：接入真实 OpenAI 兼容
 
 # 在仓库根目录校验全书、构建静态阅读站或导出离线电子书
 cd ..
-node scripts/verify-book.mjs   # 校验 30 段源码摘录、链接、行号、46 张 SVG 与 149 篇出处
+node scripts/verify-book.mjs   # 校验 30 段源码摘录、链接、行号、46 张 SVG 与 148 篇出处
 node scripts/build-site.mjs    # 导出多页在线阅读站（含 /labs/ 与 /en/）到 site-dist/
 node scripts/build-book.mjs    # 导出单文件离线 HTML 与带目录书签的纯矢量 PDF 到 dist/
 ```

@@ -169,4 +169,3 @@
 146. **Model Context Protocol — MCP Apps (`modelcontextprotocol/ext-apps`, SEP-1865 / `io.modelcontextprotocol/ui`):** https://github.com/modelcontextprotocol/ext-apps （第 14 章）
 147. **Michael Bolin / OpenAI (2026-01-23).** *Unrolling the Codex agent loop.* https://openai.com/index/unrolling-the-codex-agent-loop/ （第 3 章）
 148. **OpenAI.** *Codex CLI (`openai/codex`) — `execpolicy`, Local OS Sandboxing & App Server.* https://github.com/openai/codex （第 6、14 章）
-149. **romene-dev.** *Echo (`romene-dev/echo`) — Evidence-Grounded Engineering Principle Skills.* https://github.com/romene-dev/echo （第 4 章）

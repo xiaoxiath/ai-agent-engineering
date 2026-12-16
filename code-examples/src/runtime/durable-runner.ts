@@ -596,9 +596,14 @@ export async function executeIdempotentEffect(
 
     const freshResult = await effectFn();
 
-    // 5. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
-    //    preserve same-tenant history without leaking any foreign-tenant checkpoint state!
-    if (freshResult.isError) {
+    // 5. Structured tool-reported failure (`isError: true`) OR intentional non-persistent soft
+    //    rejection (e.g., task quota exhausted with `isError: false`): clear `"pending"` intent
+    //    without persisting a `"succeeded"` receipt, and preserve same-tenant history safely.
+    const skipReceiptCommit =
+      freshResult.isError === true ||
+      freshResult.metadata?.persistAsSucceededReceipt === false ||
+      freshResult.metadata?.outcome === "quota_blocked";
+    if (skipReceiptCommit) {
       await store.deleteEffectRecord(tenantId, idempotencyKey);
       const latest = await store.load(fallbackCheckpoint.sessionId);
       const latestTainted =
@@ -639,4 +644,45 @@ export async function executeIdempotentEffect(
     );
     return { result: freshResult, replayed: false, checkpoint: updated };
   });
+}
+
+export type RemoteRevision =
+  | { readonly kind: "known"; readonly revision: string; readonly healthy?: boolean }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unknown" };
+
+export type PreviousRevisionOutcome = "none" | "succeeded" | "rejected" | "unknown";
+
+export type RevisionAction = "reuse" | "apply" | "reconcile";
+
+/**
+ * Pure decision helper for stateful deployment/config revisions (Ch08/Ch11).
+ *
+ * Separates "revision A succeeded once in history" from "the remote target currently serves
+ * healthy revision A" — preventing A -> B(failed/succeeded) -> A idempotency cache drift.
+ */
+export function decideRevisionAction(
+  desired: string,
+  remote: RemoteRevision,
+  previousOutcome: PreviousRevisionOutcome
+): RevisionAction {
+  if (typeof desired !== "string" || desired.trim().length === 0) {
+    throw new Error("desired revision must be a non-empty string.");
+  }
+  if (previousOutcome === "unknown" || remote.kind === "unknown") {
+    return "reconcile";
+  }
+  if (remote.kind === "absent") {
+    return "apply";
+  }
+  if (remote.revision !== desired) {
+    return "apply";
+  }
+  if (remote.healthy === false || previousOutcome === "rejected") {
+    return "reconcile";
+  }
+  if (previousOutcome === "succeeded" && remote.healthy === true) {
+    return "reuse";
+  }
+  return "reconcile";
 }

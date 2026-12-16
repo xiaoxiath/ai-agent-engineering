@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、69 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
+本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、80 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -22,14 +22,14 @@
 |---|---|---|---|
 | **第 1–2 章** | `src/core/{types,events,hooks,steering-queue,agent-loop,mock-provider}.ts`, `src/examples/minimal-50-line-loop.ts` | `core-and-context.test.ts`, `steering-and-gateway.test.ts`, `v21-contracts.test.ts` | `npm run demo:minimal` |
 | **第 3 章** | `src/context/{context-manager,compactor}.ts` | `core-and-context.test.ts`, `hardening-regression.test.ts` | `npm test` |
-| **第 4 章** | `src/tools/{registry,ptc-runner,workspace-tools}.ts`, `src/skills/skill-loader.ts` | `tools-skills-memory.test.ts` | `npm run demo:mcp-lab` |
+| **第 4 章** | `src/tools/{registry,ptc-runner,workspace-tools,task-quota-guard}.ts`, `src/skills/skill-loader.ts` | `tools-skills-memory.test.ts`, `cloud-production-guards.test.ts` | `npm run demo:mcp-lab` |
 | **第 5 章** | `src/memory/{memory-store,hybrid-search}.ts` | `tools-skills-memory.test.ts` | `npm test -- --test-name-pattern="hybridSearchRRF"` |
 | **第 6–7 章** | `src/sandbox/sandbox-runner.ts`, `src/multi-agent/{subagent-runner,worktree-coordinator}.ts` | `sandbox-multiagent-runtime.test.ts` | `npm test` |
-| **第 8 章** | `src/runtime/{file-lock,event-store,durable-runner}.ts`, `infra/{schema.sql,02-init-app-role.sh}` | `sandbox-multiagent-runtime.test.ts`, `hardening-regression.test.ts` | `npm run demo:enterprise` |
+| **第 8 章** | `src/runtime/{file-lock,event-store,durable-runner,immutable-callback}.ts`, `infra/{schema.sql,02-init-app-role.sh}` | `sandbox-multiagent-runtime.test.ts`, `hardening-regression.test.ts`, `cloud-production-guards.test.ts` | `npm run demo:enterprise` |
 | **第 9 章** | `src/security/{policy-engine,tool-pinning}.ts` | `security-eval-obs-proto.test.ts`, `hardening-regression.test.ts` | `npm run test:conformance` |
 | **第 10 章** | `src/eval/{graders,eval-runner,benchmark-suite}.ts` | `security-eval-obs-proto.test.ts`, `conformance-and-bench.test.ts` | `npm run eval:offline` |
 | **第 11 章** | `src/observability/{telemetry,cost-tracker}.ts` | `security-eval-obs-proto.test.ts`, `v21-contracts.test.ts` | `npm run test:conformance` |
-| **第 12 章** | `src/gateway/model-gateway.ts` | `steering-and-gateway.test.ts`, `v21-contracts.test.ts` | `npm test` |
+| **第 12 章** | `src/gateway/{bounded-request-body,model-gateway}.ts` | `steering-and-gateway.test.ts`, `v21-contracts.test.ts`, `cloud-production-guards.test.ts` | `npm test` |
 | **第 13 章** | `src/protocols/{mcp-stateless-http,mcp-http-server,ag-ui-stream}.ts`, `src/examples/mcp-server-cli.ts` | `zero-mock-mcp-lab.test.ts`, `hardening-regression.test.ts` | `npm run mcp:server -- --workspace . --port 3877` |
 | **第 14 章** | `src/interaction/{contracts,interaction-controller,resource-control,ui-intent,attention-and-artifact,ui-projection}.ts`, `src/examples/interaction-agent-demo.ts` | `interaction-engineering.test.ts` | `npm run demo:interaction` |
 | **第 15–16 章** | `src/examples/{coding-agent-demo,enterprise-agent-demo,local-hygiene-mcp-demo,live-agent-demo}.ts` | `end-to-end-cases.test.ts`, `live-demo.test.ts` | `npm run demo:coding && npm run demo:enterprise` |
@@ -56,6 +56,7 @@ code-examples/
 │   ├── tools/
 │   │   ├── registry.ts             # 第 4 章：ACI 参数校验、输出截断、tool_search 与 tool_invoke 鉴权
 │   │   ├── ptc-runner.ts           # 第 4 章：ProgrammaticToolBridge（allowedCallers + Hook/审计 + 旁路上下文）
+│   │   ├── task-quota-guard.ts     # 第 4/7/11 章：跨父/子 Agent 共享的任务级同步预占配额与 `isError: false` 软拒绝守卫
 │   │   └── workspace-tools.ts      # 第 4/15 章：realpath/lstat 防逃逸的 read_file / edit_file / 线性时间字面量 grep_files
 │   ├── skills/
 │   │   └── skill-loader.ts         # 第 4 章：SKILL.md YAML Frontmatter 三级渐进披露与 AGENTS.md 读取
@@ -70,7 +71,8 @@ code-examples/
 │   ├── runtime/
 │   │   ├── file-lock.ts            # 第 8 章：POSIX Lamport Bakery 跨进程锁（唯一 UUID 票据零 unlink 竞态 + PID 存活校验 + 进程内 FIFO）
 │   │   ├── event-store.ts          # 第 8 章：跨进程锁保护追加写 JSONL 事件溯源（严格单调递增序号）
-│   │   └── durable-runner.ts       # 第 8/16 章：hex 命名原子检查点落盘（Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本 + Fail-Closed `reconcile`
+│   │   ├── durable-runner.ts       # 第 8/16 章：hex 命名原子检查点落盘、跨会话幂等账本、`reconcile` 对账与 `decideRevisionAction` 防 A→B→A 状态漂移
+│   │   └── immutable-callback.ts   # 第 8 章：一次写入（`putIfAbsent`）不可变对外回执冻结，保证多副本灰度下推/拉双路径摘要一致
 │   ├── security/
 │   │   ├── policy-engine.ts        # 第 9 章：Fail-Closed 策略引擎、单调 Lethal Trifecta 阻断与绑定参数摘要/时效/状态哈希的单次审批
 │   │   └── tool-pinning.ts         # 第 9/13 章：MCP 工具定义 SHA-256 指纹固定防 Rug Pull
@@ -84,7 +86,8 @@ code-examples/
 │   │   ├── telemetry.ts            # 第 11 章：OpenTelemetry GenAI (gen_ai.*) 追踪采集器（真实调用耗时、`channel` 与 `model_call_failed`）
 │   │   └── cost-tracker.ts         # 第 11 章：Anthropic 用量归一化、5m(1.25x)/1h(2.0x) 缓存写账本与预算熔断
 │   ├── gateway/
-│   │   └── model-gateway.ts        # 第 12 章：零依赖 node:http 原生透传模型网关（HRW 缓存亲和、ZDR 过滤、SSE 提交点、缺 `message_stop` 断流识别与 Abort 透传）
+│   │   ├── bounded-request-body.ts # 第 2/12/13 章：按真实传输字节封顶的 HTTP 请求体读取器与平滑 `413 + Connection: close` 响应
+│   │   └── model-gateway.ts        # 第 12 章：零依赖 node:http 原生透传模型网关（本地 413 截断、HRW 缓存亲和、ZDR 过滤、SSE 提交点与 Abort 透传）
 │   ├── protocols/
 │   │   ├── mcp-stateless-http.ts   # 第 13 章：MCP 2026-07-28 无状态 Streamable HTTP（含 `Mcp-Method`/`Mcp-Name` Base64 UTF-8 与 -32020/-32022 校验）
 │   │   ├── mcp-http-server.ts      # 第 13 章：零 Mock 回环 node:http MCP 服务端（防 DNS 重绑定/体量限流）与 fetch 客户端
@@ -110,7 +113,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 12 个测试文件，共 69 项单元、契约、交互竞态、UI 投影、合规、基准与端到端测试
+└── tests/                          # 13 个测试文件，共 80 项单元、契约、云端生产守卫、交互竞态、UI 投影、合规、基准与端到端测试
 ```
 
 ---
@@ -124,7 +127,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 69 项自动化测试
+# 2. 编译并执行全部 80 项自动化测试
 npm test
 
 # 3. 运行 12 项 Fail-Closed 合规测试套件与 20 题对比评测集
@@ -146,7 +149,7 @@ OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.00
 ```
 
-在 Node.js `v24.12.0` 下实测 **69/69 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
+在 Node.js `v24.12.0` 下实测 **80/80 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（核心函数 44 行直读循环）
 - `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleEpochAgentClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`、`timelineExplorationGroups: 1`、`approvalCardTailPreserved: true`、`deliveryScopeStatus: "partial_or_failed"`、`inboxFolderDot: "attention"`

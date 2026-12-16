@@ -17,8 +17,15 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+  ClientAbortedError,
+  PayloadTooLargeError,
+  readBoundedRequestBody,
+  writePayloadTooLargeJson,
+} from "./bounded-request-body.js";
 
 const MAX_PRE_COMMIT_BYTES = 64 * 1024;
+const DEFAULT_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_PINS = 10_000;
 const DEFAULT_MAX_LEDGER = 10_000;
 
@@ -436,6 +443,8 @@ export interface ModelGatewayOptions {
   readonly keepaliveIntervalMs?: number;
   readonly maxFailovers?: number;
   readonly maxLedgerEntries?: number;
+  /** Maximum wire-byte size accepted for POST /v1/messages (default: 16 MiB). */
+  readonly maxRequestBodyBytes?: number;
 }
 
 export class NativeModelGateway {
@@ -443,6 +452,7 @@ export class NativeModelGateway {
   private readonly keepaliveIntervalMs: number;
   private readonly maxFailovers: number;
   private readonly maxLedgerEntries: number;
+  private readonly maxRequestBodyBytes: number;
   private readonly ledger: GatewayAttemptRecord[] = [];
   private server?: Server;
 
@@ -451,6 +461,11 @@ export class NativeModelGateway {
     this.keepaliveIntervalMs = options.keepaliveIntervalMs ?? 15_000;
     this.maxFailovers = Math.max(0, options.maxFailovers ?? 2);
     this.maxLedgerEntries = Math.max(1, options.maxLedgerEntries ?? DEFAULT_MAX_LEDGER);
+    const bodyLimit = options.maxRequestBodyBytes ?? DEFAULT_MAX_REQUEST_BODY_BYTES;
+    if (!Number.isSafeInteger(bodyLimit) || bodyLimit < 0) {
+      throw new RangeError("maxRequestBodyBytes must be a non-negative safe integer.");
+    }
+    this.maxRequestBodyBytes = bodyLimit;
   }
 
   private recordAttempt(entry: GatewayAttemptRecord): void {
@@ -509,19 +524,27 @@ export class NativeModelGateway {
       return;
     }
 
-    const bodyChunks: Buffer[] = [];
+    let rawBody: Buffer<ArrayBuffer>;
     try {
-      for await (const chunk of req) {
-        bodyChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      rawBody = await readBoundedRequestBody(req, this.maxRequestBodyBytes);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        // Local wire-byte cap breached BEFORE routing: zero upstream calls, clean 413 close.
+        writePayloadTooLargeJson(req, res, {
+          error: {
+            type: "payload_too_large",
+            message: err.message,
+            limit_bytes: err.limitBytes,
+          },
+        });
+        return;
       }
-    } catch {
-      // Client disconnected mid-upload; exit quietly without crashing server.
+      if (err instanceof ClientAbortedError) {
+        // Client disconnected mid-upload; exit quietly without crashing server.
+        return;
+      }
       return;
     }
-    if (!req.complete) {
-      return;
-    }
-    const rawBody = Buffer.concat(bodyChunks);
 
     const requestId = randomUUID();
     const hopByHop = parseHopByHopHeaders(req.headers.connection);

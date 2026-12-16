@@ -73,6 +73,7 @@ export class SteeringQueue {
 
 export type ModelErrorCategory =
   | "context_overflow"
+  | "payload_too_large"
   | "rate_limit_retryable"
   | "spend_limit_exhausted"
   | "provider_overloaded"
@@ -152,15 +153,33 @@ export function classifyModelError(input: {
     };
   }
 
-  // 3. Context overflow across major providers -> compact ONCE and retry.
-  const isOverflow =
+  // 3. HTTP/proxy payload byte ceiling (HTTP 413 / multimodal request-body overflow):
+  //    distinct from model token-window overflow. Compacting text or blindly retrying the
+  //    identical oversized payload will fail again with 413 until attachments/body are shrunk.
+  const isPayloadTooLarge =
     status === 413 ||
+    code.includes("payload_too_large") ||
+    code.includes("request_too_large") ||
+    msg.includes("payload too large") ||
+    msg.includes("request entity too large") ||
+    msg.includes("request body exceeded") ||
+    msg.includes("request_too_large");
+  if (isPayloadTooLarge) {
+    return {
+      category: "payload_too_large",
+      retryable: false,
+      triggerCompaction: false,
+      cooldownKey: false,
+    };
+  }
+
+  // 4. Context token-window overflow across major providers -> compact ONCE and retry.
+  const isOverflow =
     code.includes("context_length_exceeded") ||
     msg.includes("prompt is too long") ||
     msg.includes("maximum context length") ||
     msg.includes("exceeds the maximum number of tokens") ||
-    msg.includes("input is too long for requested model") ||
-    msg.includes("request_too_large");
+    msg.includes("input is too long for requested model");
   if (isOverflow) {
     return {
       category: "context_overflow",

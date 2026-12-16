@@ -33,7 +33,7 @@ const DELIVERED_FIELD = "delivered_command_ids";
 const MAX_JSON_DEPTH = 128;
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
-const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * Reference in-memory write-once store with defensive buffer copies and atomic synchronous CAS.
@@ -73,7 +73,8 @@ function canonicalizeStrictNumber(raw: string, label: string): string {
     throw new CallbackIntegrityError(`${label} contains a non-finite JSON number "${raw}".`);
   }
 
-  // Exact decimal decomposition: sign, digits, base-10 exponent.
+  // Exact decimal decomposition using BigInt exponent so arbitrarily small/large
+  // scientific-notation exponents never lose precision during adjustment.
   let idx = 0;
   let negative = false;
   if (raw[0] === "-") {
@@ -82,9 +83,11 @@ function canonicalizeStrictNumber(raw: string, label: string): string {
   }
   const expPos = raw.search(/[eE]/);
   const mantissaPart = expPos === -1 ? raw.slice(idx) : raw.slice(idx, expPos);
-  let exp = expPos === -1 ? 0 : Number(raw.slice(expPos + 1));
-  if (!Number.isSafeInteger(exp)) {
-    throw new CallbackIntegrityError(`${label} contains an out-of-range exponent in "${raw}".`);
+  let exp: bigint;
+  try {
+    exp = expPos === -1 ? 0n : BigInt(raw.slice(expPos + 1));
+  } catch {
+    throw new CallbackIntegrityError(`${label} contains an invalid exponent in "${raw}".`);
   }
 
   const dotPos = mantissaPart.indexOf(".");
@@ -93,7 +96,7 @@ function canonicalizeStrictNumber(raw: string, label: string): string {
     digits = mantissaPart;
   } else {
     digits = mantissaPart.slice(0, dotPos) + mantissaPart.slice(dotPos + 1);
-    exp -= mantissaPart.length - dotPos - 1;
+    exp -= BigInt(mantissaPart.length - dotPos - 1);
   }
 
   digits = digits.replace(/^0+/, "");
@@ -101,18 +104,18 @@ function canonicalizeStrictNumber(raw: string, label: string): string {
     return "0";
   }
   const trimmed = digits.replace(/0+$/, "");
-  exp += digits.length - trimmed.length;
+  exp += BigInt(digits.length - trimmed.length);
   digits = trimmed;
 
   // Reject unsafe integers (outside IEEE-754 safe precision [-2^53+1, 2^53-1]) per RFC 8259 §6
   // so large IDs are never silently rounded by JSON consumers or serializers.
-  if (exp >= 0) {
-    if (digits.length + exp > 16) {
+  if (exp >= 0n) {
+    if (BigInt(digits.length) + exp > 16n) {
       throw new CallbackIntegrityError(
         `${label} contains unsafe integer "${raw}" exceeding IEEE-754 safe precision; encode large integers as strings.`
       );
     }
-    const intVal = BigInt((negative ? "-" : "") + digits + "0".repeat(exp));
+    const intVal = BigInt((negative ? "-" : "") + digits + "0".repeat(Number(exp)));
     if (intVal < MIN_SAFE_BIGINT || intVal > MAX_SAFE_BIGINT) {
       throw new CallbackIntegrityError(
         `${label} contains unsafe integer "${raw}" exceeding IEEE-754 safe precision; encode large integers as strings.`
@@ -120,7 +123,7 @@ function canonicalizeStrictNumber(raw: string, label: string): string {
     }
   }
 
-  return `${negative ? "-" : ""}${digits}e${exp}`;
+  return `${negative ? "-" : ""}${digits}e${exp.toString()}`;
 }
 
 /**
@@ -380,11 +383,31 @@ function canonicalStrictJson(value: StrictJsonValue): string {
   }
 }
 
+function isWellFormedUtf16(str: string): boolean {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= str.length) return false;
+      const next = str.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return false;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function normalizeCommandIds(ids: readonly string[]): string[] {
   const unique = new Set<string>();
   for (const id of ids) {
     if (typeof id !== "string" || id.trim().length === 0) {
       throw new CallbackIntegrityError("Delivered command IDs must be non-empty strings.");
+    }
+    if (!isWellFormedUtf16(id)) {
+      throw new CallbackIntegrityError(
+        "Delivered command ID contains an unpaired UTF-16 surrogate."
+      );
     }
     unique.add(id);
   }
@@ -483,6 +506,8 @@ export async function freezeCallback(
       ],
     };
     const encoded = Buffer.from(serializeStrictJson(mergedAst), "utf8");
+    // Self-check round-trip: NEVER allow freezeCallback to write bytes its own reader would reject.
+    parseStrictJsonObject(encoded, "Candidate callback");
     if (maxBytes !== undefined && encoded.byteLength > maxBytes) {
       // Fail-safe fallback: publish exact base result rather than exceeding receiver payload cap.
       candidateBytes = Uint8Array.from(baseSnapshot);

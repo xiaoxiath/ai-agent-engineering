@@ -117,7 +117,7 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 
 ### 崩溃双写窗口慢动作回放：等效一次如何扛过 OOMKill
 
-与其通读整段跨进程锁与租户隔离代码，先用四步慢动作走一遍开篇的「退款已打出、本地尚未记账就断电」事故现场，看 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 的 `executeIdempotentEffect()`（`L500–L681`）如何在跨进程 Lamport Bakery 锁内把双写窗口封死：
+与其通读整段跨进程锁与租户隔离代码，先用四步慢动作走一遍开篇的「退款已打出、本地尚未记账就断电」事故现场，看 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 的 `executeIdempotentEffect()`（`L519–L704`）如何在跨进程 Lamport Bakery 锁内把双写窗口封死：
 
 | 阶段 | 发生事件 | 跨会话账本与会话检查点动作 | 安全不变量 |
 | :--- | :--- | :--- | :--- |
@@ -126,10 +126,10 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
 | **`T2` 崩溃重放** | 情况 B：外部已扣款成功，本地提交前 Pod OOMKill | 新 Pod 重载发现 `"pending"`，强制调 `reconcile()` 主动对账（未提供或超时则 Fail-Closed 停机） | 拿到远端回执则补记 `"succeeded"` 直接复用，**零重复扣款** |
 | **`T3` 原子提交** | 外部调用正常返回成功回执 | 先写入跨会话独立效应账本 `"succeeded"`，再在短会话锁内合并写入会话检查点 | 跨会话换新 `sessionId` 依然命中同一回执 |
 
-核心提交路径（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)，`L661–L678`）仅 18 行，清晰呈现跨会话账本与会话检查点的两步收口（完整锁、对账与租户隔离逻辑见同文件 `L500–L659`）：
+核心提交路径（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)，`L684–L701`）仅 18 行，清晰呈现跨会话账本与会话检查点的两步收口（完整锁、对账与租户隔离逻辑见同文件 `L519–L682`）：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L661–L678)
+// 来源: code-examples/src/runtime/durable-runner.ts (L684–L701)
     // 6. Commit `"succeeded"` receipt to cross-session effect store AND session checkpoint
     //    under a short per-session lock so concurrent keys never clobber each other!
     await store.saveEffectRecord(tenantId, idempotencyKey, {

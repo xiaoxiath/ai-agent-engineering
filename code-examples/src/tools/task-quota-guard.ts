@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ToolResult } from "../core/types.js";
 
 export interface QuotaLimits {
@@ -61,13 +62,20 @@ function isPlainToolResult(value: unknown): value is ToolResult {
   return true;
 }
 
+function hasIndeterminateMarkers(result: ToolResult): boolean {
+  return (
+    result.metadata?.outcome === "unknown" ||
+    result.metadata?.preservePendingIntent === true
+  );
+}
+
 function hasNonSuccessResultMarkers(result: ToolResult): boolean {
   const outcome = result.metadata?.outcome;
   return (
     result.isError === true ||
     result.metadata?.persistAsSucceededReceipt === false ||
+    hasIndeterminateMarkers(result) ||
     outcome === "quota_blocked" ||
-    outcome === "unknown" ||
     outcome === "unknown_bucket" ||
     outcome === "failed"
   );
@@ -79,12 +87,13 @@ function hasNonSuccessResultMarkers(result: ToolResult): boolean {
  * Concurrency & accounting invariants (single-process JS event loop):
  * 1. Atomic check + reserve with ZERO `await` between checking remaining quota and occupying both
  *    bucket and task-total counters, preventing parallel tool-call stampedes at `cap - 1`.
- * 2. Explicit failure (`kind: "failed"` or thrown error from `operation`) refunds the reservation
- *    at most once and normalizes `isError: true` + `persistAsSucceededReceipt: false`.
- * 3. Ambiguous or malformed outcomes (`kind: "unknown"` or invalid runtime return shapes) retain
- *    the reservation in `unknownHeld` (never refunded automatically) and emit
- *    `preservePendingIntent: true` so durable runners keep `"pending"` until externally reconciled
- *    (call `reconcileUnknown(bucket, "succeeded" | "failed")` once remote truth is verified).
+ * 2. Explicit failure (`kind: "failed"` without contradictory indeterminate markers, or a thrown
+ *    error from `operation`) refunds the reservation at most once and normalizes `isError: true` +
+ *    `persistAsSucceededReceipt: false`.
+ * 3. Ambiguous or malformed outcomes (`kind: "unknown"`, contradictory `failed`+`unknown` markers,
+ *    or invalid runtime return shapes) allocate a unique `reservationId`, retain the unit in
+ *    `unknownHeld`, and emit `preservePendingIntent: true` so durable runners keep `"pending"` until
+ *    reconciled once-and-only-once via `reconcileUnknown(reservationId, "succeeded" | "failed")`.
  * 4. Quota exhaustion returns an intentional soft-reject (`isError: false`,
  *    `metadata.outcome = "quota_blocked"`, `metadata.persistAsSucceededReceipt = false`) so the
  *    model switches strategy instead of entering a transient-error retry loop, while keeping
@@ -100,6 +109,8 @@ export class TaskQuotaGuard {
   private totalUnknownHeld = 0;
   private softRejectedCount = 0;
   private readonly buckets = new Map<string, MutableBucketState>();
+  /** Maps unique `reservationId -> bucket` so duplicate reconcile notifications can never release another call's slot. */
+  private readonly unknownReservations = new Map<string, string>();
 
   constructor(taskId: string, limits: QuotaLimits) {
     if (typeof taskId !== "string" || taskId.trim().length === 0) {
@@ -169,23 +180,29 @@ export class TaskQuotaGuard {
     // --- END SYNCHRONOUS RESERVATION PHASE ---
 
     let settled = false;
-    const settleOnce = (kind: "succeeded" | "failed" | "unknown") => {
-      if (settled) return;
+    const settleOnce = (kind: "succeeded" | "failed" | "unknown"): string | undefined => {
+      if (settled) return undefined;
       settled = true;
       state.inFlight -= 1;
       this.totalInFlight -= 1;
       if (kind === "succeeded") {
         state.used += 1;
         this.totalUsed += 1;
-      } else if (kind === "unknown") {
+        return undefined;
+      }
+      if (kind === "unknown") {
         state.unknownHeld += 1;
         this.totalUnknownHeld += 1;
+        const reservationId = randomUUID();
+        this.unknownReservations.set(reservationId, bucket);
+        return reservationId;
       }
       // "failed": reservation released back to pool once.
+      return undefined;
     };
 
     // Isolate operation throws from post-return validation so malformed return values
-    // NEVER accidentally refund quota.
+    // NEVER accidentally refund quota or leak `inFlight`.
     let rawOutcome: unknown;
     try {
       rawOutcome = await operation();
@@ -195,7 +212,7 @@ export class TaskQuotaGuard {
     }
 
     const failClosedMalformed = (detail: string): ToolResult => {
-      settleOnce("unknown");
+      const reservationId = settleOnce("unknown");
       return {
         output: `[QUOTA_INVALID_OUTCOME] ${detail}; quota held pending reconciliation.`,
         isError: true,
@@ -205,6 +222,7 @@ export class TaskQuotaGuard {
           retryable: false,
           persistAsSucceededReceipt: false,
           preservePendingIntent: true,
+          reservationId,
           taskId: this.taskId,
           bucket,
         },
@@ -220,7 +238,12 @@ export class TaskQuotaGuard {
       candidate.kind !== "failed" &&
       candidate.kind !== "unknown"
     ) {
-      return failClosedMalformed(`Operation returned unrecognized outcome kind "${String(candidate.kind)}"`);
+      // Never call `String(candidate.kind)` on arbitrary objects (`{ toString: 1 }` throws!).
+      const safeKindDesc =
+        typeof candidate.kind === "string"
+          ? JSON.stringify(candidate.kind)
+          : `type ${typeof candidate.kind}`;
+      return failClosedMalformed(`Operation returned unrecognized outcome kind (${safeKindDesc})`);
     }
     if (!isPlainToolResult(candidate.result)) {
       return failClosedMalformed("Operation returned malformed ToolResult (missing string output)");
@@ -238,6 +261,12 @@ export class TaskQuotaGuard {
     }
 
     if (candidate.kind === "failed") {
+      // Contradictory failed + indeterminate markers MUST hold reservation and preserve `"pending"`.
+      if (hasIndeterminateMarkers(res)) {
+        return failClosedMalformed(
+          "Contradictory outcome: kind='failed' carried unknown or preservePendingIntent markers"
+        );
+      }
       settleOnce("failed");
       return {
         ...res,
@@ -252,8 +281,9 @@ export class TaskQuotaGuard {
       };
     }
 
-    // `kind === "unknown"`: hold quota reservation AND signal durable runners to preserve `"pending"`.
-    settleOnce("unknown");
+    // `kind === "unknown"`: hold quota reservation under a unique `reservationId` AND signal
+    // durable runners to preserve `"pending"`.
+    const reservationId = settleOnce("unknown");
     return {
       ...res,
       isError: true,
@@ -263,6 +293,7 @@ export class TaskQuotaGuard {
         retryable: false,
         persistAsSucceededReceipt: false,
         preservePendingIntent: true,
+        reservationId,
         taskId: this.taskId,
         bucket,
       },
@@ -270,14 +301,24 @@ export class TaskQuotaGuard {
   }
 
   /**
-   * Resolves one previously held `"unknown"` reservation after external reconciliation confirms
-   * whether the remote provider succeeded or never executed. Returns `false` if no held unit exists.
+   * Resolves ONE specific held `"unknown"` reservation identified by its unique `reservationId`
+   * after external reconciliation confirms whether the remote provider succeeded or never executed.
+   * Idempotent: duplicate notifications for the same `reservationId` return `false` and never
+   * touch any other held reservation in the same bucket.
    */
-  reconcileUnknown(bucket: string, finalOutcome: "succeeded" | "failed"): boolean {
+  reconcileUnknown(reservationId: string, finalOutcome: "succeeded" | "failed"): boolean {
+    if (typeof reservationId !== "string" || reservationId.trim().length === 0) {
+      return false;
+    }
+    const bucket = this.unknownReservations.get(reservationId);
+    if (!bucket) {
+      return false;
+    }
     const state = this.buckets.get(bucket);
     if (!state || state.unknownHeld <= 0 || this.totalUnknownHeld <= 0) {
       return false;
     }
+    this.unknownReservations.delete(reservationId);
     state.unknownHeld -= 1;
     this.totalUnknownHeld -= 1;
     if (finalOutcome === "succeeded") {

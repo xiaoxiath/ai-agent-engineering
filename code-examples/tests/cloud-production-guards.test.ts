@@ -767,20 +767,58 @@ test("Ch04/Ch08: CR regression — recovery never persists quota soft-reject, un
     );
     assert.equal(providerCalls, 1);
 
-    // Reconciling the held unknown quota slot updates accounting cleanly (Claude P2-4).
-    assert.equal(guard2.reconcileUnknown("image", "failed"), true);
+    // Reconciling the held unknown quota slot by unique reservationId updates accounting cleanly once-and-only-once.
+    const firstReservationId = String(firstUnknown.result.metadata?.reservationId ?? "");
+    assert.ok(firstReservationId.length > 0);
+    assert.equal(guard2.reconcileUnknown(firstReservationId, "failed"), true);
     assert.equal(guard2.snapshot().totalUnknownHeld, 0);
     assert.equal(guard2.snapshot().totalRemaining, 2);
-    assert.equal(guard2.reconcileUnknown("image", "failed"), false);
+    assert.equal(guard2.reconcileUnknown(firstReservationId, "failed"), false);
 
-    // 3. P1-3: Malformed / contradictory outcomes NEVER refund quota and NEVER produce succeeded receipts.
-    const guard3 = new TaskQuotaGuard("task-p1-3", { total: 5, buckets: { image: 5 } });
+    // P1-2 (round 2): Duplicate failure notification for A MUST NOT release B's held unknown slot!
+    const guardDup = new TaskQuotaGuard("task-dup-reconcile", { total: 2, buckets: { image: 2 } });
+    const unkA = await guardDup.execute("image", async () => ({
+      kind: "unknown",
+      result: { output: "A timed out" },
+    }));
+    const unkB = await guardDup.execute("image", async () => ({
+      kind: "unknown",
+      result: { output: "B timed out" },
+    }));
+    const idA = String(unkA.metadata?.reservationId ?? "");
+    const idB = String(unkB.metadata?.reservationId ?? "");
+    assert.notEqual(idA, idB);
+    assert.equal(guardDup.reconcileUnknown(idA, "failed"), true);
+    // Duplicate notification for A returns false and leaves B held!
+    assert.equal(guardDup.reconcileUnknown(idA, "failed"), false);
+    assert.equal(guardDup.snapshot().totalUnknownHeld, 1);
+    assert.equal(guardDup.snapshot().totalRemaining, 1);
+    // Only 1 more call (C) may run; D is soft-blocked (so total real provider calls <= 2).
+    const callC = await guardDup.execute("image", async () => ({
+      kind: "succeeded",
+      result: { output: "C-ok" },
+    }));
+    assert.equal(callC.output, "C-ok");
+    const callD = await guardDup.execute("image", async () => {
+      throw new Error("D must be blocked while B is still held");
+    });
+    assert.equal(callD.metadata?.outcome, "quota_blocked");
+    // B finally reconciles cleanly!
+    assert.equal(guardDup.reconcileUnknown(idB, "succeeded"), true);
+    assert.equal(guardDup.snapshot().totalUnknownHeld, 0);
+    assert.equal(guardDup.snapshot().totalUsed, 2);
+
+    // 3. P1-3 & round-2 P1-1/P2-3: Malformed / contradictory outcomes (including failed+unknown and `{ toString: 1 }`)
+    //    NEVER refund quota, NEVER leak `inFlight`, and NEVER clear `"pending"` or write `"succeeded"`.
+    const guard3 = new TaskQuotaGuard("task-p1-3", { total: 7, buckets: { image: 7 } });
     const badReturns: unknown[] = [
       null,
       undefined,
       { kind: "oops", result: { output: "?" } },
+      { kind: { toString: 1 }, result: { output: "unstringifiable kind" } },
       { kind: "succeeded", result: {} },
       { kind: "succeeded", result: { output: "contradiction", isError: true } },
+      { kind: "failed", result: { output: "uncertain", metadata: { outcome: "unknown" } } },
     ];
     for (let i = 0; i < badReturns.length; i++) {
       const cpBad = makeCp(`sess-bad-${i}`);
@@ -794,9 +832,51 @@ test("Ch04/Ch08: CR regression — recovery never persists quota soft-reject, un
       );
       assert.equal(res.result.isError, true);
       assert.equal(res.result.metadata?.preservePendingIntent, true);
+      // Confirm `"pending"` stayed on disk so retrying without reconcile MUST fail closed!
+      await assert.rejects(
+        executeIdempotentEffect(
+          store,
+          res.checkpoint,
+          `idem-bad-${i}`,
+          async () => {
+            throw new Error("must not re-execute");
+          },
+          { tenantId: "tenant-a" }
+        ),
+        /unresolved "pending" intent/
+      );
     }
+    assert.equal(guard3.snapshot().totalInFlight, 0);
     assert.equal(guard3.snapshot().totalUnknownHeld, badReturns.length);
     assert.equal(guard3.snapshot().totalRemaining, 0);
+
+    // Round-2 P2-1: Malformed runtime receipts in reconcile() (`isError: "true"`) and direct effectFn (`{}`) keep `"pending"`.
+    const cpMalformed = makeCp("sess-malformed-receipt");
+    await store.save(cpMalformed);
+    const emptyOut = await executeIdempotentEffect(
+      store,
+      cpMalformed,
+      "idem-empty-obj",
+      async () => ({} as unknown as { output: string }),
+      { tenantId: "tenant-a" }
+    );
+    assert.equal(emptyOut.replayed, false);
+    await assert.rejects(
+      executeIdempotentEffect(
+        store,
+        emptyOut.checkpoint,
+        "idem-empty-obj",
+        async () => {
+          throw new Error("must not re-execute after malformed {}");
+        },
+        {
+          tenantId: "tenant-a",
+          reconcile: async () =>
+            ({ output: "declined", isError: "true" } as unknown as { output: string; isError: boolean }),
+        }
+      ),
+      /Reconciliation failed/
+    );
 
     // `{ kind: "failed", result: { output: "declined" } }` (omitting isError) refunds quota AND does NOT write succeeded!
     const guard4 = new TaskQuotaGuard("task-p1-4", { total: 1, buckets: { image: 1 } });
@@ -898,9 +978,25 @@ test("Ch08: CR regression — ImmutableCallbackFreeze defeats post-await buffer/
     CallbackIntegrityError
   );
 
-  // P1-5d: Invalid UTF-8 byte 0xff inside JSON string rejected!
+  // P1-5d: Invalid UTF-8 byte 0xff and leading UTF-8 BOM rejected!
   const badUtf8 = Buffer.concat([Buffer.from('{"s":"', "utf8"), Buffer.from([0xff]), Buffer.from('"}', "utf8")]);
   await assert.rejects(freezeCallback(inner, "k-utf8", badUtf8), CallbackIntegrityError);
+  const bomJson = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"a":1}', "utf8")]);
+  await assert.rejects(freezeCallback(inner, "k-bom", bomJson), CallbackIntegrityError);
+
+  // Round-2 P1-3: Unpaired UTF-16 surrogate in deliveredCommandIds MUST fail BEFORE writing!
+  await assert.rejects(
+    freezeCallback(inner, "k-lone-surrogate", Buffer.from("{}", "utf8"), ["\uD800"]),
+    CallbackIntegrityError
+  );
+  assert.equal(await inner.get("k-lone-surrogate"), undefined, "Rejected candidate must never be persisted");
+
+  // Round-2 P2-2: Extreme scientific exponents compare losslessly via BigInt exponent!
+  await inner.putIfAbsent("k-extreme-exp", Buffer.from('{"v":0.1e-9007199254740991}', "utf8"));
+  await assert.rejects(
+    freezeCallback(inner, "k-extreme-exp", Buffer.from('{"v":0.01e-9007199254740991}', "utf8")),
+    CallbackIntegrityError
+  );
 });
 
 test("Ch02/Ch12/Ch13: CR regression — HTTP 413 precedence, raw non-UTF-8 upstream error passthrough, and MCP maxBodyBytes validation", async () => {

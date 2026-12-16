@@ -464,8 +464,24 @@ export interface ExecuteIdempotentEffectOptions {
   readonly reconcile?: () => Promise<ToolResult | null>;
 }
 
-function isValidSucceededReceipt(result: ToolResult | undefined): boolean {
-  if (!result || typeof result.output !== "string") return false;
+function isWellFormedToolResult(value: unknown): value is ToolResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.output !== "string") return false;
+  if (candidate.isError !== undefined && typeof candidate.isError !== "boolean") return false;
+  if (
+    candidate.metadata !== undefined &&
+    (candidate.metadata === null ||
+      typeof candidate.metadata !== "object" ||
+      Array.isArray(candidate.metadata))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isValidSucceededReceipt(result: unknown): boolean {
+  if (!isWellFormedToolResult(result)) return false;
   if (result.isError === true) return false;
   const meta = result.metadata;
   if (!meta) return true;
@@ -484,7 +500,10 @@ function isValidSucceededReceipt(result: ToolResult | undefined): boolean {
   return true;
 }
 
-function shouldPreservePendingIntent(result: ToolResult): boolean {
+function shouldPreservePendingIntent(result: unknown): boolean {
+  // Malformed runtime results (e.g., `{}`, non-boolean `isError`, invalid `metadata`)
+  // cannot prove non-execution -> fail-closed by keeping `"pending"` intact!
+  if (!isWellFormedToolResult(result)) return true;
   return (
     result.metadata?.preservePendingIntent === true ||
     result.metadata?.outcome === "unknown"
@@ -551,8 +570,12 @@ export async function executeIdempotentEffect(
       if (remoteReceipt !== null) {
         if (!isValidSucceededReceipt(remoteReceipt)) {
           // Reconciliation failed, soft-rejected, or indeterminate -> keep `"pending"` intact and NEVER re-execute!
+          const detail =
+            remoteReceipt && typeof remoteReceipt === "object" && typeof (remoteReceipt as { output?: unknown }).output === "string"
+              ? (remoteReceipt as { output: string }).output
+              : "malformed receipt";
           throw new Error(
-            `Reconciliation failed (no valid succeeded receipt) for pending idempotent effect "${idempotencyKey}": ${remoteReceipt.output}; keeping "pending" and refusing to re-execute.`
+            `Reconciliation failed (no valid succeeded receipt) for pending idempotent effect "${idempotencyKey}": ${detail}; keeping "pending" and refusing to re-execute.`
           );
         }
         await store.saveEffectRecord(tenantId, idempotencyKey, {

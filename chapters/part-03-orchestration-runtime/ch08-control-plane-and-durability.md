@@ -115,47 +115,21 @@ $$P(\text{连续 } n \text{ 步全成功}) = p^n$$
   }
 ```
 
-第二段是 `executeIdempotentEffect()`（L473–L642）在规范无歧义键 `JSON.stringify([tenantId, idempotencyKey])` 的 Lamport Bakery 跨进程锁内执行的核心写入路径（L586–L640）——先写前持久化 `"pending"` 意图，把瞬时失败（`isError: true`）与已成功回执彻底劈开，再在独立的短会话锁内安全合并检查点，并在所有返回分支严格隔离租户状态（同时保留同租户未落盘历史回执）：
+### 崩溃双写窗口慢动作回放：等效一次如何扛过 OOMKill
+
+与其通读整段跨进程锁与租户隔离代码，先用四步慢动作走一遍开篇的「退款已打出、本地尚未记账就断电」事故现场，看 [durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts) 的 `executeIdempotentEffect()`（`L473–L642`）如何在跨进程 Lamport Bakery 锁内把双写窗口封死：
+
+| 阶段 | 发生事件 | 跨会话账本与会话检查点动作 | 安全不变量 |
+| :--- | :--- | :--- | :--- |
+| **`T0` 执行前** | 准备调用支付网关退款 `$180` | 先按无歧义键 `JSON.stringify([tenantId, idempotencyKey])` 写前落盘 `"pending"` 意图 | 断电后留有明确“状态未知”痕迹，绝不静默重跑 |
+| **`T1` 双分支结果** | 情况 A：工具显式返回业务错误（`isError: true`） | 删除 `"pending"` 意图，在全分支隔离异租户污染的前提下保留同租户历史检查点 | 可重试错误绝不毒化幂等账本 |
+| **`T2` 崩溃重放** | 情况 B：外部已扣款成功，本地提交前 Pod OOMKill | 新 Pod 重载发现 `"pending"`，强制调 `reconcile()` 主动对账（未提供或超时则 Fail-Closed 停机） | 拿到远端回执则补记 `"succeeded"` 直接复用，**零重复扣款** |
+| **`T3` 原子提交** | 外部调用正常返回成功回执 | 先写入跨会话独立效应账本 `"succeeded"`，再在短会话锁内合并写入会话检查点 | 跨会话换新 `sessionId` 依然命中同一回执 |
+
+核心提交路径（[durable-runner.ts](../../code-examples/src/runtime/durable-runner.ts)，`L623–L640`）仅 18 行，清晰呈现跨会话账本与会话检查点的两步收口（完整锁、对账与租户隔离逻辑见同文件 `L473–L621`）：
 
 ```ts
-// 来源: code-examples/src/runtime/durable-runner.ts (L586–L640)
-    // 4. Persist write-ahead `"pending"` intent BEFORE invoking the external effect.
-    //    If `effectFn()` throws (e.g., crash or unknown network outcome), `"pending"` stays
-    //    on disk so recovery must reconcile before retrying.
-    await store.saveEffectRecord(tenantId, idempotencyKey, {
-      tenantId,
-      idempotencyKey,
-      sessionId: initialCp.sessionId,
-      status: "pending",
-      updatedAt: new Date().toISOString(),
-    });
-
-    const freshResult = await effectFn();
-
-    // 5. Structured tool-reported failure (`isError: true`): clear `"pending"` intent and
-    //    preserve same-tenant history without leaking any foreign-tenant checkpoint state!
-    if (freshResult.isError) {
-      await store.deleteEffectRecord(tenantId, idempotencyKey);
-      const latest = await store.load(fallbackCheckpoint.sessionId);
-      const latestTainted =
-        latest !== null &&
-        (await store.isCheckpointTaintedByForeignTenant(latest, tenantId, idempotencyKey));
-      if (latest !== null && !latestTainted) {
-        return { result: freshResult, replayed: false, checkpoint: latest };
-      }
-      const fallbackTainted =
-        (latestTainted && fallbackCheckpoint.tenantId === undefined) ||
-        (await store.isCheckpointTaintedByForeignTenant(
-          fallbackCheckpoint,
-          tenantId,
-          idempotencyKey
-        ));
-      const safeCheckpoint = buildIsolatedTenantCheckpoint(fallbackCheckpoint, tenantId, {
-        fallbackTainted,
-      });
-      return { result: freshResult, replayed: false, checkpoint: safeCheckpoint };
-    }
-
+// 来源: code-examples/src/runtime/durable-runner.ts (L623–L640)
     // 6. Commit `"succeeded"` receipt to cross-session effect store AND session checkpoint
     //    under a short per-session lock so concurrent keys never clobber each other!
     await store.saveEffectRecord(tenantId, idempotencyKey, {

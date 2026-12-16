@@ -45,7 +45,7 @@
 
 | 读者角色 | 推荐阅读顺序 | 必跑的配套实验 |
 |---|---|---|
-| **首次落地 Agent 的后端 / 全栈工程师** | 第 1 → 2 → 3 → 4 → 6 → 10 → 14 章 | `npm run demo:minimal` + `npm test` + `npm run demo:coding`（先跑约 45 行极简核心循环，再进完整闭环） |
+| **首次落地 Agent 的后端 / 全栈工程师** | 第 1 → 2 → 3 → 4 → 6 → 10 → 14 章 | `npm run demo:minimal` + `npm test` + `npm run demo:coding`（先跑 44 行核心极简循环，再进完整闭环） |
 | **准备把 Agent 推上生产环境的架构师** | 第 3（KV Cache）→ 6（沙箱）→ 8（持久执行）→ 9（安全）→ 10–12（评测、成本、模型网关与上云）→ [附录 C](appendix/appendix-c-production-checklist.md) | `npm run demo:enterprise` + `NativeModelGateway` 测试 + 查阅 `code-examples/infra/schema.sql` |
 | **平台与开放协议集成团队** | 第 4（ACI / PTC / Skills）→ 7（多 Agent 与 Worktree）→ 8（控制面）→ 12（模型网关与上云）→ 13（MCP / A2A / ACP / AG-UI / A2UI） | `npm run demo:mcp-lab` + `npm run mcp:server`（真实本地 HTTP MCP 服务端实测） |
 | **想用极简方式搭建个人工程助理的实践者** | 本序言 → 第 3 章 → 第 5 章 → 第 9 章 → 第 11 章 | 直接复制 [code-examples/templates/local-first-assistant/](code-examples/templates/local-first-assistant/AGENTS.md) 模板，15 分钟在本机跑通 |
@@ -55,7 +55,7 @@
 ## 致谢与约定
 
 - **本书聚焦与非覆盖边界**：本书刻意聚焦**文本、软件工程、浏览器操作与企业业务流程 Agent** 的 Harness 与控制面工程；暂不展开端到端实时音视频/WebRTC 语音打断（Barge-in）、具身机器人控制以及底层预训练与强化学习微调（SFT / RLHF / RFT）算法训练细节（模型蒸馏与小模型路由仅在成本拐点处讨论架构边界）。把范围画清楚，才能把生产级工程不变量讲深讲透。
-- **案例与出处约定**：书中各章开篇的“踩坑现场”仍保留为浓缩自典型故障模式的**教学合成场景**，方便快速建立直觉；而穿插在各章中的 **「一线手记」** 均来自我 2026 年的真实工程实测、开源源码精读与团队实战经验总结（实测与经验均已显式区分并做彻底脱敏）；所有论文结论、协议版本与开源机制均挂载到 [附录 B](appendix/appendix-b-references.md) 的一手公开出处。
+- **案例与出处约定**：书中各章开篇的“故障现场”仍保留为浓缩自典型失效模式的**教学合成场景**，方便快速建立直觉；而穿插在各章中的 **「一线手记」** 均来自我 2026 年的真实工程实测、开源源码精读与团队实战经验总结（实测与经验均已显式区分并做彻底脱敏）；所有论文结论、协议版本与开源机制均挂载到 [附录 B](appendix/appendix-b-references.md) 的一手公开出处。
 
 工具和模型每半年就会洗一次牌，希望这本书留在你手里的，不是某个很快过时的 SDK 写法，而是一套**换了模型、换了框架依然稳稳立得住的工程判断力**。
 

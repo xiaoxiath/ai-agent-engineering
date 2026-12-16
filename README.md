@@ -6,7 +6,7 @@
 [![Online Book](https://img.shields.io/badge/Read_Online-GitHub_Pages-2563eb.svg)](https://xiaoxiath.github.io/ai-agent-engineering/)
 [![Interactive Labs](https://img.shields.io/badge/Interactive_Labs-3_Browser_Sims-0f766e.svg)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)
 [![English Preview](https://img.shields.io/badge/English-Preview_Edition-4f46e5.svg)](https://xiaoxiath.github.io/ai-agent-engineering/en/)
-[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.0)
+[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.2)
 [![Book License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 
@@ -48,7 +48,7 @@ npm run demo:interaction  # 第 14 章多端并发审批、浏览器接管 epoch
 
 - **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 15 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI 与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 沙箱、只读 Subagent 与 Git Worktree、事件溯源与跨会话幂等账本、OWASP Agentic Top 10 与致命三要素阻断、模型网关（含中小团队自托管代理取舍与合规边界）与 Agent 上云、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及**第 14 章《Agent 交互工程》**（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、6 类 Agent 交互方案与并发状态机）。
 - **46 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
-- **一手出处与可复验代码**：正文 32 段核心接口与契约摘录由 CI 逐字节核对源码与行号；146 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
+- **一手出处与可复验代码**：正文 30 段精炼核心接口与守卫摘录由 CI 逐字节核对源码与行号；146 篇一手论文、协议规范与源码链接统一归档于[附录 B](appendix/appendix-b-references.md)；生态快照与多模型评审闭环收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
 - **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **69 项自动化测试**、**12 项可复用于自有 Harness 的合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
@@ -92,7 +92,7 @@ OPENAI_API_KEY="sk-..." npm run demo:live  # 可选：接入真实 OpenAI 兼容
 
 # 在仓库根目录校验全书、构建静态阅读站或导出离线电子书
 cd ..
-node scripts/verify-book.mjs   # 校验 32 段源码摘录、链接、行号、46 张 SVG 与 146 篇出处
+node scripts/verify-book.mjs   # 校验 30 段源码摘录、链接、行号、46 张 SVG 与 146 篇出处
 node scripts/build-site.mjs    # 导出多页在线阅读站（含 /labs/ 与 /en/）到 site-dist/
 node scripts/build-book.mjs    # 导出单文件离线 HTML 与带目录书签的纯矢量 PDF 到 dist/
 ```

@@ -3,7 +3,7 @@
  * Zero-dependency publication QA verifier for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Enforces eight invariants in both local development and GitHub Actions CI:
- * 1. Exactly 32 verbatim TypeScript excerpts (`// ... (Lxx–Lyy)`) match source files byte-for-byte.
+ * 1. Exactly 30 verbatim TypeScript excerpts (`// ... (Lxx–Lyy)`) match source files byte-for-byte.
  * 2. Every relative Markdown link and image link resolves to an existing file on disk.
  * 3. Every inline prose line-range reference (`[file.ts](...) Lxx–Lyy`) stays within file bounds.
  * 4. All 46 bespoke SVG diagrams pass strict XML tag-stack well-formedness & >=10px legibility checks.
@@ -26,7 +26,7 @@ import {
 } from "./book-core.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXPECTED_EXCERPT_COUNT = 32;
+const EXPECTED_EXCERPT_COUNT = 30;
 
 function walkFiles(dir, predicate, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -204,7 +204,7 @@ for (const mdPath of docFiles) {
   }
 }
 
-// 4. SVG diagram strict XML well-formedness & legibility floor (all 45 bespoke SVGs)
+// 4. SVG diagram strict XML well-formedness & legibility floor (all 46 bespoke SVGs)
 const svgDir = path.join(ROOT, "assets/diagrams");
 const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
 if (svgFiles.length !== 46) {

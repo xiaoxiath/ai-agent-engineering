@@ -95,6 +95,21 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 
 这套开源双层对照恰恰把本节的中心意思钉实了：**Harness 把单会话循环与扩展缝隙做得越薄越正交，上层 Control Plane 接管多会话治理、并发隔离与审批弹窗的成本就越低。**
 
+### 六大生产级 Agent 类型与对应关键架构总览
+
+明确三层解耦之后，工程师在立项时最常遇到的实际问题是：**不同业务类型的 Agent，瓶颈完全不同，三层架构的投入重心到底怎么分配？** 下表按**核心任务形态**划分工业界最常见的六类生产级 Agent（与第 14 章按「人机交互表面」划分的六类交互形态正交互补），一眼指明每一类该重投哪里、哪些防线不可妥协、哪些组件可以放心省掉：
+
+| Agent 类型 | 典型代表 | 关键架构重心（投入最高回报区） | 不可妥协的工程防线 | 可省掉的过度设计 | 深潜章节 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. 软件工程 / Coding Agent** | Claude Code、Codex、Pi、Devin | 强反馈回路（单测 / 类型 / 编译 Sensors）+ 极薄主循环 + Worktree / Checkpoint 可逆性 + 高 KV Cache 命中率 | 受限沙箱/OS 隔离、循环外独立测试验真、禁止篡改测试断言 | 复杂向量 RAG（文件系统 + `grep` 更精准）、多角色扮演投票 | 第 2、3、4、6、7、15 章 |
+| **2. 深度研究 / 知识检索 Agent** | Deep Research、企业知识库助手 | 主编排 + **只读并行 Subagent** 扇出汇总 + Contextual Hybrid Retrieval（BM25 + 向量 + RRF）+ 来源溯源 | 文档级 ACL 前置预过滤、引用与原文核验、高昂扇出 Token 预算封顶（防 15× 膨胀） | 写工作区隔离（Worktree）、跨会话写库幂等账本 | 第 3、5、7、10、11 章 |
+| **3. 企业交易 / 业务流程 Agent** | 售后退款、财务审核、ERP 工单 | **持久执行 Control Plane**（事件溯源 + 跨会话幂等账本 + `reconcile()` 对账）+ 强绑定 HITL 审批 | 致命三要素外泄阻断、参数哈希与业务状态哈希绑定、多轮一致性 `pass^k` 门禁 | 通用代码执行沙箱、流式交互终端 PTY | 第 8、9、10、14、16 章 |
+| **4. 浏览器 / 桌面操作型 Agent** | Operator、Playwright CLI/MCP、RPA 升级 | 无障碍树快照 / CLI 落盘快照（或 WebMCP）+ 共享页面 `epoch`/`draining` 共驾状态机 | 独立登录态沙箱、Egress 域名白名单、验证码/支付交还人类接管、防间接 Prompt 注入 | 每步全量传高清截图（优先语义树与元素引用） | 第 4、6、9、14、16 章 |
+| **5. 后台异步运维 / SRE 巡检 Agent** | 告警自愈、CI 失败提 PR、定时巡检 | 事件驱动 / 异常静默哨兵 + 云端三层快照与回合末检查点（用完即毁 VM）+ Draft PR 交付 | 单调 `lease_epoch` 防僵尸 Worker 双写、静默不刷屏门控、绝对止损预算上限 | 高频常驻轮询心跳（空耗额度）、全天候挂机 VM | 第 8、11、12、14 章 |
+| **6. 个人本地优先助理** | 本地多会话工作台、个人知识与日程助理 | Text-First Markdown 记忆 + 单机轻量模型代理（预算封顶/PII 脱敏）+ 按在场度分层审批 | 杜绝「低权限前端 + 全权限后端 + 无边界遥控」混淆代理人结构、外部消息只读隔离 | K8s 多副本集群、Temporal 分布式编排集群 | 序言、第 5、6、9、12、14 章 |
+
+真实生产中最常见的架构误配，就是拿「研究型 Agent 的宽向量记忆」去硬做「Coding Agent」，或者拿「编码型 Agent 的自由 Bash 循环」去直接操作「财务退款接口」——先按上表锚定自身类型与重心，再按对应章节逐块装配，能省下大量返工成本。
+
 ---
 
 ## 1.4 Bitter Lesson 与「薄 Harness」哲学
@@ -191,7 +206,7 @@ export interface Message {
 
 - **`TokenUsage` 统一了跨厂商输入口径并拆分缓存字段**：契约明确规定 `inputTokens` 采用**归一化总输入口径**（`uncached + cacheRead + cacheWrite`，与 OpenAI `prompt_tokens` 及 OpenTelemetry GenAI 语义一致）；而 Anthropic 原始响应中的 `input_tokens` 不含缓存读写，因此必须在适配器层（第 11 章的 `normalizeAnthropicUsage()`）显式求和归一化。同时拆分出 `cacheReadTokens` 与 `cacheWriteTokens`，才能精确核算多轮执行中的缓存经济账——以 Anthropic 官方 Prompt Caching 计费规则为例，缓存命中读取（Cache Read）仅为基准输入价的 **0.1×**（节省 90%），而 5 分钟 TTL 写入为 1.25×、1 小时 TTL 写入为 2× [19]。
 - **`ToolCall.rawArgumentsError` 与 `Message.offloadedPath` 为容错与压缩留出通道**：当模型在线上吐出残缺 JSON 参数时，适配器不必当场崩盘，而是通过 `rawArgumentsError` 交由第 2 章主循环转成可恢复错误喂回模型；当大体积工具输出被卸载落盘后，`ToolResult.offloadedPath` 与 `Message.offloadedPath` 衔接，在第 3 章 Tier-1 压缩中保留磁盘指针，确保模型仍可按需回读原文。
-- **`Message.provenance` 配合单调污点继承守住安全底线**：用户输入（`trusted_user`）与不可信外部内容（`untrusted_external`）在类型层面就被严格区分。但必须明确边界：**仅有 `provenance` 字段本身并不足以阻断「致命三要素」外泄**——它必须同时配合（1）对所有不可信外部输出实施**默认闭环（fail-closed）标记**，以及（2）在上下文压缩与摘要生成时通过 `taintedPrivateData` 与 `compactedToolNames` 做**单调污点继承（monotonic taint carry-over）**，防止一轮摘要把私有数据或外部污点「洗白」（第 3 章与第 9 章完整实现）。
+- **`Message.provenance` 配合单调污点继承守住安全底线**：用户输入（`trusted_user`）与不可信外部内容（`untrusted_external`）在类型层面就被严格区分。但必须明确边界：**仅有 `provenance` 字段本身并不足以阻断「致命三要素」外泄**——它必须同时配合（1）对所有不可信外部输出实施**默认拒绝（fail-closed）标记**，以及（2）在上下文压缩与摘要生成时通过 `taintedPrivateData` 与 `compactedToolNames` 做**单调污点继承（monotonic taint carry-over）**，防止一轮摘要把私有数据或外部污点「洗白」（第 3 章与第 9 章完整实现）。
 
 再看把三层边界彻底立住的两段核心契约——单方法模型供应商接口 `ModelProvider` 与九态显式终态 `StopReason`：
 

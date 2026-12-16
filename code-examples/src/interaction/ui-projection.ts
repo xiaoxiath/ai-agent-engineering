@@ -30,6 +30,37 @@ function assertFiniteTimestamp(value: number, name: string): void {
   }
 }
 
+function assertNonNegativeSafeInt(value: number, name: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`${name} must be a non-negative safe integer`);
+  }
+}
+
+function assertFiniteJsonNumbers(value: unknown, path = "arguments", seen = new WeakSet<object>()): void {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`${path} must not contain non-finite number (${String(value)})`);
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if (seen.has(value)) {
+    throw new RangeError(`${path} must not contain circular references`);
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertFiniteJsonNumbers(value[i], `${path}[${i}]`, seen);
+    }
+  } else {
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      assertFiniteJsonNumbers(obj[key], `${path}.${key}`, seen);
+    }
+  }
+  seen.delete(value);
+}
+
 function compareCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -104,14 +135,23 @@ function normalizeEntry(raw: TimelineEntry): TimelineEntry {
     status = "ok";
   }
 
-  const validRawBytes =
-    raw.rawBytes !== undefined && Number.isInteger(raw.rawBytes) && raw.rawBytes >= 0
+  if (raw.updateSeq !== undefined) {
+    assertNonNegativeSafeInt(raw.updateSeq, `entry(${raw.id}).updateSeq`);
+  }
+
+  let validRawBytes =
+    raw.rawBytes !== undefined && Number.isSafeInteger(raw.rawBytes) && raw.rawBytes >= 0
       ? raw.rawBytes
       : undefined;
-  const validShownBytes =
-    raw.shownBytes !== undefined && Number.isInteger(raw.shownBytes) && raw.shownBytes >= 0
+  let validShownBytes =
+    raw.shownBytes !== undefined && Number.isSafeInteger(raw.shownBytes) && raw.shownBytes >= 0
       ? raw.shownBytes
       : undefined;
+  // Contradictory truncation telemetry (shownBytes > rawBytes) degrades honestly to unknown size.
+  if (validRawBytes !== undefined && validShownBytes !== undefined && validShownBytes > validRawBytes) {
+    validRawBytes = undefined;
+    validShownBytes = undefined;
+  }
 
   const normalized: Record<string, unknown> = { ...raw, kind };
   if (status !== undefined) normalized["status"] = status;
@@ -156,17 +196,19 @@ export function mergeStreamingEntry(
   if (cur.kind === "tool_error" && next.kind === "tool_ok") {
     return cur;
   }
-  if (
-    cur.updateSeq !== undefined &&
-    next.updateSeq !== undefined &&
-    next.updateSeq < cur.updateSeq
-  ) {
-    return cur;
+  if (cur.updateSeq !== undefined) {
+    // Reject unsequenced fallback or stale lower sequence once sequenced updates have begun.
+    if (next.updateSeq === undefined || next.updateSeq < cur.updateSeq) {
+      return cur;
+    }
+    // Same-sequence replay must never mutate already-terminal facts.
+    if (isTerminalEntry(cur) && next.updateSeq === cur.updateSeq) {
+      return cur;
+    }
   }
   if (
     isTerminalEntry(cur) &&
-    next.kind !== cur.kind &&
-    (next.updateSeq === undefined || (cur.updateSeq !== undefined && next.updateSeq <= cur.updateSeq))
+    (next.updateSeq === undefined || cur.updateSeq === undefined || next.updateSeq <= cur.updateSeq)
   ) {
     return cur;
   }
@@ -175,6 +217,10 @@ export function mergeStreamingEntry(
     if (value !== undefined) {
       merged[key] = value;
     }
+  }
+  // Fail-closed: a runtime-level error can NEVER downgrade into `tool_recovered`.
+  if (cur.errorScope === "runtime") {
+    merged["errorScope"] = "runtime";
   }
   return normalizeEntry(merged as unknown as TimelineEntry);
 }
@@ -226,7 +272,10 @@ function buildTruncationNotice(entry: TimelineEntry): string | undefined {
 function isL0AlwaysVisibleEntry(entry: TimelineEntry): boolean {
   if (entry.kind === "tool_running") return true;
   if (entry.kind === "request" && entry.pending !== false) return true;
-  if (entry.kind === "tool_error" && entry.errorScope !== "tool_recovered") return true;
+  if (entry.errorScope === "runtime") return true;
+  if ((entry.kind === "tool_error" || entry.status === "error") && entry.errorScope !== "tool_recovered") {
+    return true;
+  }
   return false;
 }
 
@@ -399,6 +448,7 @@ export function projectApprovalCard(
 ): ApprovalCardView {
   assertFiniteTimestamp(now, "now");
   assertFiniteTimestamp(req.expiresAt, "req.expiresAt");
+  assertFiniteJsonNumbers(req.arguments, "req.arguments");
   // Fail-closed: `req.irreversible === true` can NEVER be downgraded by optional metadata.
   const consequence: ConsequenceLevel = req.irreversible
     ? "irreversible"
@@ -516,8 +566,17 @@ export interface VerificationEvidence {
   readonly checkName: string;
   readonly status: "passed" | "failed" | "skipped" | "timed_out";
   readonly verifiedRevision: number;
+  /** Optional monotonic execution sequence within the same revision (breaks out-of-order rerun ties). */
+  readonly runSeq?: number;
   readonly detail?: string;
 }
+
+const EVIDENCE_FAILURE_PRECEDENCE: Readonly<Record<VerificationEvidence["status"], number>> = {
+  passed: 0,
+  skipped: 1,
+  timed_out: 2,
+  failed: 3,
+};
 
 export interface VerificationGap {
   readonly checkName: string;
@@ -570,15 +629,30 @@ export function projectDeliverySummary(input: {
     }
   }
 
-  // Keep highest-revision evidence per checkName so out-of-order replay never lets stale passes win.
+  // Keep highest-revision evidence per checkName; break same-revision ties by monotonic `runSeq`
+  // or fail-closed toward the more severe failure status (order-independent / commutative).
   const latestByCheck = new Map<string, VerificationEvidence>();
   for (const ev of input.evidence) {
-    if (!Number.isInteger(ev.verifiedRevision) || ev.verifiedRevision < 0) {
-      throw new RangeError(`verifiedRevision for "${ev.checkName}" must be a non-negative integer`);
+    assertNonNegativeSafeInt(ev.verifiedRevision, `evidence(${ev.checkName}).verifiedRevision`);
+    if (ev.runSeq !== undefined) {
+      assertNonNegativeSafeInt(ev.runSeq, `evidence(${ev.checkName}).runSeq`);
     }
     const prev = latestByCheck.get(ev.checkName);
-    if (!prev || ev.verifiedRevision >= prev.verifiedRevision) {
+    if (!prev) {
       latestByCheck.set(ev.checkName, ev);
+      continue;
+    }
+    if (ev.verifiedRevision > prev.verifiedRevision) {
+      latestByCheck.set(ev.checkName, ev);
+    } else if (ev.verifiedRevision === prev.verifiedRevision) {
+      if (ev.runSeq !== undefined && prev.runSeq !== undefined && ev.runSeq !== prev.runSeq) {
+        if (ev.runSeq > prev.runSeq) {
+          latestByCheck.set(ev.checkName, ev);
+        }
+      } else if (EVIDENCE_FAILURE_PRECEDENCE[ev.status] > EVIDENCE_FAILURE_PRECEDENCE[prev.status]) {
+        // Without disambiguating `runSeq`, fail-closed so out-of-order replay never turns failure into pass.
+        latestByCheck.set(ev.checkName, ev);
+      }
     }
   }
 
@@ -613,12 +687,15 @@ export function projectDeliverySummary(input: {
     }
   }
 
+  const hasKnownFailure = unverified.some((g) => g.reason === "failed" || g.reason === "timed_out");
   const scopeStatus: DeliverySummary["scopeStatus"] =
-    unverified.length > 0
-      ? "partial_or_failed"
-      : input.expectedChecks.length === 0
-        ? "unknown_scope"
-        : "all_verified";
+    input.expectedChecks.length === 0
+      ? hasKnownFailure
+        ? "partial_or_failed"
+        : "unknown_scope"
+      : unverified.length === 0
+        ? "all_verified"
+        : "partial_or_failed";
 
   let untrustedNote: string | undefined;
   if (input.untrustedModelNote !== undefined) {
@@ -670,15 +747,17 @@ export interface InboxBadges {
  * - Counts error and pending approval simultaneously on the same thread, and excludes blocked/errored
  *   threads from healthy `workingCount`.
  */
+// Follows exact legal transition order of InteractionRequestStore:
+// pending -> answered -> delivery_failed -> delivered -> executed (or terminal decline/cancel/expire/supersede).
 const REQUEST_STATUS_RANK: Readonly<Record<InteractionRequest["status"], number>> = {
   pending: 0,
   answered: 1,
-  delivered: 2,
-  declined: 3,
-  cancelled: 3,
-  expired: 3,
-  superseded: 3,
-  delivery_failed: 4,
+  delivery_failed: 2,
+  delivered: 3,
+  declined: 4,
+  cancelled: 4,
+  expired: 4,
+  superseded: 4,
   executed: 5,
 };
 
@@ -689,10 +768,10 @@ export function projectInboxBadges(
 ): InboxBadges {
   assertFiniteTimestamp(now, "now");
 
-  // Deduplicate requests across parent/child views by `(sessionId, requestId)` using monotonic status rank.
+  // Deduplicate requests across parent/child views by unambiguous `[sessionId, requestId]` tuple.
   const uniqueRequests = new Map<string, InteractionRequest>();
   for (const req of requests) {
-    const key = `${req.sessionId}::${req.id}`;
+    const key = JSON.stringify([req.sessionId, req.id]);
     const prev = uniqueRequests.get(key);
     if (!prev || REQUEST_STATUS_RANK[req.status] >= REQUEST_STATUS_RANK[prev.status]) {
       uniqueRequests.set(key, req);
@@ -721,10 +800,33 @@ export function projectInboxBadges(
     }
   }
 
-  // Deduplicate threads by threadId (snapshot replay idempotency).
+  // Deduplicate threads by threadId while preserving monotonic max `readCursor` & `completedRevision`.
   const uniqueThreads = new Map<string, InboxThreadSnapshot>();
   for (const t of threads) {
-    uniqueThreads.set(t.threadId, t);
+    if (t.completedRevision !== undefined) {
+      assertNonNegativeSafeInt(t.completedRevision, `thread(${t.threadId}).completedRevision`);
+    }
+    if (t.readCursor !== undefined) {
+      assertNonNegativeSafeInt(t.readCursor, `thread(${t.threadId}).readCursor`);
+    }
+    const prev = uniqueThreads.get(t.threadId);
+    if (!prev) {
+      uniqueThreads.set(t.threadId, t);
+    } else {
+      const mergedCompleted =
+        prev.completedRevision !== undefined && t.completedRevision !== undefined
+          ? Math.max(prev.completedRevision, t.completedRevision)
+          : (t.completedRevision ?? prev.completedRevision);
+      const mergedCursor =
+        prev.readCursor !== undefined && t.readCursor !== undefined
+          ? Math.max(prev.readCursor, t.readCursor)
+          : (t.readCursor ?? prev.readCursor);
+      uniqueThreads.set(t.threadId, {
+        ...t,
+        completedRevision: mergedCompleted,
+        readCursor: mergedCursor,
+      });
+    }
   }
 
   let blockedThreadCount = 0;

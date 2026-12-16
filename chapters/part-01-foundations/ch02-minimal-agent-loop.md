@@ -1,6 +1,6 @@
 # 第 2 章 最小 Agent 循环与 Harness 内核
 
-凌晨三点，一条间歇性 CI 告警唤醒了团队刚上线的自动排障 Agent。它读完日志后尝试执行一段数据库迁移脚本，遭遇了只读权限报错；紧接着它原封不动地把同一条命令再发了一遍，收到一模一样的报错，然后继续重试——没人给循环设步数上限，也没人检查重复调用。更糟的是，上游网关在等待超时后断开了 HTTP 连接，却没有向后端传递取消信号，这个「无头」Agent 在后台默默空转到天亮，把整张额度账单烧穿。事后复盘时，工程师打开一个 600 行的大文件，发现模型调用、鉴权判断、日志打印和业务逻辑全拧在同一个 `try/catch` 里，连当时的执行轨迹都还原不出来。
+凌晨三点，一条间歇性 CI 告警唤醒了团队刚上线的自动排障 Agent。它读完日志后尝试执行一段数据库迁移脚本，遭遇了只读权限报错；紧接着它原封不动地把同一条命令再发了一遍，收到一模一样的报错，然后继续重试——没人给循环设步数上限，也没人检查重复调用。更糟的是，上游网关在等待超时后断开了 HTTP 连接，却没有向后端传递取消信号，这个「无头」Agent 在后台持续空转到天亮，耗尽了整个月的调用额度。事后复盘时，工程师打开一个 600 行的大文件，发现模型调用、鉴权判断、日志打印和业务逻辑全拧在同一个 `try/catch` 里，连当时的执行轨迹都还原不出来。
 
 生产级 Agent 的内核恰恰应该站在它的反面：**循环本身必须小到几分钟就能通读，终止状态必须显式穷举，错误处理必须清晰分层，而一切策略、审计与界面耦合统统外移到 Hook 与事件流。**
 
@@ -46,49 +46,22 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 每一步按固定流水线推进：「取消检查 → `step_started` → `beforeModelCall` → `model_call_started` → `provider.generate` → 结算用量与 `model_responded` → 取消检查」（完整行号索引见 [附录 A](../../appendix/appendix-a-reference-harness.md)），并刻下三条工程肌肉记忆：
 
 - **显式步数天花板 `for (let step = 1; step <= maxSteps; step++)`**：千万别写裸 `while (true)`。默认 `maxSteps = 12` 只是**工程经验**起点——轻量客服压到 5–8 步，复杂跨文件重构放到 30–50 步，但天花板必须写死，不然一个死循环一夜就能刷掉你一个月的云预算。
-- **全链路透传 `AbortSignal`，并且绝不留下「孤儿工具调用」**：取消信号必须在每一处异步挂起点都查一遍——循环入口（`L152`）、模型调用 `catch` 分支（`L187`，确保取消不被误报成 `"error"`）、模型返回与事件发出后（`L228`、`L275`）、Phase A 预鉴权前后（`L489`、`L499`）、Phase B 每次工具执行与复检前后（`L548`、`L576`、`L664`）、工具异常捕获（`L678`）以及批次和外层收尾（`L726`、`L751`），同时透传给 `provider.generate` 和沙箱 `ctx.signal`（`L184`、`L674`）。
-  更关键的细节在后头：只要多工具批次跑到一半被 `AbortSignal` 掐断，主循环会立刻为所有尚未配对的 `tool_call_id` 补齐 `[ABORTED]` 错误 `tool` 消息（`L276–L285`、`L445–L457`、`L754–L779`）——因为主流模型 API 对「有调用无结果」零容忍，少配一对，下一轮续聊就会直接返回 `400`。
-- **`beforeModelCall` 把中止原因分清（`L164–L172`）**：预算、风控和上下文压缩都挂在钩子里，不污染主循环。`BeforeModelCallResult` 允许 Hook 明确标出 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认后者），别把所有风控拦截都甩锅给「预算超标」；如果钩子顺手做了压缩，主循环直接接过压缩后的 `messages` 接着跑。
+- **全链路透传 `AbortSignal`，并且绝不留下「孤儿工具调用」**：取消信号必须在每一处异步挂起点检查（循环入口、模型推理中及返回后、Phase A 预鉴权前后、Phase B 每次工具执行前后与收尾阶段），并透传给 `provider.generate` 与沙箱 `ctx.signal`（详见 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)）。只要多工具批次在执行中途被 `AbortSignal` 中断，主循环就会立刻为所有尚未配对的 `tool_call_id` 补齐 `[ABORTED]` 错误 `tool` 消息——因为主流模型 API 对「有调用无结果」零容忍，少配一对，下一轮续聊就会直接返回 `400`。
+- **`beforeModelCall` 区分中止原因**：预算、风控和上下文压缩都挂在钩子里，不污染主循环。`BeforeModelCallResult` 允许 Hook 明确标出 `stopReason`（`"budget_exceeded"` 或 `"hook_aborted"`，默认后者），避免把所有风控拦截都归咎于「预算超标」；如果钩子完成了压缩，主循环直接接过压缩后的 `messages` 继续推进。
 
 ### 3. 截断与异常终态工具防线、精准终态判定与 Doom-Loop 哈希守卫
 
-拿到模型响应后，主循环先按 5 分钟 / 1 小时缓存写入 TTL 分开记账 `totalUsage`，并把助手消息写入 `messages`（哪怕同时撞上取消，花出去的 Token 也要老实入账）。在真正调用任何工具前，还得绕开两块极其阴险的暗礁：
+拿到模型响应后，主循环先按 5 分钟 / 1 小时缓存写入 TTL 分开记账 `totalUsage`，并把助手消息写入 `messages`（即便同时触发取消，已消耗的 Token 也须如实入账）。在真正调用任何工具前，主循环必须用一张明确的规则表挡住两类危险的异常响应：
 
-1. **半截参数被「好心」补全**：模型输出工具参数时撞上 `maxTokens` 截断（`finishReason === "length"`），不少流式 JSON 兜底解析器可能自动帮它补全闭合括号——语法居然合法，Schema 居然能过，但内容只写了一半，拿去写文件或发命令直接出大事。
-2. **安全截停却夹带半成品工具调用**：模型触发 `finishReason === "content_filter"` 或上游 `"error"` 时，部分兼容网关还是会把缓冲里的半截 `tool_calls` 原样带回来。
+| 模型异常终态（伴随 `toolCalls`） | 朴素循环为何出事故 | `agent-loop.ts` 零执行防线 |
+| :--- | :--- | :--- |
+| **`finishReason === "length"`**（触及 `maxTokens` 截断） | 流式 JSON 兜底解析器可能自动补全闭合括号——语法与 Schema 都合法，但参数写了一半，拿去写文件或发命令直接损坏数据 | 整批零执行，回填配对 `[TRUNCATED_TOOL_CALL]` 错误结果，引导模型重新输出完整参数（复现见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)） |
+| **`finishReason === "content_filter"` 或 `"error"`** | 兼容网关可能原样返回缓冲里的半成品 `tool_calls`，朴素循环会继续执行已过审核红线的调用 | 整批零执行，回填配对 `[ABNORMAL_MODEL_FINISH]` 保持历史结构合法，并立即以 `"error"` 熔断 |
 
-因此，[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 里的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；而 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`）在落刀前对这两类异常批次一律**零执行拦截**——`length` 回填 `[TRUNCATED_TOOL_CALL]` 让模型重新说完整，`content_filter` / `error` 回填 `[ABNORMAL_MODEL_FINISH]` 并直接熔断报 `"error"`（完整复现见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)）：
+[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；下面摘录 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L359–L381`）中不可恢复异常终态的 23 行核心守卫（完整的 `length` 分支见同文件 `L331–L357`）：
 
 ```ts
-// code-examples/src/core/agent-loop.ts (L331-L381)
-      // Truncated tool-call safety guard (Ch02): when `finishReason === "length"`,
-      // streamed tool-call JSON may have been salvaged into a syntactically valid
-      // but semantically incomplete payload. Reject the entire batch with paired
-      // error tool results—NEVER execute side effects from a truncated response.
-      if (response.finishReason === "length" && toolCalls.length > 0) {
-        for (const call of toolCalls) {
-          messages.push({
-            role: "tool",
-            toolCallId: call.id,
-            toolName: call.name,
-            content: `[TRUNCATED_TOOL_CALL] Tool call "${call.name}" was NOT executed because model output hit maxTokens (finishReason=length) and arguments may be incomplete. Re-issue with complete arguments.`,
-            isError: true,
-            provenance: "tool_output",
-          });
-        }
-        if (config.signal?.aborted) {
-          return finish("aborted", response.message.content, "Run aborted after truncated tool batch");
-        }
-        if (step < maxSteps) {
-          const pendingSteers = config.steeringQueue?.drainSteering() ?? [];
-          if (pendingSteers.length > 0) {
-            stopHookActive = false;
-            messages.push(...pendingSteers);
-          }
-        }
-        continue;
-      }
-
+// code-examples/src/core/agent-loop.ts (L359-L381)
       // Abnormal non-recoverable finish guard (Ch01/Ch02): NEVER execute tool calls
       // emitted alongside `content_filter` or `error`. Append paired error tool results
       // so the message transcript remains structurally valid, then fail closed.

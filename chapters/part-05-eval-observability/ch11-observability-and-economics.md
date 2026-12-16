@@ -152,46 +152,18 @@ $$\text{Cost per Solved Task} = \frac{\text{单次尝试平均总成本（含未
 
 ![图 11-2：20 轮对话 KV Cache 成本经济学与预算熔断演进](../../assets/diagrams/ch11-cache-cost-economics.svg)
 
-### 代码剖析：口径归一化与预算熔断 Hook
+### 计费口径对账反例与预算熔断 Hook
 
-完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（含整数皮美元 `BigInt` 定点累计、5m/1h 分档缓存倍率计费、非法/冲突用量 Fail-Closed 保护、`attach()` 共享总线过滤与 `summary()` 命中率汇总；TTL 冲突低估反例见 [cases/cache-ttl-underbilling/](../../code-examples/cases/cache-ttl-underbilling/README.md)）。这里精选全文件最容易踩坑的两个核心片段——先看 `normalizeAnthropicUsage` 对 5m / 1h 写入分档与声明总量的冲突防线（一旦分档之和与声明总量冲突或出现负数/`NaN`，立刻标记 `missing: true` 触发 Fail-Closed）：
+完整的缓存感知成本账本 `SessionCostTracker` 实现在 [cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)（含整数皮美元 `BigInt` 定点累计、5m/1h 分档缓存倍率计费、非法/冲突用量 Fail-Closed 保护、`attach()` 共享总线过滤与 `summary()` 命中率汇总；TTL 冲突低估反例见 [cases/cache-ttl-underbilling/](../../code-examples/cases/cache-ttl-underbilling/README.md)）。其中 `normalizeAnthropicUsage()`（`L81–L135`）处理四类最常见的缓存计费对账场景，一眼就能看懂为何必须 Fail-Closed：
 
-```ts
-// 源码路径：code-examples/src/observability/cost-tracker.ts (L105–L135)
-      if (write5m + write1h !== declaredTotal) {
-        return { inputTokens: 0, outputTokens: 0, missing: true };
-      }
-    } else if (write5m !== undefined) {
-      if (write5m > declaredTotal) {
-        return { inputTokens: 0, outputTokens: 0, missing: true };
-      }
-      write1h = declaredTotal - write5m;
-    } else if (write1h !== undefined) {
-      if (write1h > declaredTotal) {
-        return { inputTokens: 0, outputTokens: 0, missing: true };
-      }
-      write5m = declaredTotal - write1h;
-    }
-  }
+| 上游返回的用量形态 | 常见朴素算账的错法 | `normalizeAnthropicUsage()` 的确定性裁决 |
+| :--- | :--- | :--- |
+| 常规响应：`input=200, read=1,000, write5m=400` | 直接拿 `input=200` 当总输入，命中率与费用严重失真 | 汇总为归一化总输入 `1,600`（对齐 OTel / OpenAI 口径） |
+| 仅给声明总量与单一分档：`declaredTotal=1,000, write5m=300` | 忽略剩余 `700`，全部按廉价 5m 倍率少算账 | 精确反推出 `write1h = 700`，分别按 `1.25×` 与 `2.0×` 计价 |
+| 分档之和与总量矛盾：`write5m=600, write1h=500, declaredTotal=1,000` | 静默取其一或覆盖，埋下账单漂移隐患 | 立刻返回 `{ missing: true }`，触发预算门禁 Fail-Closed 拦截 |
+| 含负数、`NaN` 或超出安全整数上限 | 浮点数累加静默变成 `NaN`，预算熔断永久失效 | 标记 `missing: true` 记入 `unknownUsageTurns`，下轮前直接停机 |
 
-  const cacheWrite = declaredTotal ?? (write5m ?? 0) + (write1h ?? 0);
-  const totalInput = baseInput + cacheRead + cacheWrite;
-  if (!Number.isSafeInteger(totalInput)) {
-    return { inputTokens: 0, outputTokens: 0, missing: true };
-  }
-
-  return {
-    inputTokens: totalInput,
-    outputTokens,
-    cacheReadTokens: cacheRead,
-    cacheWriteTokens: cacheWrite,
-    ...(write5m !== undefined ? { cacheWrite5mTokens: write5m } : {}),
-    ...(write1h !== undefined ? { cacheWrite1hTokens: write1h } : {}),
-  };
-}
-```
-
-再看挂载到主循环 `beforeModelCall` 阶段、采用整数皮美元定点数在支持精度范围内消除累计漂移并在缺失/异常用量时 Fail-Closed 止损的预算熔断 Hook `asBudgetGuardHook`：
+再看挂载到主循环 `beforeModelCall` 阶段、采用整数皮美元定点数消除累计漂移并在缺失/异常用量时 Fail-Closed 止损的预算熔断 Hook `asBudgetGuardHook`（[cost-tracker.ts](../../code-examples/src/observability/cost-tracker.ts)，`L270–L293`）：
 
 ```ts
 // 源码路径：code-examples/src/observability/cost-tracker.ts (L270–L293)
@@ -231,7 +203,7 @@ $$\text{Cost per Solved Task} = \frac{\text{单次尝试平均总成本（含未
 > 1. **过于激进的滑动窗口压缩反噬缓存**：每跑几轮就把最早的消息裁掉重写，看似省下了一小截上下文长度，实际上每次裁剪都把 KV Cache 前缀彻底打碎，结果从 `0.1×` 缓存读退化为 `1.0×` 全价重算，总账单反而暴涨。工程上宁可攒到高水位线再做一次结构化 Compaction，也不要每轮微调历史前缀（架构推断）。
 > 2. **静态降级路由得不偿失**：把需要复杂跨文件推理的步骤硬塞给弱模型，弱模型往往要反复重试多轮才勉强收敛甚至彻底失败，不仅拉低端到端 `pass^k` 稳定性 [10]，累计花费反而高过旗舰模型一把做对。
 > 3. **单会话静态预算误杀长程异步任务**：给交互式问答设小额单会话上限很合理，但若给跨小时运行的代码重构或批量研究 Agent 设过紧的硬上限，往往在距离终点差一步时被强制中止、前功尽弃。对长程任务，更合适的做法是“阶段软告警 + 人工/上游额度追加审批 + 绝对止损上限”三档分级（工程经验）。
-> 4. **常驻高频“心跳巡检”制造隐性账单黑洞**：很多个人助理或后台监控 Agent 喜欢配一条“每 5 分钟唤醒一次模型检查有没有新邮件/告警”的定时轮询。算一笔简单算术：每 5 分钟执行一次，30 天就是 $12 \times 24 \times 30 = 8,640$ 次空转推理，既烧穿预算又耗尽套餐速率限额。正确做法是**确定性前置过滤 + 干净新会话（Fresh Session）异常唤醒**：先用零 Token 成本的普通脚本或 Webhook 检测是否真的出现变更/逾期，仅在命中条件时才拉起一次干净的 Agent 会话，且一切正常时彻底静默（工程经验）。
+> 4. **常驻高频“心跳巡检”制造隐性账单黑洞**：很多个人助理或后台监控 Agent 喜欢配一条“每 5 分钟唤醒一次模型检查有没有新邮件/告警”的定时轮询。算一笔简单算术：每 5 分钟执行一次，30 天就是 $12 \times 24 \times 30 = 8,640$ 次空转推理，既推高费用又耗尽套餐速率限额。正确做法是**确定性前置过滤 + 干净新会话（Fresh Session）异常唤醒**：先用零 Token 成本的普通脚本或 Webhook 检测是否真的出现变更/逾期，仅在命中条件时才拉起一次干净的 Agent 会话，且一切正常时彻底静默（工程经验）。
 
 ---
 
@@ -254,11 +226,11 @@ $$\text{Cost per Solved Task} = \frac{\text{单次尝试平均总成本（含未
 1. **按 Trace 定位坏步骤**：通过 OTLP 后端（Langfuse [2] 或 Arize Phoenix [3]）检索 `status = error` 或成本 Top-N 的 `invoke_agent` 根 Span，一眼锁定是哪一步模型推理开始跑偏，还是哪一次 `execute_tool` 返回了有毒或截断失真的内容。
 2. **凭 `sessionId` 拉取完整事件日志**：从受控权限的 `JsonlEventStore` 读取该会话的确定性事件序列，在本地沙箱里零 Token 成本重放工具返回值与状态转移，无需在线上复现生产副作用。
 3. **验证根因与最小修复**：确认属于工具报错信息缺乏可操作指引、上下文前缀被破坏，还是预算/步数护栏缺失后，在 Harness 代码或工具契约层完成最小化修复。
-4. **回灌回归评测集**：按照 Anthropic 评测方法论 [9]，将这次真实生产失败轨迹脱敏后沉淀为一条永久的回归评测用例（Regression Eval），纳入 CI 门禁——确保同一个昂贵的坑，全团队这辈子只踩一次。
+4. **回灌回归评测集**：按照 Anthropic 评测方法论 [9]，将这次真实生产失败轨迹脱敏后沉淀为一条永久的回归评测用例（Regression Eval），纳入 CI 门禁——确保同类昂贵故障在全团队只发生一次。
 
 > **一线手记（Keith）：高频心跳账单陷阱、异常静默哨兵，以及“429 排障先于改 Prompt”**
 >
-> 生产跑久了你会发现，烧穿预算和拉垮成功率的元凶，很多时候根本不是模型不够聪明，而是两个最容易被忽略的运维习惯：
+> 生产跑久了你会发现，导致预算超支和成功率下滑的元凶，很多时候根本不是模型不够聪明，而是两个最容易被忽略的运维习惯：
 >
 > - **拆掉高频常驻心跳，改用异常静默哨兵**：很多后台助理默认配一个“每 5 分钟巡检一次”的常驻心跳，听着轻巧，按 30 天一算就是 **8,640 次**空转调用——既白烧按量账单，又悄悄把包月额度吃干抹净，结果白天真要干活时先撞上限额墙。我现在一律改成**事件驱动触发**，或者用 **`freshSession: true` 定时哨兵**（每次起干净上下文，不滚雪球）：**一切正常时彻底静默，绝不发“目前无异常”的废话刷屏**；更进一步，如果某条哨兵连续 **5 次**推送都无人互动，系统会主动问我“要不要降频或直接关掉”，把无效成本和注意力噪音一起掐死在源头。
 > - **线上指标波动，先查 429 与路由，最后才碰全局 Prompt**：一旦成本飙升或成功率骤降，最危险的膝跳反射就是立刻去改全局 System Prompt。真实排障顺序必须反过来——**先查队列与配额（尤其是 TPM `429` 限流）、模型路由和重试降级链，最后才动 Prompt**。我在真实观测里多次见过这种假象：全局失败率突然飙高，大伙差点把好好的提示词推倒重写，结果按渠道一拆才发现，纯粹是**某单一外部渠道触发了 `429` 限流**把整体均值拖下了水；此时盲目改 Prompt 只会越改越乱。同样地，复盘缓存命中率和 Token 账单时，千万别拿一个全局平均值糊弄自己——必须把**首轮（冷启动 / 写缓存）与续轮（缓存读复用）**拆开，再把 **P75 / P80 / P95** 分位摊在桌面上，异常藏在哪里一眼就能看穿。

@@ -422,7 +422,7 @@ export function createRenderContext(options = {}) {
 
 /**
  * Inlines a local SVG file and namespaces every `id="..."` / `url(#...)` / `href="#..."`
- * so all 42 SVGs coexist cleanly in one HTML document with zero collisions.
+ * so all 46 SVGs coexist cleanly in one HTML document with zero collisions.
  */
 export function inlineSvgDiagram(mdAbsPath, relHref, altText, ctx) {
   const svgAbs = path.resolve(path.dirname(mdAbsPath), relHref);

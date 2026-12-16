@@ -85,10 +85,19 @@
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts) 直接把这套状态机落成了零外部依赖的本地 HTTP 网关（含 `StickyAffinityRouter` 与 `NativeModelGateway`）。它一并封死了几个极易疏漏的边界：`redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别，以及缺失用量时诚实打标 `usageSource: "missing"`（回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）。核心的 `PRE_COMMIT` / `COMMITTED` 分界判断不到 40 行：
+本书配套实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts) 把这套状态机落成了零外部依赖的本地 HTTP 网关（含 `StickyAffinityRouter` 与 `NativeModelGateway`，封死 `redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别与缺失用量打标 `usageSource: "missing"`；回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）。四种流式边界处置规则收口如下：
+
+| 网关当前状态 | 上游事件 / 条件 | 确定性动作 | 目的 |
+| :--- | :--- | :--- | :--- |
+| **`PRE_COMMIT`** | `503`/`529` 或首包前 `overloaded_error` | 取消当前上游连接并抛出可切换标记，无缝切至备用上游 | 用户零感知完成容灾 |
+| **`PRE_COMMIT`** | `invalid_request_error`（不可重试 4xx） | 提前提交响应头并原样透传错误帧，绝不切换 | 避免无意义的重复报错 |
+| **`PRE_COMMIT`** | 首包前注释/`ping` 缓冲超过 `64 KiB` | 提前冲刷并进入已提交态，后续不再缓冲 | 防止恶意或异常长注释撑爆内存 |
+| **`COMMITTED`** | 流中途任意错误事件 | 严格禁止静默换上游重放，原样透传错误交给第 8 章检查点恢复 | 杜绝文本撕裂与工具双写扣费 |
+
+核心的错误分流判断（[model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts)，`L811–L829`）只有 19 行（完整的有界缓冲冲刷见同文件 `L831–L846`）：
 
 ```ts
-// code-examples/src/gateway/model-gateway.ts (L811–L846)
+// code-examples/src/gateway/model-gateway.ts (L811–L829)
       const processBlock = async (rawBlock: string, wireBlock: string): Promise<void> => {
         const obs = observeSseBlock(rawBlock, usageState);
         if (obs.isErrorEvent) {
@@ -108,23 +117,6 @@
           }
           return;
         }
-
-        if (obs.isSemanticDelta) {
-          await commitHeaders();
-        }
-
-        if (committed) {
-          if (!clientClosed && !res.writableEnded) {
-            await writeWithBackpressure(res, wireBlock);
-          }
-        } else {
-          preCommitBuffer.push(wireBlock);
-          preCommitBytes += Buffer.byteLength(wireBlock, "utf8");
-          if (preCommitBytes > MAX_PRE_COMMIT_BYTES) {
-            await commitHeaders(false);
-          }
-        }
-      };
 ```
 
 ### 4. 多上游池化、错误分级与三段式精确账本
@@ -153,7 +145,7 @@
 
 > **稀缺一线视角：为什么 `yetone/magpie` 这类轻量单机代理值得中小团队拆解**
 >
-> 市面上的架构书大多两极分化：要么教你「直接 `npm install` 官方 SDK」，要么一上来就画「Envoy + Redis + K8s + Kafka」大厂全家桶，偏偏漏掉了九成中小团队和重度开发者每天身处的中间地带。`yetone/magpie` [1] 的巧思，是把四件很接地气的痛点压进了单个 Go 二进制 / 无头容器里：
+> 市面上的架构书大多两极分化：要么教你「直接 `npm install` 官方 SDK」，要么一上来就画「Envoy + Redis + K8s + Kafka」大型云厂商的重型网关栈，偏偏漏掉了九成中小团队和重度开发者每天身处的中间地带。`yetone/magpie` [1] 的巧思，是把四件很接地气的痛点压进了单个 Go 二进制 / 无头容器里：
 >
 > - **零外置数据库的 `gateway-key` 限额**：5–30 人的小团队不用先搭一套计费微服务，直接按人封顶月度预算；
 > - **配置自动接管与出网前 PII 脱敏**：请求离开内网前，先把内网 IP、邮箱和密钥模式洗一遍；
@@ -179,7 +171,7 @@
 2. **私有工作区增量快照**：覆盖未提交修改、未跟踪新文件及任务必需的非 Git 产物；必须**先让快照对象在对象存储上可读，再在数据库事务中提交检查点指针**，防止出现“检查点指向不存在快照”的悬空恢复。
 3. **进程内存默认按“随时会消失”来设计**：尽管 E2B、Modal、Fly Machines 等平台提供内存休眠/快照能力，但文档也明确给出边界——恢复后既有 TCP 连接、时钟与租约均已失效，Fly Machines 跨宿主迁移会退回冷启动，E2B 亦存在只能从磁盘重启的恢复分支 [22][23]，且从同一份内存快照克隆多个实例存在随机数与令牌重复风险。即便是 2026 年主打“持久化有状态沙箱 + 约 1 秒级文件系统快照回滚”的 **Fly.io Sprites** [36]（详见第 6 章 §6.3），其底层依然把持久边界锚定在按块写入的对象存储快照而非易逝内存。因此，业务架构必须始终保底支持“仅凭检查点 + 工作区快照在新机器冷恢复、重建终端与短期凭证”。
 
-许多团队图省事，给所有 Agent Pod 挂一块共享 NFS/PVC 试图解决跨机续跑——但文件系统挂载权限既不提供**任务所有权围栏**（两个旧/新 Worker 同时写爆同一目录），也不提供**事件定序与检查点原子提交**。
+许多团队图省事，给所有 Agent Pod 挂一块共享 NFS/PVC 试图解决跨机续跑——但文件系统挂载权限既不提供**任务所有权围栏**（两个旧/新 Worker 并发覆盖同一目录），也不提供**事件定序与检查点原子提交**。
 
 ### 2. 冷启动治理：把“机器启动”和“任务能开工”分开计时
 
@@ -192,7 +184,7 @@
 - **L3 会话启动增量层**：认领沙箱后仅执行轻量的 `git fetch` 补齐最新提交；Ramp 甚至用前置工具钩子在同步完成前**允许只读查代码、暂时拦住写文件**，把等待时间折叠进模型的首轮探索里 [25]。
 - **同质预热池（Warm Pool）与第 6 章的深层串联**：Kubernetes SIGs `agent-sandbox` 用 `SandboxTemplate → SandboxWarmPool → SandboxClaim` 将热池标准化，其文档专门提醒——**如果 Claim 注入了租户专属的 `env` 或卷模板，就会被迫跳过热池退回冷启动** [28]。这恰恰印证了第 6 章的架构伏笔：**零密钥 Egress Proxy 正是 Warm Pool 成立的前提**——只有当凭证留在沙箱外侧代理、池内所有沙箱完全同质且与租户无关时，任意请求才能秒级认领；且认领过的沙箱**用完即焚、永不回池**，彻底杜绝跨租户工作区污染。
 
-> **中小团队起步版（别过度设计）**：日活任务少于几十次时，维护常驻 Warm Pool 的闲置机器反而更烧钱。最划算的起步姿势是只做 **L1 + 轻量 L2 基础镜像**，配合下面这条“回合末自动关机”纪律，省掉 90% 基础设施复杂度。
+> **中小团队起步版（别过度设计）**：日活任务少于几十次时，维护常驻 Warm Pool 的闲置机器反而增加固定成本浪费。最划算的切入方式是只做 **L1 + 轻量 L2 基础镜像**，配合下面这条“回合末自动关机”纪律，省掉 90% 基础设施复杂度。
 
 ### 3. 「回合末检查点」与三平面解耦：把云端休眠按“可能重建”来设防
 

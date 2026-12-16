@@ -1470,11 +1470,12 @@ test("H19-H20: Timeline aggregation enforces fail-closed read-only grouping, pre
   });
   assert.equal(lowerSeq.kind, "tool_ok");
 
-  // Terminal tool_error can NEVER downgrade to tool_ok
+  // Terminal tool_error can NEVER downgrade to tool_ok or downgrade errorScope from runtime -> tool_recovered
   const errEntry = mergeStreamingEntry(undefined, {
     id: "err-1",
     turnId: "turn-1",
     kind: "tool_error",
+    errorScope: "runtime",
     title: "test failed",
     updateSeq: 5,
   });
@@ -1482,6 +1483,37 @@ test("H19-H20: Timeline aggregation enforces fail-closed read-only grouping, pre
     mergeStreamingEntry(errEntry, { id: "err-1", kind: "tool_ok", title: "fake ok", updateSeq: 6 }).kind,
     "tool_error"
   );
+  assert.equal(
+    mergeStreamingEntry(errEntry, { id: "err-1", kind: "tool_error", errorScope: "tool_recovered", title: "downgrade", updateSeq: 5 }).errorScope,
+    "runtime"
+  );
+  assert.equal(
+    mergeStreamingEntry(errEntry, { id: "err-1", kind: "tool_error", errorScope: "tool_recovered", title: "downgrade2", updateSeq: 9 }).errorScope,
+    "runtime"
+  );
+  assert.equal(
+    mergeStreamingEntry(errEntry, { id: "err-1", kind: "tool_error", errorScope: "tool_recovered", title: "no-seq" }).errorScope,
+    "runtime"
+  );
+  // Invalid updateSeq (NaN / negative / float) rejected fail-closed so 8 -> NaN -> 2 is impossible
+  const seq8 = mergeStreamingEntry(undefined, { id: "seq-g", kind: "tool_running", title: "s8", updateSeq: 8 });
+  assert.throws(() => mergeStreamingEntry(seq8, { id: "seq-g", kind: "tool_running", title: "bad", updateSeq: Number.NaN }), RangeError);
+  assert.equal(mergeStreamingEntry(seq8, { id: "seq-g", kind: "tool_running", title: "old2", updateSeq: 2 }).title, "s8");
+  assert.equal(mergeStreamingEntry(seq8, { id: "seq-g", kind: "tool_running", title: "noseq" }).title, "s8");
+
+  // Contradictory truncation bytes (shownBytes > rawBytes) degrade honestly to original size unknown
+  const badTruncRows = projectTimeline(
+    [{ id: "t-bad", turnId: "t1", kind: "tool_ok", title: "read x", sideEffect: "read_only", truncated: true, rawBytes: 100, shownBytes: 120 }],
+    { level: "show_all" }
+  );
+  assert.equal(badTruncRows[0]!.kind === "entry" ? badTruncRows[0]!.truncationNotice : "", "Output truncated (original size unknown)");
+
+  // Runtime status error (`kind: "status", status: "error", errorScope: "runtime"`) MUST pierce `zen` (L0)!
+  const zenRuntimeStatus = projectTimeline(
+    [{ id: "st-err", turnId: "t1", kind: "status", status: "error", errorScope: "runtime", title: "Provider disconnected" }],
+    { level: "zen" }
+  );
+  assert.deepEqual(zenRuntimeStatus.map((r) => r.id), ["st-err"]);
 
   // H19: Fail-closed grouping & circuit breakers (writes, unknown sideEffect, errors, turn boundary, pending requests)
   const timeline = [
@@ -1632,6 +1664,62 @@ test("H21-H22: Approval card projection isolates untrusted prose, exposes BiDi/c
   assert.equal(nanPreview.argsTruncated, false);
   assert.equal(escapeInvisibleVisibly("a\u2028b"), "a[U+2028]b");
   assert.equal(stripUnsafeProseControls("\u009b31mRed\x1b]0;title\x07Text"), "RedText");
+
+  // Non-finite numeric arguments (NaN / Infinity / -Infinity) rejected fail-closed in BOTH Store & projection!
+  for (const badVal of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(
+      () =>
+        store.createApproval({
+          id: `ap-nonfinite-${String(badVal)}`,
+          sessionId: "s-nf",
+          runId: "r-nf",
+          title: "Bad amount",
+          callId: "c-nf",
+          toolName: "refund",
+          arguments: { amount: badVal },
+          expectedStateHash: "st-nf",
+          irreversible: true,
+          responseCapability: "live",
+          now: 10_000,
+          ttlMs: 5_000,
+        }),
+      RangeError
+    );
+    assert.throws(
+      () => projectApprovalCard({ ...req, arguments: { nested: [badVal] } }, 10_500),
+      RangeError
+    );
+  }
+
+  // Irreversible consequence reconciliation: `irreversible: false, consequence: "irreversible"` blocks `always` in BOTH Store & Card!
+  const consIrrev = store.createApproval({
+    id: "ap-cons-irrev",
+    sessionId: "s-ci",
+    runId: "r-ci",
+    title: "Consequence irreversible",
+    callId: "c-ci",
+    toolName: "drop_table",
+    arguments: { table: "tmp" },
+    expectedStateHash: "st-ci",
+    irreversible: false,
+    consequence: "irreversible",
+    responseCapability: "live",
+    now: 10_000,
+    ttlMs: 5_000,
+  });
+  assert.equal(consIrrev.irreversible, true);
+  assert.deepEqual(projectApprovalCard(consIrrev, 10_500, { allowAlwaysScope: true }).allowedScopes, ["once"]);
+  const alwaysReject = store.approve({
+    commandId: "cmd-ci-always",
+    requestId: consIrrev.id,
+    scope: "always",
+    expectedArgsHash: consIrrev.argsHash,
+    liveStateHash: "st-ci",
+    trustedActorId: "alice",
+    now: 10_500,
+  });
+  assert.equal(alwaysReject.receipt.accepted, false);
+  assert.equal(alwaysReject.receipt.reason, "always_scope_forbidden_for_irreversible");
 });
 
 test("H23-H24: Delivery summary computes net diffs, enforces revision-bound verification, rejects stale/failed checks, and isolates model prose", () => {
@@ -1701,6 +1789,68 @@ test("H23-H24: Delivery summary computes net diffs, enforces revision-bound veri
     evidence: [{ checkName: "unit", status: "failed", verifiedRevision: 2 }],
   });
   assert.equal(emptyWithFailure.scopeStatus, "partial_or_failed");
+
+  // Empty expectedChecks with stale-only pass (no actual failures) -> "unknown_scope" (keeps stale_revision detail)
+  const emptyWithStale = projectDeliverySummary({
+    currentArtifactRevision: 5,
+    baselineFiles: {},
+    finalFiles: { "a.ts": "x" },
+    expectedChecks: [],
+    evidence: [{ checkName: "unit", status: "passed", verifiedRevision: 4 }],
+  });
+  assert.equal(emptyWithStale.scopeStatus, "unknown_scope");
+  assert.deepEqual(
+    emptyWithStale.unverified.map((g) => [g.checkName, g.reason]),
+    [["unit", "stale_revision"]]
+  );
+
+  // Same-revision conflicting evidence without runSeq MUST fail-closed identically in BOTH orders!
+  const failThenPass = projectDeliverySummary({
+    currentArtifactRevision: 5,
+    baselineFiles: {},
+    finalFiles: { "a.ts": "x" },
+    expectedChecks: ["unit"],
+    evidence: [
+      { checkName: "unit", status: "failed", verifiedRevision: 5 },
+      { checkName: "unit", status: "passed", verifiedRevision: 5 },
+    ],
+  });
+  const passThenFail = projectDeliverySummary({
+    currentArtifactRevision: 5,
+    baselineFiles: {},
+    finalFiles: { "a.ts": "x" },
+    expectedChecks: ["unit"],
+    evidence: [
+      { checkName: "unit", status: "passed", verifiedRevision: 5 },
+      { checkName: "unit", status: "failed", verifiedRevision: 5 },
+    ],
+  });
+  assert.equal(failThenPass.scopeStatus, "partial_or_failed");
+  assert.equal(passThenFail.scopeStatus, "partial_or_failed");
+
+  // Same-revision rerun WITH monotonic runSeq resolves deterministically in BOTH orders!
+  const rerunPassA = projectDeliverySummary({
+    currentArtifactRevision: 5,
+    baselineFiles: {},
+    finalFiles: { "a.ts": "x" },
+    expectedChecks: ["unit"],
+    evidence: [
+      { checkName: "unit", status: "failed", verifiedRevision: 5, runSeq: 1 },
+      { checkName: "unit", status: "passed", verifiedRevision: 5, runSeq: 2 },
+    ],
+  });
+  const rerunPassB = projectDeliverySummary({
+    currentArtifactRevision: 5,
+    baselineFiles: {},
+    finalFiles: { "a.ts": "x" },
+    expectedChecks: ["unit"],
+    evidence: [
+      { checkName: "unit", status: "passed", verifiedRevision: 5, runSeq: 2 },
+      { checkName: "unit", status: "failed", verifiedRevision: 5, runSeq: 1 },
+    ],
+  });
+  assert.equal(rerunPassA.scopeStatus, "all_verified");
+  assert.equal(rerunPassB.scopeStatus, "all_verified");
 
   // Invalid negative verifiedRevision rejected fail-closed
   assert.throws(
@@ -1840,4 +1990,88 @@ test("H25-H26: Inbox badges scan snoozed/settled buckets, deduplicate requests m
     2000
   );
   assert.equal(unreadOnly.folderDot, "unread");
+
+  // Redelivery recovery: delivery_failed -> delivered MUST clear errorCount regardless of snapshot order!
+  const qRedeliver = store.createQuestion({
+    id: "q-redel",
+    sessionId: "s-redel",
+    runId: "r-redel",
+    title: "Redelivered Q",
+    prompt: "?",
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 10_000,
+  });
+  store.answerQuestion({ commandId: "cmd-rd", requestId: qRedeliver.id, value: "ok", actorId: "alice", now: 1100 });
+  const qRedelFailed = store.recordDeliveryOutcome(qRedeliver.id, false, 1200, "temp_drop");
+  const qRedelOk = store.recordDeliveryOutcome(qRedeliver.id, true, 1300);
+  for (const order of [
+    [qRedelFailed, qRedelOk],
+    [qRedelOk, qRedelFailed],
+  ]) {
+    const res = projectInboxBadges(
+      [{ threadId: "t-rd", sessionId: "s-redel", bucket: "active", hasError: false, isWorking: false }],
+      order,
+      2000
+    );
+    assert.equal(res.errorCount, 0);
+    assert.equal(res.folderDot, "quiet");
+  }
+
+  // Stale thread snapshot MUST NOT regress monotonic readCursor back to unread (order-independent)!
+  for (const threadOrder of [
+    [
+      { threadId: "t-rc", sessionId: "s-rc", bucket: "active" as const, hasError: false, isWorking: false, completedRevision: 4, readCursor: 4 },
+      { threadId: "t-rc", sessionId: "s-rc", bucket: "active" as const, hasError: false, isWorking: false, completedRevision: 4, readCursor: 2 },
+    ],
+    [
+      { threadId: "t-rc", sessionId: "s-rc", bucket: "active" as const, hasError: false, isWorking: false, completedRevision: 4, readCursor: 2 },
+      { threadId: "t-rc", sessionId: "s-rc", bucket: "active" as const, hasError: false, isWorking: false, completedRevision: 4, readCursor: 4 },
+    ],
+  ]) {
+    const res = projectInboxBadges(threadOrder, [], 2000);
+    assert.equal(res.unreadDoneCount, 0);
+    assert.equal(res.folderDot, "quiet");
+  }
+
+  // Unambiguous dedupe key: ("a", "b::c") vs ("a::b", "c") MUST NOT collide!
+  const apSep1 = store.createApproval({
+    id: "b::c",
+    sessionId: "a",
+    runId: "r-sep-1",
+    title: "Sep 1",
+    callId: "c-sep-1",
+    toolName: "op",
+    arguments: {},
+    expectedStateHash: "h-s1",
+    irreversible: false,
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 10_000,
+  });
+  const apSep2 = store.createApproval({
+    id: "c",
+    sessionId: "a::b",
+    runId: "r-sep-2",
+    title: "Sep 2",
+    callId: "c-sep-2",
+    toolName: "op",
+    arguments: {},
+    expectedStateHash: "h-s2",
+    irreversible: false,
+    responseCapability: "live",
+    now: 1000,
+    ttlMs: 10_000,
+  });
+  const sepBadges = projectInboxBadges(
+    [
+      { threadId: "t-s1", sessionId: "a", bucket: "working", hasError: false, isWorking: true },
+      { threadId: "t-s2", sessionId: "a::b", bucket: "working", hasError: false, isWorking: true },
+    ],
+    [apSep1, apSep2],
+    2000
+  );
+  assert.equal(sepBadges.pendingApprovalCount, 2);
+  assert.equal(sepBadges.blockedThreadCount, 2);
+  assert.equal(sepBadges.workingCount, 0);
 });

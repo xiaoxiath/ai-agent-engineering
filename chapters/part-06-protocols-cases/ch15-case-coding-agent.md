@@ -113,7 +113,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 第二处是**循环外独立终态验证（Independent Post-Loop Verification）**。演示刻意不靠在对话历史里搜索工具文本 `"ALL_TESTS_PASSED"` 来判绿——如果模型只调 `read_file("math.test.mjs")`，测试源码本身就会把 `"ALL_TESTS_PASSED"` 回显进工具消息，制造致命的**假绿漏洞**。因此 Harness 在 `runAgentLoop` 结束后脱离 Agent 独立重跑 `math.test.mjs`，同时断言退出码、标准输出与磁盘源码均达标，再经 `runEvalSuite` 连续 3 轮重复评测验证 `pass^3 = 1`：
 
 ```ts
-// 摘自 code-examples/src/examples/coding-agent-demo.ts (L188–L211)
+// 摘自 code-examples/src/examples/coding-agent-demo.ts (L188–L199)
     // Independent post-loop final-state verification (never trust model text or read_file echoes)
     const independentVerify = await sandbox.exec({
       command: process.execPath,
@@ -126,37 +126,13 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
       independentVerify.exitCode === 0 &&
       independentVerify.stdout.includes("ALL_TESTS_PASSED") &&
       finalSource.includes("price - (price * pct) / 100");
-
-    return {
-      passed: independentVerifyOk && persisted.length === events.length,
-      steps: run.steps,
-      spanCount: telemetry.spans.length,
-      totalCostUsd: cost.summary().totalCostUsd,
-      finalOutput: run.finalOutput,
-      persistedEvents: persisted.length,
-      result: run,
-      events,
-      independentVerifyOk,
-    };
 ```
 
 完整 4 步修 Bug 闭环轨迹、9 个 OTel Span 生成顺序与循环外宿主机双重复验流程见图 15-2：
 
 ![图 15-2：Coding Agent 四步修 Bug 闭环轨迹与独立终态验收](../../assets/diagrams/ch15-coding-agent-loop-trace.svg)
 
-在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本串联策略引擎、事件落盘、本地沙箱测试、循环外复验与 `runEvalSuite` 3 轮试跑，得到如下实测输出：
-
-```json
-{
-  "passed": true,
-  "steps": 4,
-  "spanCount": 9,
-  "totalCostUsd": 0.011625,
-  "persistedEvents": 26,
-  "evalPassPower3": 1,
-  "finalOutput": "Fixed discountPrice in math.mjs (changed + to -) and verified ALL_TESTS_PASSED."
-}
-```
+在 `code-examples/` 目录下执行 `npm run demo:coding`，脚本串联策略引擎、事件落盘、本地沙箱测试、循环外复验与 `runEvalSuite` 3 轮试跑，实测核心指标一次全绿：**`passed: true`**、**`steps: 4`**、**`spanCount: 9`**、**`totalCostUsd: $0.011625`**、**`persistedEvents: 26`**、**`evalPassPower3: 1`**。
 
 把这 4 步轨迹、9 个 OTel Span 和 `$0.011625` 账单逐行对账，就能看清编码闭环与缓存经济学的真实运作方式：
 
@@ -219,7 +195,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 >
 > 要看懂“单会话内核极简、外层控制面厚实”这句话不是空喊口号，我常拿开源社区里的两份真实代码放在一起对照：
 > - **内核层的极致做减法（`earendil-works/pi@cb45898`）**：单会话核心只默认给 4 个正交工具，会话历史与分支直接压成树形 JSONL——既不叠床架屋造复杂状态机，也不替模型硬编码多余套路。内核越薄，上下文污染越少，底层模型一换代收益立竿见影。
-> - **外层控制面的工程硬功夫（`pingdotgg/t3code@42444929`）**：一旦从单终端升维到同时管十路并行 Coding Agent 的桌面控制面，把系统干趴下的根本不是大模型，而是 I/O 与背压。它把高频滚屏的终端输出彻底旁路数据库，不让刷屏日志把本地库写爆；给消费不过来的慢客户端挂上 `8 MiB` 级背压熔断预算，防止一个卡顿窗口拖垮整台桌面端；做代码变更快照时，改用隐藏 Git Ref 打影分身，完全不污染开发者自己的暂存区和工作树。内核轻、外骨骼硬，两层各干各的活，系统才跑得快又稳。
+> - **外层控制面的工程硬功夫（`pingdotgg/t3code@42444929`）**：一旦从单终端升维到同时管十路并行 Coding Agent 的桌面控制面，拖垮系统稳定性的根本不是大模型，而是 I/O 与背压。它把高频滚屏的终端输出彻底旁路数据库，不让刷屏日志把本地库写满阻塞；给消费不过来的慢客户端挂上 `8 MiB` 级背压熔断预算，防止一个卡顿窗口拖垮整台桌面端；做代码变更快照时，改用隐藏 Git Ref 创建隔离快照，完全不污染开发者自己的暂存区和工作树。内核轻、外骨骼硬，两层各干各的活，系统才跑得快又稳。
 >
 > 另一类我在线上反复见过失守的盲区，出现在把 Coding Agent 从纯后端库推向 **Web 交互界面、Canvas 或 H5 应用**的时候。修一个 `discountPrice` 函数，跑通 `node math.test.mjs` 就算铁证如山；但在交互/视觉软件里，单测全绿往往是最危险的“假绿”——业务逻辑函数 100% 通过，切到真实浏览器里却首屏黑屏、按钮点击事件压根没接线，或者 Canvas 坐标系偏移把整块画面画出了可视区。反过来，单靠把几张裸像素截图扔给模型数坐标同样不可靠，轻微渲染差异就足以诱导模型误判通过。
 >

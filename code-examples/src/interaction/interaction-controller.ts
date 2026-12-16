@@ -26,6 +26,31 @@ function assertFiniteTimestamp(value: number, name: string): void {
   }
 }
 
+function assertFiniteJsonNumbers(value: unknown, path = "arguments", seen = new WeakSet<object>()): void {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`${path} must not contain non-finite number (${String(value)})`);
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if (seen.has(value)) {
+    throw new RangeError(`${path} must not contain circular references`);
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertFiniteJsonNumbers(value[i], `${path}[${i}]`, seen);
+    }
+  } else {
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      assertFiniteJsonNumbers(obj[key], `${path}.${key}`, seen);
+    }
+  }
+  seen.delete(value);
+}
+
 function assertPositiveFiniteMs(value: number, name: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(`${name} must be a positive finite number`);
@@ -493,6 +518,12 @@ export class InteractionRequestStore {
   }): ApprovalInteractionRequest {
     assertFiniteTimestamp(params.now, "now");
     assertPositiveFiniteMs(params.ttlMs, "ttlMs");
+    assertFiniteJsonNumbers(params.arguments, "arguments");
+    // Fail-closed: reconcile `irreversible` and `consequence` identically across Store & UI projection.
+    const effectiveIrreversible = params.irreversible || params.consequence === "irreversible";
+    const effectiveConsequence: ConsequenceLevel | undefined = effectiveIrreversible
+      ? "irreversible"
+      : params.consequence;
     // Deep-clone and freeze arguments BEFORE hashing so caller mutations can NEVER diverge argsHash vs grant.
     const frozenArgs = deepFreeze(structuredClone(params.arguments));
     const argsHash = fingerprintToolInvocation(params.toolName, frozenArgs);
@@ -505,9 +536,9 @@ export class InteractionRequestStore {
       toolName: params.toolName,
       argsHash,
       expectedStateHash: params.expectedStateHash,
-      irreversible: params.irreversible,
+      irreversible: effectiveIrreversible,
       targetResource: params.targetResource ?? null,
-      consequence: params.consequence ?? null,
+      consequence: effectiveConsequence ?? null,
       policyReason: params.policyReason ?? null,
       responseCapability: params.responseCapability,
       ttlMs: params.ttlMs,
@@ -526,9 +557,9 @@ export class InteractionRequestStore {
       arguments: frozenArgs,
       argsHash,
       expectedStateHash: params.expectedStateHash,
-      irreversible: params.irreversible,
+      irreversible: effectiveIrreversible,
       targetResource: params.targetResource,
-      consequence: params.consequence,
+      consequence: effectiveConsequence,
       policyReason: params.policyReason,
       status: "pending",
       responseCapability: params.responseCapability,

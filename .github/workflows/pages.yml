@@ -42,7 +42,7 @@ jobs:
       - name: Verify book integrity
         run: node scripts/verify-book.mjs
 
-      - name: Build zero-dependency multi-page static reading site (with Interactive Labs & EN Preview)
+      - name: Build zero-dependency multi-page static reading site (with ZH/EN 16-Chapter Editions & Interactive Labs)
         run: node scripts/build-site.mjs --out-dir site-dist
 
       - name: Upload Pages artifact

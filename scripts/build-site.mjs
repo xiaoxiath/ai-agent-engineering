@@ -4,7 +4,7 @@
  *
  * Outputs `site-dist/` (guarded by `.aae-site-build` marker and atomic staging swap) with:
  *   - Landing page (`index.html`) with live build-time stats & 3-layer SVG visual
- *   - 22 zh routes (`preface/`, `ch01/`..`ch16/`, `appendix-a/`..`appendix-e/`) + `en/` + `labs/` + `404.html`
+ *   - 22 zh routes (`preface/`, `ch01/`..`ch16/`, `appendix-a/`..`appendix-e/`) + 20 en routes (`en/`, `en/preface/`, `en/ch01/`..`en/ch16/`, `en/appendix-a/`, `en/appendix-c/`) + 2 labs (`labs/`, `en/labs/`) + `404.html`
  *   - Zero-FOUC Light / Dark mode toggle (head-initialized)
  *   - Responsive mobile topbar + drawer + right sticky scroll-spy outline
  *   - Section-level full-text search (`Cmd/Ctrl + K` or `/`) preserving `_` identifiers,
@@ -21,18 +21,19 @@ import os from "node:os";
 import path from "node:path";
 import {
   computeBookStats,
+  computeEnBookStats,
   createRenderContext,
   escapeHtml,
   extractSectionSearchChunks,
   GITHUB_BASE,
   loadBookSections,
+  loadEnBookSections,
   renderMarkdown,
   ROOT,
 } from "./book-core.mjs";
-import { EN_PAGES } from "./site-en.mjs";
 import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
-const BOOK_VERSION = "v2.2.3";
+const BOOK_VERSION = "v2.3.0";
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
 const RELEASE_URL = `https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/${BOOK_VERSION}`;
@@ -1044,31 +1045,36 @@ function extractChapterDescription(md, fallback) {
 }
 
 const ZH_TO_EN_SLUG = {
+  preface: "preface",
   ch01: "ch01",
   ch02: "ch02",
   ch03: "ch03",
-  ch11: "ch03",
+  ch04: "ch04",
+  ch05: "ch05",
+  ch06: "ch06",
+  ch07: "ch07",
   ch08: "ch08",
   ch09: "ch09",
+  ch10: "ch10",
+  ch11: "ch11",
+  ch12: "ch12",
+  ch13: "ch13",
   ch14: "ch14",
-  "appendix-c": "checklist",
+  ch15: "ch15",
+  ch16: "ch16",
+  "appendix-a": "appendix-a",
+  "appendix-c": "appendix-c",
 };
 const EN_TO_ZH_SLUG = {
   "": "",
-  ch01: "ch01",
-  ch02: "ch02",
-  ch03: "ch03",
-  ch08: "ch08",
-  ch09: "ch09",
-  ch14: "ch14",
-  checklist: "appendix-c",
+  ...ZH_TO_EN_SLUG,
 };
 
 function renderTopbar(base, showMenuBtn, opts = {}) {
   const isEn = opts.lang === "en";
   const switchHref = opts.switchHref ?? (isEn ? base : `${base}en/`);
   const switchLabel = isEn ? "中文" : "EN";
-  const switchAria = opts.switchAria ?? (isEn ? "Switch to Chinese edition" : "Switch to English Preview");
+  const switchAria = opts.switchAria ?? (isEn ? "Switch to Chinese edition" : "Switch to English Edition");
   const brandHref = isEn ? `${base}en/` : base;
   const brandTitle = isEn ? "AI Agent Engineering" : "AI Agent 工程";
   const menuLabel = isEn ? "Menu" : "目录";
@@ -1082,11 +1088,11 @@ function renderTopbar(base, showMenuBtn, opts = {}) {
     ${showMenuBtn ? `<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="${isEn ? "Toggle navigation" : "展开目录"}" aria-controls="sidebar" aria-expanded="false">${menuLabel}</button>` : ""}
     <a class="brand" href="${brandHref}">
       <span>${brandTitle}</span>
-      <span class="brand-badge">v2.2 · 2026</span>
+      <span class="brand-badge">v2.3 · 2026</span>
     </a>
   </div>
   <div class="topbar-actions">
-    <button id="search-open" class="search-trigger" type="button" aria-label="${isEn ? "Search guides and labs" : "搜索全书"}">
+    <button id="search-open" class="search-trigger" type="button" aria-label="${isEn ? "Search chapters and labs" : "搜索全书"}">
       <span>${searchLabel}</span>
       <kbd>⌘K</kbd>
     </button>
@@ -1099,15 +1105,27 @@ function renderTopbar(base, showMenuBtn, opts = {}) {
 </header>`;
 }
 
-function renderChapterActions(sec, base) {
+function renderChapterActions(sec, base, isEn = false) {
   const labHash =
     sec.slug === "ch03" || sec.slug === "ch11" || sec.slug === "ch12"
       ? "#cost"
       : sec.slug === "ch05" || sec.slug === "ch09"
         ? "#acl"
         : "#trace";
-  const issueUrl = `${REPO_URL}/issues/new?template=errata-and-feedback.yml&title=${encodeURIComponent(`[勘误] ${sec.title}`)}`;
+  const issuePrefix = isEn ? "[EN Errata]" : "[勘误]";
+  const issueUrl = `${REPO_URL}/issues/new?template=errata-and-feedback.yml&title=${encodeURIComponent(`${issuePrefix} ${sec.title}`)}`;
   const sourceUrl = `${GITHUB_BASE}${sec.file}`;
+  if (isEn) {
+    return `<div class="chapter-actions">
+  <span>Found this chapter useful, or spotted a technical issue?</span>
+  <div class="chapter-actions-btns">
+    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ Star on GitHub</a>
+    <a class="btn-icon" href="${escapeHtml(issueUrl)}" target="_blank" rel="noopener noreferrer">Report Errata</a>
+    <a class="btn-icon" href="${base}en/labs/${labHash}">Interactive Labs</a>
+    <a class="btn-icon" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">View Source</a>
+  </div>
+</div>`;
+  }
   return `<div class="chapter-actions">
   <span>觉得本章有启发，或发现了细节问题？</span>
   <div class="chapter-actions-btns">
@@ -1120,10 +1138,10 @@ function renderChapterActions(sec, base) {
 }
 
 function renderSearchModal(isEn = false) {
-  return `<div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="${isEn ? "Search guides and labs" : "全书搜索"}">
+  return `<div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="${isEn ? "Search English edition and labs" : "全书搜索"}">
   <div class="search-modal">
     <div class="search-input-row">
-      <input id="search-input" type="search" placeholder="${isEn ? "Search by topic or identifier (↑↓ to select, Enter to open, Esc to close)…" : "搜索小节、概念、协议或标识符（↑↓ 选择，Enter 跳转，Esc 关闭）…"}" autocomplete="off" />
+      <input id="search-input" type="search" placeholder="${isEn ? "Search chapters, protocols, or code symbols (↑↓ to select, Enter to open, Esc to close)…" : "搜索小节、概念、协议或标识符（↑↓ 选择，Enter 跳转，Esc 关闭）…"}" autocomplete="off" />
     </div>
     <div id="search-results" class="search-results"></div>
   </div>
@@ -1150,20 +1168,82 @@ function renderSidebar(sections, activeSlug, base) {
   return `<aside id="sidebar" class="sidebar" aria-label="全书目录">${chunks.join("\n")}</aside>`;
 }
 
-function renderEnSidebar(activeSlug, base) {
-  const chunks = ['<div class="nav-part">English Preview (v2.2)</div>'];
-  for (const page of EN_PAGES) {
-    const href = `${base}en/${page.slug ? `${page.slug}/` : ""}`;
-    const cls = page.slug === activeSlug ? "nav-link active" : "nav-link";
-    chunks.push(`<a class="${cls}" href="${href}">${escapeHtml(page.navTitle)}</a>`);
+function renderEnSidebar(enSections, activeSlug, base) {
+  const chunks = [
+    `<div class="nav-part">English Edition (${BOOK_VERSION})</div>`,
+    `<a class="${activeSlug === "" ? "nav-link active" : "nav-link"}" href="${base}en/">Overview &amp; 30s Quickstart</a>`,
+  ];
+  let lastPart = null;
+  for (const sec of enSections) {
+    if (sec.part && sec.part !== lastPart) {
+      chunks.push(`<div class="nav-part">${escapeHtml(sec.part)}</div>`);
+      lastPart = sec.part;
+    }
+    const cls = sec.slug === activeSlug ? "nav-link active" : "nav-link";
+    chunks.push(`<a class="${cls}" href="${base}en/${sec.slug}/">${escapeHtml(sec.title)}</a>`);
   }
   chunks.push(
     `<div class="nav-part">Resources</div>` +
-      `<a class="nav-link" href="${base}en/labs/">Interactive Labs</a>` +
+      `<a class="nav-link" href="${base}en/labs/">Interactive Engineering Labs</a>` +
       `<a class="nav-link" href="${base}">Chinese Full Edition (16 Chapters)</a>` +
-      `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
+      `<div class="sidebar-ext"><a class="btn-icon" href="${base}en/labs/">Labs</a><a class="btn-icon" href="${base}">中文</a><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
   );
-  return `<aside id="sidebar" class="sidebar" aria-label="English Preview Navigation">${chunks.join("\n")}</aside>`;
+  return `<aside id="sidebar" class="sidebar" aria-label="English Edition Navigation">${chunks.join("\n")}</aside>`;
+}
+
+function renderEnHomeEmblemSvg() {
+  return `<svg viewBox="0 0 640 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three-Layer Architecture: Model + Harness + Control Plane" style="width:100%;height:auto;display:block">
+  <rect x="2" y="8" width="636" height="360" rx="8" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1.4" />
+  <g stroke="#38BDF8" stroke-width="2" fill="none">
+    <path d="M2 30 L2 8 L24 8" /><path d="M616 8 L638 8 L638 30" />
+    <path d="M2 346 L2 368 L24 368" /><path d="M616 368 L638 368 L638 346" />
+  </g>
+  <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.6">03 · CONTROL PLANE</text>
+  <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="10">Sessions · Event Sourcing · Durability · Policy &amp; Budgets</text>
+  <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />
+  <text x="40" y="82" fill="#93C5FD" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.6">02 · DETERMINISTIC HARNESS</text>
+  <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="10.2">Deterministic Loop &amp; Boundary Shell</text>
+  <g font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="11">
+    <rect x="40" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="53" y="119" fill="#F1F5F9" font-weight="600">Context &amp; KV Cache</text>
+    <text x="53" y="133" fill="#94A3B8" font-size="9.2">Stable Prefix · 2-Stage Compact</text>
+    <rect x="40" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="53" y="170" fill="#F1F5F9" font-weight="600">ACI Tools &amp; Skills</text>
+    <text x="53" y="184" fill="#94A3B8" font-size="9.2">Narrow Contracts · Code Mode</text>
+    <rect x="40" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="53" y="221" fill="#F1F5F9" font-weight="600">File-First Memory</text>
+    <text x="53" y="235" fill="#94A3B8" font-size="9.2">Hybrid RRF · ACL Pre-Filter</text>
+    <rect x="434" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="447" y="119" fill="#F1F5F9" font-weight="600">Sandbox &amp; Worktree</text>
+    <text x="447" y="133" fill="#94A3B8" font-size="9.2">MicroVM · Zero-Cred Proxy</text>
+    <rect x="434" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="447" y="170" fill="#F1F5F9" font-weight="600">Policy &amp; Security</text>
+    <text x="447" y="184" fill="#94A3B8" font-size="9.2">Fail-Closed · Taint Guard</text>
+    <rect x="434" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
+    <text x="447" y="221" fill="#F1F5F9" font-weight="600">Evals &amp; Economics</text>
+    <text x="447" y="235" fill="#94A3B8" font-size="9.2">pass^k · Cache Cost Ledger</text>
+  </g>
+  <g stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.72">
+    <line x1="206" y1="121" x2="255" y2="137" /><line x1="206" y1="172" x2="246" y2="172" /><line x1="206" y1="223" x2="255" y2="207" />
+    <line x1="434" y1="121" x2="385" y2="137" /><line x1="434" y1="172" x2="394" y2="172" /><line x1="434" y1="223" x2="385" y2="207" />
+  </g>
+  <circle cx="320" cy="172" r="74" fill="#0B1324" stroke="#38BDF8" stroke-width="1.5" />
+  <circle cx="320" cy="172" r="63" fill="none" stroke="#1E3A8A" stroke-width="1" stroke-dasharray="4 4" />
+  <polygon points="320,118 367,145 367,199 320,226 273,199 273,145" fill="#13264A" stroke="#38BDF8" stroke-width="1.25" />
+  <circle cx="320" cy="118" r="3.5" fill="#F59E0B" />
+  <text x="320" y="166" text-anchor="middle" fill="#FFFFFF" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">01 · MODEL</text>
+  <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="9.8">Probabilistic Kernel</text>
+  <line x1="40" y1="264" x2="600" y2="264" stroke="#1D3357" stroke-width="1" />
+  <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="10.6" letter-spacing="0.2">Contain probabilistic model uncertainty inside deterministic software engineering</text>
+  <g font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2">
+    <rect x="22" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="64" y="339" text-anchor="middle" fill="#BAE6FD">MCP 2026</text>
+    <rect x="116" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="158" y="339" text-anchor="middle" fill="#BAE6FD">A2A v1.0</text>
+    <rect x="210" y="322" width="62" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="241" y="339" text-anchor="middle" fill="#BAE6FD">ACP</text>
+    <rect x="282" y="322" width="108" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="336" y="339" text-anchor="middle" fill="#BAE6FD">AG-UI / A2UI</text>
+    <rect x="400" y="322" width="102" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="451" y="339" text-anchor="middle" fill="#BAE6FD">OTel GenAI</text>
+    <rect x="512" y="322" width="106" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" /><text x="565" y="339" text-anchor="middle" fill="#FDE68A">HITL / Lease</text>
+  </g>
+</svg>`;
 }
 
 function renderHomeEmblemSvg() {
@@ -1270,8 +1350,11 @@ function buildSite(outDir) {
     copyFileSync(socialPreviewSrc, path.join(stageDir, "assets", "og-cover.png"));
 
     const stats = computeBookStats();
+    const enStats = computeEnBookStats();
     const sections = loadBookSections();
+    const enSections = loadEnBookSections();
     const slugByRelPath = new Map(sections.map((s) => [s.file, s.slug]));
+    const enSlugByRelPath = new Map(enSections.map((s) => [s.file, s.slug]));
     const searchChunks = [];
 
     let totalSvgs = 0;
@@ -1322,6 +1405,12 @@ function buildSite(outDir) {
 
       const enTargetSlug = ZH_TO_EN_SLUG[sec.slug];
       const switchHref = enTargetSlug ? `${base}en/${enTargetSlug}/` : `${base}en/`;
+      const zhAlternates = enTargetSlug
+        ? [
+            { hreflang: "zh-CN", href: `${SITE_ORIGIN}/${sec.slug}/` },
+            { hreflang: "en", href: `${SITE_ORIGIN}/en/${enTargetSlug}/` },
+          ]
+        : [];
 
       const pageHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1331,6 +1420,7 @@ ${renderHeadMeta({
   description: pageDesc,
   canonicalPath: `/${sec.slug}/`,
   base,
+  alternates: zhAlternates,
 })}
 </head>
 <body data-base="${base}">
@@ -1373,7 +1463,7 @@ ${renderSearchModal()}
         canonicalPath: "/labs/",
         switchHref: "../en/labs/",
         switchAria: "Switch to English labs",
-        title: "互动工程实验室 — AI Agent 工程（v2.2）",
+        title: "互动工程实验室 — AI Agent 工程（v2.3）",
         description:
           "零后端浏览器内互动实验：KV Cache 与模型选型 Cost per Solved Task 模拟器、Hybrid RRF + 文档级 ACL 隔离实验室、Agent 执行轨迹回放器与 pass@k / pass^k 计算器。",
         crumbHtml: `<a href="../">← 返回《AI Agent 工程》首页</a> · <a href="../en/labs/" data-lang-switch="1">English Labs</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">配套 TypeScript 源码</a>`,
@@ -1386,10 +1476,10 @@ ${renderSearchModal()}
         canonicalPath: "/en/labs/",
         switchHref: "../../labs/",
         switchAria: "Switch to Chinese labs",
-        title: "Interactive Engineering Labs — AI Agent Engineering",
+        title: "Interactive Engineering Labs — AI Agent Engineering (v2.3)",
         description:
           "Explore caching costs, document permissions, and repeated-run reliability. Zero-backend browser simulations aligned with the MIT TypeScript reference harness.",
-        crumbHtml: `<a href="../">← English overview</a> · <a href="../../labs/" data-lang-switch="1">中文实验室</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">TypeScript source</a>`,
+        crumbHtml: `<a href="../">← English Edition home</a> · <a href="../../labs/" data-lang-switch="1">中文实验室</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">TypeScript source</a>`,
       },
     ];
     for (const r of labsRoutes) {
@@ -1422,26 +1512,118 @@ ${renderSearchModal(isEn)}
       writeFileSync(path.join(r.outDir, "index.html"), labsHtml, "utf8");
     }
 
-    // English search index (`en/search-index.json`) covering EN_PAGES + English labs
-    const stripHtmlPlain = (html) =>
-      html
-        .replace(/<script[\s\S]*?<\/script>/gi, " ")
-        .replace(/<style[\s\S]*?<\/style>/gi, " ")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/\s+/g, " ")
-        .trim();
-    const enSearchChunks = [
-      ...EN_PAGES.map((p) => ({
-        slug: p.slug ? `en/${p.slug}` : "en",
-        hash: "",
-        chapterTitle: p.navTitle,
-        sectionTitle: p.title,
-        body: stripHtmlPlain(p.bodyHtml),
-      })),
+    // Full 16-Chapter English Concise Edition (`/en/<slug>/`) + subsection search index
+    const enSearchChunks = [];
+    let enTotalSvgs = 0;
+    for (let i = 0; i < enSections.length; i++) {
+      const sec = enSections[i];
+      const base = "../../";
+      const ctx = createRenderContext({
+        preferPrintCidFonts: false,
+        stripSvgFiltersForPrint: false,
+        headingIdPrefix: "",
+        resolveHref: (mdAbsPath, href) => {
+          if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
+          const [filePart, hashPart] = href.split("#");
+          if (!filePart) return `#${hashPart ?? ""}`;
+          if (filePart === "../labs/" || filePart === "./labs/" || filePart === "labs/") {
+            return `${base}en/labs/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
+          const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
+          if (relToRoot === "en/labs") {
+            return `${base}en/labs/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          if (relToRoot === "labs") {
+            return `${base}labs/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          if (enSlugByRelPath.has(relToRoot)) {
+            return `${base}en/${enSlugByRelPath.get(relToRoot)}/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          if (slugByRelPath.has(relToRoot)) {
+            return `${base}${slugByRelPath.get(relToRoot)}/${hashPart ? `#${hashPart}` : ""}`;
+          }
+          return `${GITHUB_BASE}${relToRoot}${hashPart ? `#${hashPart}` : ""}`;
+        },
+      });
+
+      const articleHtml = renderMarkdown(sec.md, sec.absPath, ctx);
+      enTotalSvgs += ctx.svgCounter;
+
+      for (const chunk of extractSectionSearchChunks(sec)) {
+        enSearchChunks.push({
+          ...chunk,
+          slug: `en/${chunk.slug}`,
+        });
+      }
+
+      const prev = i > 0 ? enSections[i - 1] : null;
+      const next = i + 1 < enSections.length ? enSections[i + 1] : null;
+      const enPager = `<nav class="pager" aria-label="Chapter pagination">
+        ${
+          prev
+            ? `<a class="pager-card prev" href="${base}en/${prev.slug}/"><div class="pager-label">← Previous</div><div class="pager-title">${escapeHtml(prev.title)}</div></a>`
+            : `<a class="pager-card prev" href="${base}en/"><div class="pager-label">← Overview</div><div class="pager-title">English Edition Home</div></a>`
+        }
+        ${next ? `<a class="pager-card next" href="${base}en/${next.slug}/"><div class="pager-label">Next →</div><div class="pager-title">${escapeHtml(next.title)}</div></a>` : "<div></div>"}
+      </nav>`;
+
+      const tocRailHtml =
+        ctx.headings.length > 0
+          ? `<aside class="toc-rail" aria-label="On this page">
+              <div class="toc-rail-title">On this page</div>
+              ${ctx.headings.map((h) => `<a class="lvl-${h.level}" href="#${h.id}">${escapeHtml(h.text)}</a>`).join("\n")}
+            </aside>`
+          : `<aside class="toc-rail"></aside>`;
+
+      const pageDesc = extractChapterDescription(
+        sec.md,
+        `AI Agent Engineering (2nd Ed. / 2026) — ${sec.part ? `${sec.part} · ` : ""}${sec.title}`
+      );
+      const zhTargetSlug = EN_TO_ZH_SLUG[sec.slug] ?? "";
+      const switchHref = zhTargetSlug ? `${base}${zhTargetSlug}/` : base;
+      const enAlternates = [
+        { hreflang: "zh-CN", href: `${SITE_ORIGIN}/${zhTargetSlug ? `${zhTargetSlug}/` : ""}` },
+        { hreflang: "en", href: `${SITE_ORIGIN}/en/${sec.slug}/` },
+      ];
+
+      const enHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+${renderHeadMeta({
+  title: `${sec.title} — AI Agent Engineering (2nd Ed. / 2026)`,
+  description: pageDesc,
+  canonicalPath: `/en/${sec.slug}/`,
+  base,
+  alternates: enAlternates,
+})}
+</head>
+<body data-base="${base}">
+${renderTopbar(base, true, { lang: "en", switchHref })}
+<div class="layout">
+  ${renderEnSidebar(enSections, sec.slug, base)}
+  <main class="content-wrap">
+    <article>
+      ${sec.part ? `<div class="part-kicker">${escapeHtml(sec.part)}</div>` : ""}
+      ${articleHtml}
+    </article>
+    ${renderChapterActions(sec, base, true)}
+    ${enPager}
+  </main>
+  ${tocRailHtml}
+</div>
+${renderSearchModal(true)}
+<script src="${base}assets/app.js"></script>
+</body>
+</html>
+`;
+      const enOutDir = path.join(stageDir, "en", sec.slug);
+      mkdirSync(enOutDir, { recursive: true });
+      writeFileSync(path.join(enOutDir, "index.html"), enHtml, "utf8");
+    }
+
+    // Append English Interactive Labs entries to `en/search-index.json`
+    enSearchChunks.push(
       {
         slug: "en/labs",
         hash: "#cost",
@@ -1462,58 +1644,163 @@ ${renderSearchModal(isEn)}
         chapterTitle: "Interactive Labs",
         sectionTitle: "3. Trace Replay & Reliability",
         body: "pass@k vs pass^k repeated run reliability calculator and illustrative execution traces for coding agent bug fix, HITL refund idempotency, INV-01 truncated write guard, and INV-02 doom-loop pairing.",
-      },
-    ];
+      }
+    );
     mkdirSync(path.join(stageDir, "en"), { recursive: true });
     writeFileSync(path.join(stageDir, "en", "search-index.json"), JSON.stringify(enSearchChunks), "utf8");
 
-    // Curated English Preview Edition (`/en/` and `/en/<slug>/`)
-    for (let i = 0; i < EN_PAGES.length; i++) {
-      const page = EN_PAGES[i];
-      const base = page.slug ? "../../" : "../";
-      const canonicalPath = page.slug ? `/en/${page.slug}/` : "/en/";
-      const prev = i > 0 ? EN_PAGES[i - 1] : null;
-      const next = i + 1 < EN_PAGES.length ? EN_PAGES[i + 1] : null;
-      const enPager = `<nav class="pager" aria-label="English Preview Pagination">
-        ${prev ? `<a class="pager-card prev" href="${base}en/${prev.slug ? `${prev.slug}/` : ""}"><div class="pager-label">← Previous</div><div class="pager-title">${escapeHtml(prev.navTitle)}</div></a>` : "<div></div>"}
-        ${next ? `<a class="pager-card next" href="${base}en/${next.slug ? `${next.slug}/` : ""}"><div class="pager-label">Next →</div><div class="pager-title">${escapeHtml(next.navTitle)}</div></a>` : "<div></div>"}
-      </nav>`;
-      const zhTargetSlug = EN_TO_ZH_SLUG[page.slug] ?? "";
-      const switchHref = zhTargetSlug ? `${base}${zhTargetSlug}/` : base;
-      const enAlternates = [
-        { hreflang: "zh-CN", href: `${SITE_ORIGIN}/${zhTargetSlug ? `${zhTargetSlug}/` : ""}` },
-        { hreflang: "en", href: `${SITE_ORIGIN}${canonicalPath}` },
-      ];
-      const enHtml = `<!DOCTYPE html>
+    // Legacy `/en/checklist/` redirect stub -> `/en/appendix-c/`
+    const checklistRedirectHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
-${renderHeadMeta({
-  title: `${page.title} — AI Agent Engineering (v2.2)`,
-  description: page.description,
-  canonicalPath,
-  base,
-  alternates: enAlternates,
-})}
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Moved to Appendix C: Production Go-Live Checklist — AI Agent Engineering</title>
+<meta name="robots" content="noindex, follow" />
+<link rel="canonical" href="${SITE_ORIGIN}/en/appendix-c/" />
+<meta http-equiv="refresh" content="0; url=../appendix-c/" />
 </head>
-<body data-base="${base}">
-${renderTopbar(base, true, { lang: "en", switchHref })}
-<div class="layout">
-  ${renderEnSidebar(page.slug, base)}
-  <main class="content-wrap">
-    <article>${page.bodyHtml}</article>
-    ${enPager}
-  </main>
-  <aside class="toc-rail"></aside>
-</div>
-${renderSearchModal(true)}
-<script src="${base}assets/app.js"></script>
+<body style="font-family:system-ui,-apple-system,sans-serif;padding:48px 24px;text-align:center;">
+  <p>The Production Go-Live Checklist has moved to <a href="../appendix-c/">Appendix C: Production Go-Live Checklist</a>.</p>
 </body>
 </html>
 `;
-      const enOutDir = page.slug ? path.join(stageDir, "en", page.slug) : path.join(stageDir, "en");
-      mkdirSync(enOutDir, { recursive: true });
-      writeFileSync(path.join(enOutDir, "index.html"), enHtml, "utf8");
+    const checklistDir = path.join(stageDir, "en", "checklist");
+    mkdirSync(checklistDir, { recursive: true });
+    writeFileSync(path.join(checklistDir, "index.html"), checklistRedirectHtml, "utf8");
+
+    // English Concise Edition Home Page (`/en/index.html`)
+    const enPartGroups = [];
+    for (const sec of enSections) {
+      const groupName = sec.part ?? "Preface & Reader Guide";
+      let group = enPartGroups.find((g) => g.name === groupName);
+      if (!group) {
+        group = { name: groupName, items: [] };
+        enPartGroups.push(group);
+      }
+      group.items.push(sec);
     }
+    const enHomeDesc = `Open-source AI Agent production engineering monograph (${BOOK_VERSION}, English Concise Edition). Verify locally in 30 seconds: npm run eval:offline reproduces NaiveLoop 20% vs GuardedHarness 100%, npm test runs ${stats.testCount} tests, test:conformance runs 12 Fail-Closed invariants. ${enStats.enChapterCount} chapters, ${enTotalSvgs} English vector SVGs, ${stats.tsLinesLabel} zero-dependency TypeScript lines, and free pure-vector PDF.`;
+    const enHomeAlternates = [
+      { hreflang: "zh-CN", href: `${SITE_ORIGIN}/` },
+      { hreflang: "en", href: `${SITE_ORIGIN}/en/` },
+    ];
+    const enHomeHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+${renderHeadMeta({
+  title: "AI Agent Engineering (2nd Ed. / 2026): From Model + Harness to Production Control Planes — Keith",
+  description: enHomeDesc,
+  canonicalPath: "/en/",
+  base: "../",
+  alternates: enHomeAlternates,
+})}
+</head>
+<body data-base="../">
+${renderTopbar("../", false, { lang: "en", switchHref: "../" })}
+<main class="home-wrap">
+  <section class="hero-card">
+    <div>
+      <div class="hero-kicker">SECOND EDITION · ${BOOK_VERSION} (2026) · ENGLISH EDITION · BY KEITH</div>
+      <h1>AI Agent Engineering</h1>
+      <p class="hero-sub">An open-source production systems monograph for engineers and architects. Do not take ${escapeHtml(enStats.enWordsLabel)} on faith — verify 3 engineering invariants locally in 30 seconds first.</p>
+      <div class="hero-formula">
+        Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
+      </div>
+      <div class="hero-ctas">
+        <a class="cta-primary" href="#verify">Verify 3 Things First ↓</a>
+        <a class="cta-secondary" href="./preface/">Start Reading (Preface)</a>
+        <a class="cta-secondary" href="./labs/">Zero-Backend Labs</a>
+        <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">Free Vector PDF (EN)</a>
+        <a class="cta-secondary" href="../" data-lang-switch="1">中文完整版</a>
+        <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub</a>
+      </div>
+    </div>
+    <div>${renderEnHomeEmblemSvg()}</div>
+  </section>
+
+  <section id="verify" aria-label="30-Second Local Verification" style="margin:0 0 30px 0;">
+    <h2 style="margin:0 0 6px 0;font-size:22px;">Verify 3 Things First, Then Decide Whether to Read</h2>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Requires Node.js &ge; 22, zero third-party runtime dependencies, and no API key.</p>
+    <div class="home-feature-grid" style="margin-bottom:14px;">
+      <div class="home-feature-card">
+        <strong>① 20-Task Offline Suite: Naive vs Guarded</strong>
+        <span><code>npm run eval:offline</code> → NaiveLoop <b>20.0%</b> vs GuardedHarness <b>100.0%</b> (<code>pass^5</code>, 20 tasks × 5 trials). Deterministic author-constructed fixtures testing harness boundaries rather than model intelligence.</span>
+      </div>
+      <div class="home-feature-card">
+        <strong>② Every Guardrail Backed by Code &amp; Tests</strong>
+        <span><code>npm test</code> → ${stats.testCount} passing tests (including 14 cloud production guards and 26 interaction invariants); <code>npm run test:conformance</code> → 12/12 PASS (<code>INV-01</code>..<code>INV-12</code>).</span>
+      </div>
+      <a class="home-feature-card" href="./labs/">
+        <strong>③ Try Directly in Your Browser (/en/labs/) →</strong>
+        <span>Zero-backend interactive simulations: tune KV cache and model tiers (<code>Cost per Solved Task</code>), compare ACL pre-filter vs post-filter, and replay traces with <code>pass@k</code> vs <code>pass^k</code>.</span>
+      </a>
+    </div>
+    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
+cd ai-agent-engineering/code-examples &amp;&amp; npm ci
+npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
+    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
+      <strong>End-to-end verifiability contract:</strong> Every referenced class, invariant, and metric is verified in CI against <code>code-examples/</code>; all ${stats.refCount} primary sources are indexed in <a href="../appendix-b/">Appendix B</a>; every metric on this page is computed live at build time; and illustrative scenarios or heuristic thresholds are explicitly labeled as non-measured.
+    </p>
+  </section>
+
+  <section class="metrics-grid" aria-label="English Edition Metrics">
+    <div class="metric-box">
+      <div class="metric-num">${enStats.enChapterCount}<span>Ch</span></div>
+      <div class="metric-desc">6 Parts + ${enStats.enAppendixCount} Appendices · ${escapeHtml(enStats.enWordsLabel)} concise monograph</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-num">${stats.testCount}<span>Tests</span></div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} zero-dep TS · 12 conformance · 100% vs 20% offline eval</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-num">${enTotalSvgs}<span>SVGs</span></div>
+      <div class="metric-desc">Bespoke English vector diagrams · Click to zoom · Light/Dark</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-num">${stats.refCount}<span>Sources</span></div>
+      <div class="metric-desc">Primary papers, protocol specs &amp; open-source repos verified in CI</div>
+    </div>
+  </section>
+
+  <section class="home-feature-grid" aria-label="Featured Reading & Lab Entry Points">
+    <a class="home-feature-card" href="./labs/">
+      <strong>Interactive Engineering Labs (/en/labs/) →</strong>
+      <span>Explore KV cache economics, document ACL pre-filtering vs post-filtering, and trace replay + <code>pass^k</code> reliability directly in your browser.</span>
+    </a>
+    <a class="home-feature-card" href="./appendix-a/">
+      <strong>Reference Harness &amp; Conformance (/en/appendix-a/) →</strong>
+      <span>${escapeHtml(stats.tsLinesLabel)} lines of zero-dependency TypeScript, ${stats.testCount} tests, 12 Fail-Closed conformance invariants, and 5 runnable end-to-end demos.</span>
+    </a>
+    <a class="home-feature-card" href="./appendix-c/">
+      <strong>Production Go-Live Checklist (/en/appendix-c/) →</strong>
+      <span>A concrete pre-production verification matrix spanning context budgets, zero-credential sandboxes, idempotency, security, evals, and UI projections.</span>
+    </a>
+  </section>
+
+  <section>
+    <h2 style="margin:0 0 6px 0;font-size:22px;">Full Table of Contents</h2>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Press <code>⌘K</code> / <code>Ctrl+K</code> or <code>/</code> at any time to search all subsections and code symbols. Text is licensed under CC BY-NC-SA 4.0; companion code is MIT licensed.</p>
+    <div class="home-toc-grid">
+      ${enPartGroups
+        .map(
+          (g) => `<div class="home-part-card">
+            <h3>${escapeHtml(g.name)}</h3>
+            <ul>
+              ${g.items.map((it) => `<li><a href="./${it.slug}/">${escapeHtml(it.title)}</a></li>`).join("\n")}
+            </ul>
+          </div>`
+        )
+        .join("\n")}
+    </div>
+  </section>
+</main>
+${renderSearchModal(true)}
+<script src="../assets/app.js"></script>
+</body>
+</html>
+`;
+    writeFileSync(path.join(stageDir, "en", "index.html"), enHomeHtml, "utf8");
 
     const partGroups = [];
     for (const sec of sections) {
@@ -1557,7 +1844,7 @@ ${renderTopbar("./", false)}
         <a class="cta-primary" href="#verify">先验 3 件事 ↓</a>
         <a class="cta-secondary" href="./labs/">打开零后端实验室</a>
         <a class="cta-secondary" href="./preface/">开始阅读（序言）</a>
-        <a class="cta-secondary" href="./en/">English Preview</a>
+        <a class="cta-secondary" href="./en/">English Edition (16 Ch)</a>
         <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">免费下载矢量 PDF</a>
         <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub</a>
       </div>
@@ -1615,8 +1902,8 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
       <span>在浏览器里直接调参 KV Cache 与模型选型 Cost per Solved Task、验证 ACL 前置过滤与后置过滤差异、单步回放 Agent 执行轨迹。</span>
     </a>
     <a class="home-feature-card" href="./en/">
-      <strong>English Preview Edition (/en/) →</strong>
-      <span>面向国际读者的精选架构导读、生产检查清单与纯英文互动实验室，30 秒可复现全部核心不变量。</span>
+      <strong>English Concise Edition (/en/) →</strong>
+      <span>全书 16 章 + 2 篇附录纯英文精编版（${escapeHtml(enStats.enWordsLabel)}），配备 ${enTotalSvgs} 张专属英文原生矢量图、免费英文纯矢量 PDF 与纯英文互动实验室。</span>
     </a>
     <a class="home-feature-card" href="./appendix-a/">
       <strong>配套参考工程与合规套件 (/appendix-a/) →</strong>
@@ -1674,7 +1961,7 @@ ${renderSearchModal()}
 `;
     writeFileSync(path.join(stageDir, "404.html"), notFoundHtml, "utf8");
 
-    // robots.txt & sitemap.xml (with <lastmod>, labs, and EN preview routes)
+    // robots.txt & sitemap.xml (with <lastmod>, labs, and full 16-chapter EN edition routes)
     writeFileSync(
       path.join(stageDir, "robots.txt"),
       `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`,
@@ -1685,8 +1972,9 @@ ${renderSearchModal()}
       `${SITE_ORIGIN}/`,
       ...sections.map((s) => `${SITE_ORIGIN}/${s.slug}/`),
       `${SITE_ORIGIN}/labs/`,
+      `${SITE_ORIGIN}/en/`,
+      ...enSections.map((s) => `${SITE_ORIGIN}/en/${s.slug}/`),
       `${SITE_ORIGIN}/en/labs/`,
-      ...EN_PAGES.map((p) => `${SITE_ORIGIN}/en/${p.slug ? `${p.slug}/` : ""}`),
     ];
     const sitemapXml =
       `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -1709,7 +1997,7 @@ ${renderSearchModal()}
     }
     if (backupDir) rmSync(backupDir, { recursive: true, force: true });
     console.log(
-      `Built multi-page online reading site (${sections.length} zh pages + 2 labs + ${EN_PAGES.length} en pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
+      `Built multi-page online reading site (${sections.length} zh pages + ${enSections.length + 1} en pages + 2 labs, ${searchChunks.length} zh / ${enSearchChunks.length} en searchable subsections, ${totalSvgs} zh + ${enTotalSvgs} en inline SVGs, ${stats.hanziWanLabel} / ${enStats.enWordsLabel}): ${resolvedOutDir}`
     );
   } catch (err) {
     rmSync(stageDir, { recursive: true, force: true });

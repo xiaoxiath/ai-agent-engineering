@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 518" width="1120" height="518" role="img" aria-label="Execution-Domain Tripartite Isolation">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="514" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 6-1 · SANDBOX</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Execution-Domain Tripartite Isolation</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Separate Agent reasoning, sibling Tool/MCP execution, and Remote Credential Proxy domains inside each run</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="102" width="336" height="326" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="42" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#1E3A8A">DOMAIN 1 · AGENT</text>
+  <text x="350" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#1E3A8A">Untrusted</text>
+  <rect x="46" y="144" width="300" height="120" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="58" y="167" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">What Agent Domain Sees</text>
+  <text x="58" y="187" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Read/Write /workspace only</text>
+  <text x="58" y="205.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Controlled model channel</text>
+  <text x="58" y="224.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Session dir &amp; scratchpads</text>
+  <text x="58" y="242.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">NO platform CLI binaries</text>
+  <rect x="46" y="280" width="300" height="128" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="58" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Explicitly Blocked Here</text>
+  <text x="58" y="323" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Mount-masked proprietary CLIs</text>
+  <text x="58" y="341.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">ZERO long-lived API keys/DB</text>
+  <text x="58" y="360.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Cannot forge publish receipts</text>
+  <text x="58" y="378.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Scoped ephemeral sandbox</text>
+  <line x1="364" y1="265" x2="392" y2="265" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <rect x="396" y="102" width="328" height="326" rx="12" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.8"/>
+  <text x="410" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#115E59">DOMAIN 2 · TOOL/MCP</text>
+  <text x="710" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#115E59">Sibling Process</text>
+  <rect x="414" y="144" width="292" height="120" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="426" y="167" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E">What Tool Domain Sees</text>
+  <text x="426" y="187" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Read-only mounted platform CLIs</text>
+  <text x="426" y="205.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Scoped /workspace access</text>
+  <text x="426" y="224.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Short-lived single-run token</text>
+  <text x="426" y="242.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Structured MCP/tool RPC only</text>
+  <rect x="414" y="280" width="292" height="128" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="426" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Explicitly Blocked Here</text>
+  <text x="426" y="323" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Model channel &amp; session dir</text>
+  <text x="426" y="341.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Long-lived cloud AK/SK keys</text>
+  <text x="426" y="360.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Direct public storage writes</text>
+  <text x="426" y="378.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Cross-tenant filesystem paths</text>
+  <line x1="724" y1="265" x2="752" y2="265" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <rect x="756" y="102" width="336" height="326" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="770" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#4C1D95">DOMAIN 3 · PROXY</text>
+  <text x="1078" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#4C1D95">Trusted Host</text>
+  <rect x="774" y="144" width="300" height="120" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="786" y="167" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#5B21B6">Exclusive Responsibilities</text>
+  <text x="786" y="187" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Holds long-lived secrets/keys</text>
+  <text x="786" y="205.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Injects auth per domain allowlist</text>
+  <text x="786" y="224.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Executes privileged writes</text>
+  <text x="786" y="242.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Enforces egress &amp; 413 caps</text>
+  <rect x="774" y="280" width="300" height="128" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="786" y="303" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Terminal Commit Discipline</text>
+  <text x="786" y="323" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Does NOT mount /workspace</text>
+  <text x="786" y="341.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Close proxy context &amp; drain</text>
+  <text x="786" y="360.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">in-flight writes before commit</text>
+  <text x="786" y="378.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Never trusts agent self-receipt</text>
+  <rect x="28" y="446" width="1064" height="52" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="46" y="477" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#334155">Scope note: Tripartite isolation partitions privileges inside one run (distinct from Ch. 12 cloud three planes). LocalRestrictedSandbox is for trusted repos only.</text>
+</svg>

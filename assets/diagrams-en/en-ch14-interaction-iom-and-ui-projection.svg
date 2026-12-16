@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 538" width="1120" height="538" role="img" aria-label="Human-Agent Control Loops, IOM &amp; Anti-Deception UI Projection">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="534" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 14-1 · INTERACT</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Human-Agent Control Loops, IOM &amp; Anti-Deception UI Projection</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Replace bare chatboxes with Presence x Consequence, Reversibility Exchange Law, 5 IOM objects, and L0-L3 server projection</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="102" width="520" height="212" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="42" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#1E3A8A">PRESENCE x CONSEQUENCE</text>
+  <text x="534" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#1E3A8A">Reversibility Law</text>
+  <rect x="46" y="140" width="234" height="72" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="58" y="163" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#065F46">L0 Read / L1 Reversible</text>
+  <text x="58" y="183" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Auto-run + collapsed summary</text>
+  <text x="58" y="201.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Worktree / Checkpoint / Undo</text>
+  <rect x="294" y="140" width="236" height="72" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="306" y="163" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#9F1239">L2 Compensable / L3 Risk</text>
+  <text x="306" y="183" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Inline confirm or bound HITL</text>
+  <text x="306" y="201.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Forbid &apos;always&apos; on L3 actions</text>
+  <rect x="46" y="226" width="484" height="72" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="60" y="249" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1D4ED8">Reversibility Exchange Law</text>
+  <text x="60" y="270" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Lift reversibility 1 level (e.g. rm -&gt; _to-clean/ staging, push -&gt; Draft PR)</text>
+  <text x="60" y="288" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">-&gt; Approval friction legally drops 1 level, cutting &lt;2s rubber-stamping.</text>
+  <rect x="568" y="102" width="524" height="212" rx="12" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.8"/>
+  <text x="582" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#115E59">FIVE IOM OBJECTS &amp; 4 CHANNELS</text>
+  <text x="1078" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#115E59">H01-H26 Verified</text>
+  <rect x="586" y="140" width="238" height="158" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="598" y="163" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F766E">5 First-Class Objects</text>
+  <text x="598" y="183" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">1. Status (whitelisted state)</text>
+  <text x="598" y="201.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">2. Request (question/approval/</text>
+  <text x="598" y="220.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">   secret/takeover — isolated)</text>
+  <text x="598" y="238.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">3. Artifact (anti-ABA revision)</text>
+  <text x="598" y="257.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">4. Steering (commandId dedup)</text>
+  <text x="598" y="275.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">5. Control Lease (draining+epoch)</text>
+  <rect x="838" y="140" width="236" height="158" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="850" y="163" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F766E">4 Logical Channels</text>
+  <text x="850" y="183" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Command: steer/interrupt/revoke</text>
+  <text x="850" y="201.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Event: append-only facts</text>
+  <text x="850" y="220.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Display: non-blocking deltas</text>
+  <text x="850" y="238.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">SecretRef: out-of-band vault</text>
+  <text x="850" y="257.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">  (zero model/log exposure)</text>
+  <text x="850" y="275.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Stale-epoch executions === 0</text>
+  <rect x="28" y="334" width="1064" height="184" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="42" y="358" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#4C1D95">DETERMINISTIC UI INFORMATION ARCHITECTURE (ui-projection.ts)</text>
+  <text x="1078" y="358" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4C1D95">Server-Side Projection · Anti-Deception</text>
+  <rect x="46" y="372" width="244" height="128" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="58" y="395" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#5B21B6">L0-L3 Visibility Contract</text>
+  <text x="58" y="415" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">L0: Approvals/errors bypass</text>
+  <text x="58" y="433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">    all collapsing &amp; snooze</text>
+  <text x="58" y="452.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">L1: Summary &amp; proof cards</text>
+  <text x="58" y="470.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">L2: Collapsed read steps</text>
+  <text x="58" y="489.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">L3: Stripped before egress</text>
+  <rect x="306" y="372" width="246" height="128" rx="10" fill="#FFF1F2" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="318" y="395" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#9F1239">Anti-Deception Approval</text>
+  <text x="318" y="415" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Head+tail middle truncation</text>
+  <text x="318" y="433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">(preserves trailing &apos;| sh&apos;)</text>
+  <text x="318" y="452.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Escape BiDi -&gt; [U+202E]</text>
+  <text x="318" y="470.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Reject NaN / Infinity args</text>
+  <text x="318" y="489.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Primary: Decline / Approve</text>
+  <rect x="568" y="372" width="246" height="128" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="580" y="395" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#065F46">Revision-Bound Delivery</text>
+  <text x="580" y="415" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Trusts ONLY checks bound to</text>
+  <text x="580" y="433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">current artifactRevision</text>
+  <text x="580" y="452.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Flags stale_revision gaps</text>
+  <text x="580" y="470.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Isolates untrusted prose</text>
+  <text x="580" y="489.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">from system fact cards</text>
+  <rect x="830" y="372" width="244" height="128" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="842" y="395" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#5B21B6">Takeover &amp; Approval State</text>
+  <text x="842" y="415" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">pending -&gt; answered -&gt;</text>
+  <text x="842" y="433.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">delivered -&gt; executed</text>
+  <text x="842" y="452.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">(+ delivery_failed branch)</text>
+  <text x="842" y="470.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">draining + epoch + domRef</text>
+  <text x="842" y="489.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">demo:interaction verified</text>
+</svg>

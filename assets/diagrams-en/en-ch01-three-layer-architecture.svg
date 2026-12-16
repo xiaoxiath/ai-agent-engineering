@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 628" width="1120" height="628" role="img" aria-label="Production Agent Three-Layer Architecture">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="624" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 1-1 · ARCH</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Production Agent Three-Layer Architecture</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Decouple probabilistic Model reasoning, single-session deterministic Harness, and multi-session Control Plane</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="98" width="1064" height="154" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="42" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1E3A8A">LAYER 3 · CONTROL PLANE (Multi-Session Orchestration &amp; Governance)</text>
+  <text x="1078" y="122" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#1E3A8A">Crash-Safe · Multi-Tenant · Protocols</text>
+  <rect x="46" y="136" width="244" height="100" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="58" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Worktrees &amp; Leases</text>
+  <text x="58" y="179" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Isolated git worktrees</text>
+  <text x="58" y="197.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">lease_epoch fencing</text>
+  <text x="58" y="216.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Lamport Bakery lock</text>
+  <rect x="306" y="136" width="244" height="100" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="318" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Event Sourcing &amp; Durability</text>
+  <text x="318" y="179" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Monotonic JSONL log</text>
+  <text x="318" y="197.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Atomic checkpoints</text>
+  <text x="318" y="216.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Write-once callbacks</text>
+  <rect x="566" y="136" width="244" height="100" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="578" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Protocol &amp; Model Gateways</text>
+  <text x="578" y="179" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Native SSE passthrough</text>
+  <text x="578" y="197.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Wire-byte HTTP 413 cap</text>
+  <text x="578" y="216.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">MCP 2026-07-28 &amp; AG-UI</text>
+  <rect x="826" y="136" width="248" height="100" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="838" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Interaction &amp; Telemetry</text>
+  <text x="838" y="179" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">5-object IOM &amp; SecretRef</text>
+  <text x="838" y="197.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">L0-L3 UI projection</text>
+  <text x="838" y="216.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">OTel GenAI &amp; BigInt cost</text>
+  <line x1="390" y1="252" x2="390" y2="294" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <text x="376" y="278" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1D4ED8">Dispatch Task · AbortSignal · Bound ApprovalGrant</text>
+  <line x1="730" y1="294" x2="730" y2="252" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <text x="744" y="278" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#0F766E">Append-Only EventBus Stream</text>
+  <rect x="28" y="298" width="1064" height="162" rx="12" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.8"/>
+  <text x="42" y="322" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#115E59">LAYER 2 · DETERMINISTIC HARNESS (Single-Session Execution Shell)</text>
+  <text x="1078" y="322" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#115E59">Fail-Closed · Zero-Dep TypeScript</text>
+  <rect x="46" y="336" width="326" height="108" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="58" y="359" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E">Context &amp; KV Cache Stability</text>
+  <text x="58" y="379" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Code-point sorted tool schemas (INV-03)</text>
+  <text x="58" y="397.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Static prefix guard &amp; append-only history</text>
+  <text x="58" y="416.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Two-tier taint-preserving compaction</text>
+  <rect x="392" y="336" width="336" height="108" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="404" y="359" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E">Minimal Loop Kernel &amp; Hooks</text>
+  <text x="404" y="379" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">9-state explicit StopReason</text>
+  <text x="404" y="397.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">INV-01 truncated guard &amp; INV-02 zero-orphan</text>
+  <text x="404" y="416.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Two-phase auth &amp; dual-queue steer/followUp</text>
+  <rect x="748" y="336" width="326" height="108" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="760" y="359" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E">Tools, ACL Memory &amp; Quotas</text>
+  <text x="760" y="379" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Poka-Yoke ACI &amp; realpath workspace cage</text>
+  <text x="760" y="397.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">ACL pre-filtering &amp; BM25 IDF isolation (INV-04)</text>
+  <text x="760" y="416.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Zero-await TaskQuotaGuard &amp; Lethal Trifecta</text>
+  <line x1="560" y1="460" x2="560" y2="498" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)" marker-start="url(#arr-slate)"/>
+  <text x="576" y="484" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#334155">ModelRequest / ModelResponse (explicit finishReason + exact usage)</text>
+  <rect x="28" y="502" width="1064" height="108" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="42" y="526" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#4C1D95">LAYER 1 · MODEL (Stateless Probabilistic Reasoning Core)</text>
+  <text x="1078" y="526" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4C1D95">Frontier APIs · Local vLLM · ScriptedMock</text>
+  <rect x="46" y="540" width="1028" height="52" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+  <text x="560" y="571" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="600" fill="#5B21B6">interface ModelProvider { generate(req: ModelRequest, signal?: AbortSignal): Promise&lt;ModelResponse&gt; }</text>
+</svg>

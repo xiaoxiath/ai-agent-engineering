@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 510" width="1120" height="510" role="img" aria-label="Event Sourcing, Idempotency &amp; Write-Once Immutable Callbacks">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="506" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 8-1 · DURABLE</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Event Sourcing, Idempotency &amp; Write-Once Immutable Callbacks</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Survive process crashes, rolling-config races, and A -&gt; B -&gt; A rollback drift with fail-closed reconciliation</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="104" width="240" height="134" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="40" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">1. Lamport Bakery Lock</text>
+  <text x="40" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">file-lock.ts (POSIX atomic)</text>
+  <text x="40" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Unique UUID ticket dir</text>
+  <text x="40" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Zero unlink TOCTOU race</text>
+  <text x="40" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">PID liveness stale reclaim</text>
+  <line x1="268" y1="171" x2="298" y2="171" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <rect x="302" y="104" width="246" height="134" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="314" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">2. Append-Only Event Log</text>
+  <text x="314" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">event-store.ts (JSONL)</text>
+  <text x="314" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Strict monotonic seq 1..N</text>
+  <text x="314" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Torn-tail recovery on boot</text>
+  <text x="314" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Fail-loud on corrupt JSON</text>
+  <line x1="548" y1="171" x2="578" y2="171" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <rect x="582" y="104" width="244" height="134" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="594" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E">3. Atomic Checkpoint</text>
+  <text x="594" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">temp + fsync + rename</text>
+  <text x="594" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">v2. hex filename isolation</text>
+  <text x="594" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Corrupt file -&gt; fail closed</text>
+  <text x="594" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">PG17: lease_epoch fencing</text>
+  <line x1="826" y1="171" x2="856" y2="171" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <rect x="860" y="104" width="232" height="134" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="872" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#5B21B6">4. Write-Once Callback</text>
+  <text x="872" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">immutable-callback.ts</text>
+  <text x="872" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Snapshot before await</text>
+  <text x="872" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">putIfAbsent CAS winner</text>
+  <text x="872" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Strict RFC 8259 digest</text>
+  <rect x="28" y="266" width="524" height="224" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.8"/>
+  <text x="42" y="290" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#065F46">Cross-Session Idempotency</text>
+  <text x="538" y="290" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065F46">INV-09 · (tenant, key)</text>
+  <rect x="46" y="306" width="236" height="166" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="58" y="329" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Write-Ahead Intent</text>
+  <text x="58" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">1. Persist pending intent first</text>
+  <text x="58" y="367.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">2. Execute external side effect</text>
+  <text x="58" y="386.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">3. Succeeded -&gt; save receipt</text>
+  <text x="58" y="404.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">4. isError -&gt; clear pending</text>
+  <text x="58" y="423.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">   (allows safe retry)</text>
+  <rect x="296" y="306" width="238" height="166" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="308" y="329" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Crash &amp; Soft-Reject Rules</text>
+  <text x="308" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Pending left after crash:</text>
+  <text x="308" y="367.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">-&gt; Fail-closed reconcile()</text>
+  <text x="308" y="386.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Quota soft-reject / unknown:</text>
+  <text x="308" y="404.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">-&gt; NEVER persisted as</text>
+  <text x="308" y="423.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">   succeeded receipt</text>
+  <rect x="572" y="266" width="520" height="224" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="1.8"/>
+  <text x="586" y="290" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#92400E">A -&gt; B -&gt; A Drift &amp; Convergence</text>
+  <text x="1078" y="290" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#92400E">durable-runner &amp; CAS</text>
+  <rect x="590" y="306" width="234" height="166" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="602" y="329" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#92400E">decideRevisionAction()</text>
+  <text x="602" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Historical success != live ok</text>
+  <text x="602" y="367.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">A -&gt; B(fail) -&gt; A rollback:</text>
+  <text x="602" y="386.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Returns reuse | apply |</text>
+  <text x="602" y="404.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">reconcile explicitly</text>
+  <text x="602" y="423.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Never cache rejected Promise</text>
+  <rect x="838" y="306" width="236" height="166" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="850" y="329" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#92400E">Push / Pull Same Digest</text>
+  <text x="850" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Rolling replicas race finish:</text>
+  <text x="850" y="367.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">First putIfAbsent wins</text>
+  <text x="850" y="386.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Loser reads &amp; verifies digest</text>
+  <text x="850" y="404.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Strict UTF-8, no dup keys,</text>
+  <text x="850" y="423.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">safe &lt;= 53-bit ints only</text>
+</svg>

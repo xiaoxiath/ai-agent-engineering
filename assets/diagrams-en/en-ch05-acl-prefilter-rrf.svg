@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 518" width="1120" height="518" role="img" aria-label="Document-Level ACL Pre-Filtering &amp; BM25 IDF Isolation">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="514" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 5-1 · ACL RRF</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Document-Level ACL Pre-Filtering &amp; BM25 IDF Isolation</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Filter by caller principal before lexical and vector ranking to eliminate Top-K starvation and corpus-size side channels</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="98" width="1064" height="44" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="46" y="125" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" fill="#0F172A">Query: &quot;40P01 compensation policy&quot;   |   Caller: role:eng   |   Corpus: hr-1..hr-5 (role:hr) + eng-runbook (role:eng)</text>
+  <rect x="28" y="162" width="514" height="336" rx="12" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.8"/>
+  <text x="42" y="186" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#9F1239">BROKEN: Naive Post-Filter</text>
+  <text x="528" y="186" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#9F1239">0 Hits · N=6 Leaked</text>
+  <rect x="46" y="204" width="478" height="118" rx="10" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="58" y="227" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Step 1: Unconstrained BM25 + Vector Search (N = 6)</text>
+  <text x="58" y="247" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">All 6 docs enter BM25 IDF and dense cosine ranking</text>
+  <text x="58" y="265.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">hr-1 .. hr-5 match &apos;40P01&apos; + &apos;policy&apos; + vector [1, 0]</text>
+  <text x="58" y="284.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Top-5 window is 100% occupied by unauthorized HR docs</text>
+  <line x1="285" y1="322" x2="285" y2="352" stroke="#E11D48" stroke-width="2" marker-end="url(#arr-red)"/>
+  <rect x="46" y="356" width="478" height="122" rx="10" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.5"/>
+  <text x="58" y="379" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Step 2: Post-Filter Top-5 by Caller role:eng</text>
+  <text x="58" y="399" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">All 5 HR hits dropped -&gt; returns 0 results (Top-K Starvation)</text>
+  <text x="58" y="417.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Authorized eng-runbook (#6) was crowded out before filtering</text>
+  <text x="58" y="436.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">BM25 IDF statistics reflected restricted HR corpus (N=6)</text>
+  <rect x="566" y="162" width="526" height="336" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="1.8"/>
+  <text x="580" y="186" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#065F46">SAFE: Single-Pass ACL Pre-Filter</text>
+  <text x="1078" y="186" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#065F46">INV-04 · 1 Hit · N=1</text>
+  <rect x="584" y="204" width="490" height="96" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="596" y="227" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Step 1: filterAuthorizedDocs(corpus, principal)</text>
+  <text x="596" y="247" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Fail-closed: anonymous caller sees 0 ACL-protected docs</text>
+  <text x="596" y="265.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Authorized pool for role:eng contains ONLY [eng-runbook] (N = 1)</text>
+  <line x1="829" y1="300" x2="829" y2="328" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <rect x="584" y="332" width="236" height="146" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="596" y="355" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Step 2: Positive Dual-Leg</text>
+  <text x="596" y="375" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">BM25 on N=1 pool only</text>
+  <text x="596" y="393.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Cosine on N=1 pool only</text>
+  <text x="596" y="412.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Drop score &lt;= 0 hits</text>
+  <text x="596" y="430.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">(no ghost lexical ranks)</text>
+  <rect x="836" y="332" width="238" height="146" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="848" y="355" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Step 3: RRF Fusion (k=60)</text>
+  <text x="848" y="375" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Sum 1 / (60 + rank_r)</text>
+  <text x="848" y="393.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">eng-runbook ranks #1</text>
+  <text x="848" y="412.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">BM25 score identical with</text>
+  <text x="848" y="430.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">or without HR docs</text>
+</svg>

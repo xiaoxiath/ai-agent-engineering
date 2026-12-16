@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 572" width="1120" height="572" role="img" aria-label="Four-Layer Open Agent Protocol Stack (2026)">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="568" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 13-1 · STACK</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">Four-Layer Open Agent Protocol Stack (2026)</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Clean boundaries across MCP 2026-07-28, A2A v1.0, ACP, AG-UI 1.0, and A2UI / MCP Apps</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="102" width="1064" height="96" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="42" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#4C1D95">LAYER 4 · AGENT &lt;-&gt; USER STREAMING &amp; DECLARATIVE UI</text>
+  <text x="1078" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#4C1D95">AG-UI 1.0 + A2UI / MCP Apps</text>
+  <rect x="46" y="136" width="502" height="48" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="58" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#5B21B6">AG-UI 1.0: ${seq}:${frameIndex} cursor, snapshot resync, approval lanes</text>
+  <rect x="568" y="136" width="506" height="48" rx="10" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="580" y="159" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#5B21B6">A2UI allowlisted declarative UI; MCP Apps in credential-free iframes</text>
+  <rect x="28" y="214" width="1064" height="96" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="42" y="238" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1E3A8A">LAYER 3 · EDITOR / WORKBENCH &lt;-&gt; CODING AGENT RUNTIME</text>
+  <text x="1078" y="238" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#1E3A8A">ACP (Agent Client Protocol)</text>
+  <rect x="46" y="248" width="1028" height="48" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="58" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1D4ED8">Decouples IDE/CLI clients from runtimes: structured sessions, streaming diffs, terminal handles, and approval callbacks</text>
+  <rect x="28" y="326" width="1064" height="96" rx="12" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.8"/>
+  <text x="42" y="350" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#115E59">LAYER 2 · AGENT &lt;-&gt; AGENT CROSS-BOUNDARY DELEGATION</text>
+  <text x="1078" y="350" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#115E59">A2A v1.0 (Agent-to-Agent)</text>
+  <rect x="46" y="360" width="1028" height="48" rx="10" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text x="58" y="383" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0F766E">Opaque Agent Cards, async Task lifecycles, artifact handoffs, and enterprise auth across independent organizations</text>
+  <rect x="28" y="438" width="1064" height="114" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="1.8"/>
+  <text x="42" y="462" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#92400E">LAYER 1 · AGENT &lt;-&gt; TOOLS, RESOURCES &amp; PROMPTS (INV-12)</text>
+  <text x="1078" y="462" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#92400E">MCP 2026-07-28 Stateless HTTP</text>
+  <rect x="46" y="474" width="330" height="64" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="58" y="497" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#92400E">Stateless HTTP 4-Check Gate</text>
+  <text x="58" y="517" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Mcp-Method / Base64 Mcp-Name</text>
+  <text x="58" y="535.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Rejects bad headers (-32020/-32022)</text>
+  <rect x="392" y="474" width="336" height="64" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="404" y="497" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#92400E">Loopback &amp; OAuth 2.1 Safety</text>
+  <text x="404" y="517" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Host/Origin DNS-rebind guard</text>
+  <text x="404" y="535.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">RFC 9207 iss, RFC 8707, CIMD &gt; DCR</text>
+  <rect x="744" y="474" width="330" height="64" rx="10" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="756" y="497" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#92400E">Strict Security Separation</text>
+  <text x="756" y="517" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">TOFU tool pinning (INV-08)</text>
+  <text x="756" y="535.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">elicitation NEVER mints approvals</text>
+</svg>

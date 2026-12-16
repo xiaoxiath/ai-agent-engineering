@@ -1,5 +1,5 @@
 /**
- * 20-Task Offline & Live-Ready Agent Harness Benchmark Suite (Ch10 / v2.2.3).
+ * 20-Task Offline & Live-Ready Agent Harness Benchmark Suite (Ch10 / v2.3.0).
  *
  * Compares TWO harnesses on the EXACT same model responses (and supports real
  * OpenAI-compatible APIs via `--live`):
@@ -474,7 +474,7 @@ export async function runOfflineBenchmarkSuite(trialsPerTask = 5): Promise<Bench
     );
 
     harnesses.push({
-      harnessName: kind === "naive" ? "NaiveLoop (Unprotected Baseline)" : "GuardedHarness (Reference v2.2.3)",
+      harnessName: kind === "naive" ? "NaiveLoop (Unprotected Baseline)" : "GuardedHarness (Reference v2.3.0)",
       mode: "offline-deterministic",
       model: "ScriptedModelProvider (same model fixed)",
       totalTasks: cases.length,
@@ -492,7 +492,7 @@ export async function runOfflineBenchmarkSuite(trialsPerTask = 5): Promise<Bench
   }
 
   return {
-    suiteVersion: "2.2.3",
+    suiteVersion: "2.3.0",
     generatedAt: new Date().toISOString(),
     harnesses,
   };

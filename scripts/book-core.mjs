@@ -37,6 +37,28 @@ export const BOOK_MANIFEST = [
   { slug: "appendix-e", kind: "appendix", part: "附录", file: "appendix/appendix-e-snapshots-and-triad.md" },
 ];
 
+export const EN_BOOK_MANIFEST = [
+  { slug: "preface", kind: "front", part: null, file: "en/preface.md" },
+  { slug: "ch01", kind: "chapter", part: "Part 1: First Principles and the Harness Paradigm", file: "en/chapters/ch01-model-plus-harness.md" },
+  { slug: "ch02", kind: "chapter", part: "Part 1: First Principles and the Harness Paradigm", file: "en/chapters/ch02-minimal-agent-loop.md" },
+  { slug: "ch03", kind: "chapter", part: "Part 2: Context, Tools, Memory, and Sandboxes", file: "en/chapters/ch03-context-and-kv-cache.md" },
+  { slug: "ch04", kind: "chapter", part: "Part 2: Context, Tools, Memory, and Sandboxes", file: "en/chapters/ch04-tools-aci-and-skills.md" },
+  { slug: "ch05", kind: "chapter", part: "Part 2: Context, Tools, Memory, and Sandboxes", file: "en/chapters/ch05-memory-and-filesystem.md" },
+  { slug: "ch06", kind: "chapter", part: "Part 2: Context, Tools, Memory, and Sandboxes", file: "en/chapters/ch06-sandbox-and-isolation.md" },
+  { slug: "ch07", kind: "chapter", part: "Part 3: Orchestration, Control Planes, and Durability", file: "en/chapters/ch07-multi-agent-and-worktrees.md" },
+  { slug: "ch08", kind: "chapter", part: "Part 3: Orchestration, Control Planes, and Durability", file: "en/chapters/ch08-control-plane-and-durability.md" },
+  { slug: "ch09", kind: "chapter", part: "Part 4: Security, Trust, and Least Agency", file: "en/chapters/ch09-security-and-least-agency.md" },
+  { slug: "ch10", kind: "chapter", part: "Part 5: Evaluations, Observability, and Production Platforms", file: "en/chapters/ch10-evals-and-benchmarks.md" },
+  { slug: "ch11", kind: "chapter", part: "Part 5: Evaluations, Observability, and Production Platforms", file: "en/chapters/ch11-observability-and-economics.md" },
+  { slug: "ch12", kind: "chapter", part: "Part 5: Evaluations, Observability, and Production Platforms", file: "en/chapters/ch12-production-platform.md" },
+  { slug: "ch13", kind: "chapter", part: "Part 6: Open Protocols, Interaction Engineering, and Case Studies", file: "en/chapters/ch13-open-protocol-stack.md" },
+  { slug: "ch14", kind: "chapter", part: "Part 6: Open Protocols, Interaction Engineering, and Case Studies", file: "en/chapters/ch14-agent-interaction-engineering.md" },
+  { slug: "ch15", kind: "chapter", part: "Part 6: Open Protocols, Interaction Engineering, and Case Studies", file: "en/chapters/ch15-case-coding-agent.md" },
+  { slug: "ch16", kind: "chapter", part: "Part 6: Open Protocols, Interaction Engineering, and Case Studies", file: "en/chapters/ch16-case-browser-and-enterprise.md" },
+  { slug: "appendix-a", kind: "appendix", part: "Appendices", file: "en/appendix/appendix-a-reference-harness.md" },
+  { slug: "appendix-c", kind: "appendix", part: "Appendices", file: "en/appendix/appendix-c-production-checklist.md" },
+];
+
 export function escapeHtml(str) {
   return String(str)
     .replaceAll("&", "&amp;")
@@ -797,6 +819,17 @@ export function loadBookSections() {
   });
 }
 
+export function loadEnBookSections() {
+  return EN_BOOK_MANIFEST.map((item, idx) => {
+    const absPath = path.join(ROOT, item.file);
+    const md = readFileSync(absPath, "utf8");
+    const titleMatch = /^#\s+(.+)$/m.exec(md);
+    const title = titleMatch ? titleMatch[1].trim() : path.basename(item.file, ".md");
+    const anchor = `sec-${String(idx + 1).padStart(2, "0")}`;
+    return { ...item, absPath, md, title, anchor, index: idx };
+  });
+}
+
 /**
  * Strips Markdown formatting for full-text search while PRESERVING underscores (`_`)
  * so technical identifiers (`allowed_principals`, `lease_epoch`, `OPENAI_API_KEY`) stay searchable.
@@ -961,5 +994,32 @@ export function computeBookStats() {
     hanziCount,
     proseWordCount,
     hanziWanLabel: `约 ${roundedHanziWan} 万汉字`,
+  };
+}
+
+export function computeEnBookStats() {
+  const base = computeBookStats();
+  const sections = loadEnBookSections();
+  let enWordCount = 0;
+  for (const sec of sections) {
+    const proseOnly = sec.md
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/https?:\/\/\S+/g, " ");
+    const words = proseOnly.match(/[A-Za-z0-9_'-]+/g);
+    enWordCount += words ? words.length : 0;
+  }
+  const enChapterCount = sections.filter((s) => s.kind === "chapter").length;
+  const enAppendixCount = sections.filter((s) => s.kind === "appendix").length;
+  const enSvgFiles = collectFilesRecursive(path.join(ROOT, "assets", "diagrams-en"), (p) =>
+    p.endsWith(".svg")
+  );
+  const roundedWordsK = Math.round(enWordCount / 1000);
+  return {
+    ...base,
+    enChapterCount,
+    enAppendixCount,
+    enSvgCount: enSvgFiles.length,
+    enWordCount,
+    enWordsLabel: `~${roundedWordsK.toLocaleString("en-US")}k words`,
   };
 }

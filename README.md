@@ -1,12 +1,12 @@
 # 《AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面》
 
-> **AI Agent Engineering (v2.2.3, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
+> **AI Agent Engineering (v2.3.0, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
 
 [![CI](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml)
 [![Online Book](https://img.shields.io/badge/Read_Online-GitHub_Pages-2563eb.svg)](https://xiaoxiath.github.io/ai-agent-engineering/)
 [![Interactive Labs](https://img.shields.io/badge/Interactive_Labs-ZH_%26_EN_Sims-0f766e.svg)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)
-[![English Preview](https://img.shields.io/badge/English-Preview_Edition-4f46e5.svg)](https://xiaoxiath.github.io/ai-agent-engineering/en/)
-[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.3)
+[![English Edition](https://img.shields.io/badge/English-Full_16_Chapters-4f46e5.svg)](https://xiaoxiath.github.io/ai-agent-engineering/en/)
+[![Release](https://img.shields.io/github/v/release/xiaoxiath/ai-agent-engineering?label=PDF%20%2F%20HTML)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)
 [![Book License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 
@@ -42,12 +42,12 @@ npm run demo:interaction   # 第 14 章多端并发审批、浏览器接管 epoc
 - **正文里的代码就是仓库里的代码**：30 段源码摘录由 `scripts/verify-book.mjs` 逐字节比对源文件和行号，只改代码不改书 CI 就会失败。
 - **每条事实能追到出处**：各章末引用与[附录 B](appendix/appendix-b-references.md) 的 **148 篇**一手论文、协议规范和开源源码链接一一对应并由脚本校验；434 条相对链接和 71 处行号范围逐条核验。
 - **每个数字由脚本算出**：章数、字数、SVG 数、TS 行数、测试数由 `computeBookStats()` 从仓库实时计算后写入在线站。
-- **每次提交跑全链路门禁**：CI 依次执行 `typecheck` → 83 项测试 → 12 项合规 → 20 题基准 → 全书校验（含 46 张原生 SVG 的严格 XML 合法性与 ≥10px 字号检查）。
+- **每次提交跑全链路门禁**：CI 依次执行 `typecheck` → 83 项测试 → 12 项合规 → 20 题基准 → 全书校验（含 46 张中文 SVG + 12 张英文 SVG 的严格 XML 合法性与 ≥10px 字号检查，以及中/英文全站与离线 HTML 构建）。
 - **推断与实测分开标注**：凡标明“工程经验”“架构推断”“教学合成场景”的段落均明示非实测内容；生态快照与多模型对抗评审记录公开收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
 
 | 在线阅读 | 浏览器互动实验（中 / 英） | 离线与国际入口 |
 |---|---|---|
-| **[在线阅读站（推荐）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>16 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 46 张 SVG | **[中文实验室 (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>**[English Labs (`/en/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)** | **[免费下载 v2.2.3 纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.3)**<br>**[English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
+| **[在线阅读站（推荐）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>16 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 46 张 SVG | **[中文实验室 (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>**[English Labs (`/en/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)** | **[免费下载 v2.3.0 中 / 英文纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)**<br>**[English Concise Edition (`/en/`, 16 Ch)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
 
 ---
 
@@ -60,7 +60,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 ![生产级 Agent 三层解耦架构](assets/diagrams/ch01-three-layer-architecture.svg)
 
 - **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 17 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI / `TaskQuotaGuard` 并发配额与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 与执行域三分隔离、只读 Subagent 与 Git Worktree、事件溯源 / 跨会话幂等账本 / 写一次不可变回调、OWASP Agentic Top 10 与致命三要素阻断、原生透传模型网关（含 413 边界与中小团队自托管代理取舍）与 Agent 上云（含 K8s WarmPool 空闲节点整理器）、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及人机交互工程（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、UI 信息架构与防欺骗投影、6 类 Agent 交互方案与并发状态机）。
-- **46 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
+- **46 张中文 + 12 张英文原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/` 与 `assets/diagrams-en/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，中/英文离线 PDF 均纯矢量零位图嵌入。
 - **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **25,600+ 行**零第三方运行时依赖 TypeScript 参考工程、**83 项自动化测试**（含 14 项云端生产守卫与 26 项交互不变量测试）、**12 项 Fail-Closed 合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
@@ -104,9 +104,10 @@ OPENAI_API_KEY="sk-..." npm run demo:live  # 可选：接入真实 OpenAI 兼容
 
 # 在仓库根目录校验全书、构建静态阅读站或导出离线电子书
 cd ..
-node scripts/verify-book.mjs   # 校验 30 段源码摘录、链接、行号、46 张 SVG 与 148 篇出处
-node scripts/build-site.mjs    # 导出多页在线阅读站（含 /labs/、/en/ 与 /en/labs/）到 site-dist/
-node scripts/build-book.mjs    # 导出单文件离线 HTML 与带目录书签的纯矢量 PDF 到 dist/
+node scripts/verify-book.mjs          # 校验 30 段源码摘录、中英文链接、行号、46+12 张 SVG 与 148 篇出处
+node scripts/build-site.mjs           # 导出多页在线阅读站（含 16 章中/英文站、/labs/ 与 /en/labs/）到 site-dist/
+node scripts/build-book.mjs           # 导出中文单文件离线 HTML 与纯矢量 PDF 到 dist/
+node scripts/build-book.mjs --lang en # 导出英文 16 章精编版离线 HTML 与纯矢量 PDF 到 dist/
 ```
 
 ---

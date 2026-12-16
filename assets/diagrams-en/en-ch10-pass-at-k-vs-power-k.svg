@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 438" width="1120" height="438" role="img" aria-label="pass@k vs pass^k Reliability Decay &amp; Three-Tier Graders">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="434" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1116" height="8" rx="4" fill="#1E3A8A"/>
+  <rect x="28" y="26" width="168" height="24" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="112" y="42" text-anchor="middle" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#1D4ED8">FIG 10-1 · EVALS</text>
+  <text x="210" y="43" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0F172A">pass@k vs pass^k Reliability Decay &amp; Three-Tier Graders</text>
+  <text x="28" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">Measure consecutive reliability with deterministic final-state graders and isolated offline regression fixtures</text>
+  <line x1="28" y1="82" x2="1092" y2="82" stroke="#E2E8F0" stroke-width="1"/>
+  <rect x="28" y="102" width="540" height="316" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="46" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#0F172A">pass@k vs pass^k Theoretical Decay (p = 75% per run)</text>
+  <line x1="72" y1="356" x2="538" y2="356" stroke="#94A3B8" stroke-width="1.5"/>
+  <line x1="72" y1="142" x2="72" y2="356" stroke="#94A3B8" stroke-width="1.5"/>
+  <line x1="368.5" y1="142" x2="368.5" y2="356" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <polyline fill="none" stroke="#059669" stroke-width="3" points="72.0,195.5 114.4,155.4 156.7,145.3 199.1,142.8 241.5,142.2 283.8,142.1 326.2,142.0 368.5,142.0 410.9,142.0 453.3,142.0 495.6,142.0 538.0,142.0"/>
+  <polyline fill="none" stroke="#E11D48" stroke-width="3" points="72.0,195.5 114.4,235.6 156.7,265.7 199.1,288.3 241.5,305.2 283.8,317.9 326.2,327.4 368.5,334.6 410.9,339.9 453.3,343.9 495.6,347.0 538.0,349.2"/>
+  <circle cx="368.5" cy="142.0" r="5.5" fill="#059669"/>
+  <circle cx="368.5" cy="334.6" r="5.5" fill="#E11D48"/>
+  <text x="376.5" y="160.0" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#065F46">pass@8 = 99.998%</text>
+  <text x="376.5" y="326.6" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700" fill="#9F1239">pass^8 = 10.0%</text>
+  <text x="36" y="147" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">100%</text>
+  <text x="42" y="253" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">50%</text>
+  <text x="48" y="360" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">0%</text>
+  <text x="305" y="380" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Independent Attempts k = 1 .. 12 (Demos: pass@k; Production: pass^k)</text>
+  <text x="46" y="404" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#334155">eval-runner.ts uses overflow-safe finite-sample combinatorial estimators</text>
+  <rect x="588" y="102" width="504" height="316" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="602" y="126" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#1E3A8A">THREE-TIER GRADER PYRAMID</text>
+  <text x="1078" y="126" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#1E3A8A">INV-10 Parity</text>
+  <rect x="606" y="140" width="468" height="76" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="618" y="163" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">Tier 1 · Deterministic Final-State Graders (Primary)</text>
+  <text x="618" y="183" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">stateAssertionGrader: unit tests, DB state, files, audit log</text>
+  <text x="618" y="201.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Trajectory policy parity across messages vs events (INV-10)</text>
+  <rect x="606" y="228" width="468" height="76" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="618" y="251" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Tier 2 · Rubric / LLM-as-Judge (Calibrated)</text>
+  <text x="618" y="271" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Scores subjective tone or reasoning; calibrate vs humans</text>
+  <text x="618" y="289.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Isolated grader_error handling so broken judges fail loudly</text>
+  <rect x="606" y="316" width="468" height="86" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="618" y="339" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#92400E">Tier 3 · Human Audit + Offline Fixture Benchmark</text>
+  <text x="618" y="359" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">GuardedHarness 100/100 vs NaiveLoop 20/100 (matched inputs)</text>
+  <text x="618" y="377.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">20 deterministic regression fixtures x 5 trials; eval:live probe</text>
+</svg>

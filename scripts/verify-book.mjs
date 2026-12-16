@@ -18,9 +18,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   computeBookStats,
+  computeEnBookStats,
   createRenderContext,
+  EN_BOOK_MANIFEST,
   extractSectionSearchChunks,
   loadBookSections,
+  loadEnBookSections,
   renderInline,
   renderMarkdown,
 } from "./book-core.mjs";
@@ -326,6 +329,88 @@ for (const rel of metricDocs) {
   }
 }
 
+// 9. English Concise Edition QA (all 19 Markdown files + 12 bespoke English SVGs)
+const enSections = loadEnBookSections();
+let enLinksChecked = 0;
+let enSearchChunkCount = 0;
+const enSvgDir = path.join(ROOT, "assets/diagrams-en");
+const enSvgFiles = walkFiles(enSvgDir, (p) => p.endsWith(".svg")).sort();
+if (enSvgFiles.length !== 12) {
+  errors.push(`[EN-SVG] Expected 12 English diagrams in assets/diagrams-en/, found ${enSvgFiles.length}`);
+}
+let enSvgMinFont = Infinity;
+for (const svgPath of enSvgFiles) {
+  const relPath = path.relative(ROOT, svgPath);
+  const raw = readFileSync(svgPath, "utf8").trim();
+  if (!/viewBox="[^"]+"/.test(raw)) {
+    errors.push(`[EN-SVG] Missing viewBox in ${relPath}`);
+  }
+  const xmlErr = validateSvgXml(raw, relPath);
+  if (xmlErr) {
+    errors.push(`[EN-SVG] ${xmlErr}`);
+  }
+  if (/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(raw)) {
+    errors.push(`[EN-SVG] Stray CJK character or punctuation found in ${relPath}`);
+  }
+  if (raw.includes("<feDropShadow") || raw.includes("<filter")) {
+    errors.push(`[EN-SVG] Filter/feDropShadow found in ${relPath} (causes PDF rasterization)`);
+  }
+  for (const m of raw.matchAll(/font-size="([\d.]+)"/g)) {
+    const px = Number(m[1]);
+    if (px < enSvgMinFont) enSvgMinFont = px;
+    if (px < 10) {
+      errors.push(`[EN-SVG] Font size ${px}px below 10px floor in ${relPath}`);
+    }
+  }
+}
+
+const enDocPaths = [path.join(ROOT, "README.en.md"), ...EN_BOOK_MANIFEST.map((item) => path.join(ROOT, item.file))];
+for (const mdPath of enDocPaths) {
+  if (!existsSync(mdPath)) {
+    errors.push(`[EN] Missing English file: ${path.relative(ROOT, mdPath)}`);
+    continue;
+  }
+  const raw = readFileSync(mdPath, "utf8");
+  const isReadmeEn = path.basename(mdPath) === "README.en.md";
+  if (!isReadmeEn && /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(raw)) {
+    errors.push(`[EN] Stray CJK character or punctuation found in ${path.relative(ROOT, mdPath)}`);
+  }
+  const cleaned = raw.replace(/```[\s\S]*?```/g, "");
+  for (const match of cleaned.matchAll(linkRe)) {
+    const rawHref = match[1].trim();
+    if (/^(https?:\/\/|mailto:|#)/.test(rawHref)) continue;
+    const filePart = rawHref.split("#")[0];
+    if (!filePart) continue;
+    // Allow online-site relative lab links like ../labs/#acl from en/chapters/*.md
+    if (rawHref.startsWith("../labs/")) continue;
+    enLinksChecked++;
+    const resolved = path.resolve(path.dirname(mdPath), filePart);
+    if (!existsSync(resolved)) {
+      errors.push(`[EN-LINK] Broken link in ${path.relative(ROOT, mdPath)}: ${rawHref}`);
+    }
+  }
+}
+
+for (const sec of enSections) {
+  const ctx = createRenderContext({ preferPrintCidFonts: false });
+  const rendered = renderMarkdown(sec.md, sec.absPath, ctx);
+  const proseOnly = rendered
+    .replace(/<pre\b[\s\S]*?<\/pre>/g, "")
+    .replace(/<code\b[\s\S]*?<\/code>/g, "")
+    .replace(/<svg\b[\s\S]*?<\/svg>/g, "");
+  if (proseOnly.includes("**")) {
+    errors.push(`[EN-RENDER] Stray raw '**' emphasis artifact found in rendered ${sec.file}`);
+  }
+  const secChunks = extractSectionSearchChunks(sec);
+  for (const ch of secChunks) {
+    if (ch.hash && !rendered.includes(`id="${ch.hash.slice(1)}"`)) {
+      errors.push(`[EN-SEARCH] Search anchor en/${ch.slug}/${ch.hash} missing from rendered HTML of ${sec.file}`);
+    }
+  }
+  enSearchChunkCount += secChunks.length;
+}
+const enStats = computeEnBookStats();
+
 if (errors.length > 0) {
   console.error(`Book QA verification FAILED with ${errors.length} error(s):`);
   for (const e of errors) console.error(`  - ${e}`);
@@ -336,11 +421,11 @@ console.log(
   [
     "Book QA verification PASSED:",
     `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
-    `  - Relative links: ${linksChecked} checked (0 broken)`,
+    `  - Relative links: ${linksChecked} zh + ${enLinksChecked} en checked (0 broken)`,
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
-    `  - Bespoke SVG diagrams: ${svgFiles.length}/46 valid strict XML (min font-size ${svgMinFontObserved}px >= 10px floor)`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/46 zh (min ${svgMinFontObserved}px) + ${enSvgFiles.length}/12 en (min ${enSvgMinFont}px) valid strict XML`,
     `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1 (${appBNums.length} sequential entries)`,
-    `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} searchable subsections`,
-    `  - Live book metrics synced: ${stats.chapterCount} chapters (${stats.hanziWanLabel}), ${stats.testCount} tests, ${stats.tsLines} TS LOC, ${stats.refCount} refs`,
+    `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} zh + ${enSearchChunkCount} en searchable subsections`,
+    `  - Live book metrics synced: ${stats.chapterCount} chapters (${stats.hanziWanLabel} zh / ${enStats.enWordsLabel} en), ${stats.testCount} tests, ${stats.tsLines} TS LOC, ${stats.refCount} refs`,
   ].join("\n")
 );

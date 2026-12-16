@@ -11,9 +11,10 @@
  *   - Two-pass exact printed page numbers with dotted leaders on Page 2 TOC + Pass-2 verification
  *
  * Usage:
- *   node scripts/build-book.mjs                # builds both HTML and PDF (when Chrome/Chromium is available)
- *   node scripts/build-book.mjs --html-only    # builds standalone HTML only
- *   node scripts/build-book.mjs --out-dir dist # custom output directory
+ *   node scripts/build-book.mjs                     # builds ZH HTML and PDF (when Chrome/Chromium is available)
+ *   node scripts/build-book.mjs --lang en           # builds EN HTML and PDF (`ai-agent-engineering-v2-en.*`)
+ *   node scripts/build-book.mjs --html-only         # builds standalone HTML only
+ *   node scripts/build-book.mjs --out-dir dist      # custom output directory
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -23,10 +24,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   computeBookStats,
+  computeEnBookStats,
   createRenderContext,
   escapeHtml,
   GITHUB_BASE,
   loadBookSections,
+  loadEnBookSections,
   renderMarkdown,
   ROOT,
 } from "./book-core.mjs";
@@ -47,17 +50,26 @@ function findChromeBinary() {
   return null;
 }
 
-function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } = {}) {
-  const stats = computeBookStats();
-  const sections = loadBookSections();
+const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
+
+function buildHtmlDocument({ lang = "zh", pageNumbers = null, preferPrintCidFonts = false } = {}) {
+  const isEn = lang === "en";
+  const stats = isEn ? computeEnBookStats() : computeBookStats();
+  const sections = isEn ? loadEnBookSections() : loadBookSections();
   const sectionAnchorByRelPath = new Map(sections.map((s) => [s.file, s.anchor]));
 
   const resolveHrefForBook = (mdAbsPath, href) => {
     if (/^(https?:\/\/|mailto:|#)/.test(href)) return href;
     const [filePart, hashPart] = href.split("#");
     if (!filePart) return `#${hashPart ?? ""}`;
+    if (filePart === "../labs/" || filePart === "./labs/" || filePart === "labs/") {
+      return `${SITE_ORIGIN}/${isEn ? "en/labs/" : "labs/"}${hashPart ? `#${hashPart}` : ""}`;
+    }
     const targetAbs = path.resolve(path.dirname(mdAbsPath), filePart);
     const relToRoot = path.relative(ROOT, targetAbs).replaceAll(path.sep, "/");
+    if (relToRoot === "en/labs" || relToRoot === "labs") {
+      return `${SITE_ORIGIN}/${relToRoot}/${hashPart ? `#${hashPart}` : ""}`;
+    }
     if (sectionAnchorByRelPath.has(relToRoot)) {
       return `#${sectionAnchorByRelPath.get(relToRoot)}`;
     }
@@ -102,36 +114,51 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     );
   }
 
-  // Print PDF prefers CID-embeddable CJK TrueType (`Noto Sans CJK SC`, `STHeiti`) to reduce
-  // macOS AAT `.ttc` Type 3 font bloat from 1,300+ subsets down to residual symbol/emoji glyphs.
-  const sansFont = preferPrintCidFonts
-    ? '"Noto Sans CJK SC", "Noto Sans SC", "STHeiti", "Heiti SC", "Microsoft YaHei", -apple-system, sans-serif'
-    : '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "STHeiti", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif';
-  const monoFont = preferPrintCidFonts
-    ? '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans CJK SC", "STHeiti", monospace'
-    : '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace';
-  const svgSansFont = preferPrintCidFonts
-    ? "Noto Sans CJK SC, Noto Sans SC, STHeiti, Heiti SC, Microsoft YaHei, sans-serif"
-    : "PingFang SC, Noto Sans CJK SC, STHeiti, sans-serif";
+  // Print PDF prefers CID-embeddable CJK TrueType (`Noto Sans CJK SC`, `STHeiti`) for ZH to reduce
+  // macOS AAT `.ttc` Type 3 font bloat; EN uses clean Latin sans-serif for compact vector PDFs.
+  const sansFont = isEn
+    ? '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif'
+    : preferPrintCidFonts
+      ? '"Noto Sans CJK SC", "Noto Sans SC", "STHeiti", "Heiti SC", "Microsoft YaHei", -apple-system, sans-serif'
+      : '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "STHeiti", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif';
+  const monoFont = isEn
+    ? '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace'
+    : preferPrintCidFonts
+      ? '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans CJK SC", "STHeiti", monospace'
+      : '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace';
+  const svgSansFont = isEn
+    ? "Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif"
+    : preferPrintCidFonts
+      ? "Noto Sans CJK SC, Noto Sans SC, STHeiti, Heiti SC, Microsoft YaHei, sans-serif"
+      : "PingFang SC, Noto Sans CJK SC, STHeiti, sans-serif";
+
+  const docTitle = isEn
+    ? "AI Agent Engineering (2nd Ed. / 2026) — English Edition — Keith"
+    : "AI Agent 工程（第 2 版 / 2026）— Keith";
+  const runningLeft = isEn
+    ? "AI Agent Engineering (2nd Ed. / 2026)"
+    : "AI Agent 工程（第 2 版 / 2026）";
+  const runningRight = isEn ? "Keith" : "Keith 著";
+  const coverTitleFontSize = isEn ? "35pt" : "42pt";
 
   const html = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${isEn ? "en" : "zh-CN"}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AI Agent 工程（第 2 版 / 2026）— Keith</title>
+<title>${escapeHtml(docTitle)}</title>
 <style>
   @page {
     size: A4;
     margin: 20mm 15mm 20mm 15mm;
     @top-left {
-      content: "AI Agent 工程（第 2 版 / 2026）";
+      content: "${runningLeft}";
       font-family: ${sansFont};
       font-size: 7.8pt;
       color: #64748b;
     }
     @top-right {
-      content: "Keith 著";
+      content: "${runningRight}";
       font-family: ${sansFont};
       font-size: 7.8pt;
       color: #64748b;
@@ -248,7 +275,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     margin: 0 0 9px 0;
   }
   .cover-title {
-    font-size: 42pt;
+    font-size: ${coverTitleFontSize};
     font-weight: 700;
     line-height: 1.1;
     margin: 0 0 11px 0;
@@ -650,14 +677,14 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
     <div class="cover-content">
       <div>
         <div class="cover-eyebrow">
-          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2.2 (2026)</span>
-          <span>OPEN-SOURCE ENGINEERING MONOGRAPH</span>
+          <span><span class="badge-dot"></span>SECOND EDITION &nbsp;·&nbsp; v2.3 (2026)</span>
+          <span>${isEn ? "ENGLISH EDITION · OPEN-SOURCE MONOGRAPH" : "OPEN-SOURCE ENGINEERING MONOGRAPH"}</span>
         </div>
 
         <div class="cover-hero">
-          <p class="cover-en-kicker">AI Agent Engineering</p>
-          <div class="cover-title">AI Agent 工程</div>
-          <p class="cover-sub">从 Model + Harness 到生产级控制面</p>
+          <p class="cover-en-kicker">${isEn ? "SECOND EDITION · ENGLISH CONCISE MONOGRAPH" : "AI Agent Engineering"}</p>
+          <div class="cover-title">${isEn ? "AI Agent Engineering" : "AI Agent 工程"}</div>
+          <p class="cover-sub">${isEn ? "From Model + Harness to Production Control Planes" : "从 Model + Harness 到生产级控制面"}</p>
           <div class="cover-formula">
             Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
           </div>
@@ -665,7 +692,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
       </div>
 
       <div class="cover-artwork">
-        <svg viewBox="0 0 640 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Model + Harness + Control Plane 三层架构主视觉">
+        <svg viewBox="0 0 640 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${isEn ? "Three-Layer Architecture: Model + Harness + Control Plane" : "Model + Harness + Control Plane 三层架构主视觉"}">
           <rect x="2" y="8" width="636" height="360" rx="8" fill="#0F1A2E" stroke="#1E3A5F" stroke-width="1.4" />
           <g stroke="#38BDF8" stroke-width="2" fill="none">
             <path d="M2 30 L2 8 L24 8" />
@@ -674,36 +701,36 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
             <path d="M616 368 L638 368 L638 346" />
           </g>
           <text x="22" y="38" fill="#38BDF8" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" letter-spacing="1.8">03 · CONTROL PLANE</text>
-          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议</text>
+          <text x="618" y="38" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="${isEn ? "10" : "10.5"}">${isEn ? "Sessions · Event Sourcing · Durability · Policy &amp; Budgets · Protocols" : "会话编排 · 事件溯源 · 持久执行 · 策略与预算治理 · 开放协议"}</text>
 
           <rect x="22" y="56" width="596" height="248" rx="7" fill="#12203A" stroke="#2563EB" stroke-width="1.4" />
           <text x="40" y="82" fill="#93C5FD" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.8">02 · DETERMINISTIC HARNESS</text>
-          <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">确定性循环与边界外壳</text>
+          <text x="600" y="82" text-anchor="end" fill="#94A3B8" font-family="${svgSansFont}" font-size="10.5">${isEn ? "Deterministic Loop &amp; Boundary Shell" : "确定性循环与边界外壳"}</text>
 
           <g font-family="${svgSansFont}" font-size="11">
             <rect x="40" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="53" y="119" fill="#F1F5F9" font-weight="600">上下文 &amp; KV Cache</text>
-            <text x="53" y="133" fill="#94A3B8" font-size="9.2">稳定前缀 · 两级压缩</text>
+            <text x="53" y="119" fill="#F1F5F9" font-weight="600">${isEn ? "Context &amp; KV Cache" : "上下文 &amp; KV Cache"}</text>
+            <text x="53" y="133" fill="#94A3B8" font-size="9.2">${isEn ? "Stable Prefix · 2-Stage Compact" : "稳定前缀 · 两级压缩"}</text>
 
             <rect x="40" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="53" y="170" fill="#F1F5F9" font-weight="600">ACI 工具 &amp; Skills</text>
-            <text x="53" y="184" fill="#94A3B8" font-size="9.2">窄契约 · Code Mode</text>
+            <text x="53" y="170" fill="#F1F5F9" font-weight="600">${isEn ? "ACI Tools &amp; Skills" : "ACI 工具 &amp; Skills"}</text>
+            <text x="53" y="184" fill="#94A3B8" font-size="9.2">${isEn ? "Narrow Contracts · Code Mode" : "窄契约 · Code Mode"}</text>
 
             <rect x="40" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="53" y="221" fill="#F1F5F9" font-weight="600">文件优先记忆</text>
-            <text x="53" y="235" fill="#94A3B8" font-size="9.2">混合检索 · ACL 隔离</text>
+            <text x="53" y="221" fill="#F1F5F9" font-weight="600">${isEn ? "File-First Memory" : "文件优先记忆"}</text>
+            <text x="53" y="235" fill="#94A3B8" font-size="9.2">${isEn ? "Hybrid RRF · ACL Pre-Filter" : "混合检索 · ACL 隔离"}</text>
 
             <rect x="434" y="102" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="447" y="119" fill="#F1F5F9" font-weight="600">沙箱 &amp; Worktree</text>
-            <text x="447" y="133" fill="#94A3B8" font-size="9.2">MicroVM · 零凭证代理</text>
+            <text x="447" y="119" fill="#F1F5F9" font-weight="600">${isEn ? "Sandbox &amp; Worktree" : "沙箱 &amp; Worktree"}</text>
+            <text x="447" y="133" fill="#94A3B8" font-size="9.2">${isEn ? "MicroVM · Zero-Cred Proxy" : "MicroVM · 零凭证代理"}</text>
 
             <rect x="434" y="153" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="447" y="170" fill="#F1F5F9" font-weight="600">安全策略引擎</text>
-            <text x="447" y="184" fill="#94A3B8" font-size="9.2">Fail-Closed · 污点阻断</text>
+            <text x="447" y="170" fill="#F1F5F9" font-weight="600">${isEn ? "Policy &amp; Security" : "安全策略引擎"}</text>
+            <text x="447" y="184" fill="#94A3B8" font-size="9.2">${isEn ? "Fail-Closed · Taint Guard" : "Fail-Closed · 污点阻断"}</text>
 
             <rect x="434" y="204" width="166" height="38" rx="5" fill="#0D172A" stroke="#1E3A5F" stroke-width="1" />
-            <text x="447" y="221" fill="#F1F5F9" font-weight="600">终态评测 &amp; 成本</text>
-            <text x="447" y="235" fill="#94A3B8" font-size="9.2">pass^k · 缓存账本</text>
+            <text x="447" y="221" fill="#F1F5F9" font-weight="600">${isEn ? "Evals &amp; Economics" : "终态评测 &amp; 成本"}</text>
+            <text x="447" y="235" fill="#94A3B8" font-size="9.2">${isEn ? "pass^k · Cache Cost Ledger" : "pass^k · 缓存账本"}</text>
           </g>
 
           <g stroke="#38BDF8" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.72">
@@ -730,10 +757,10 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
           <circle cx="367" cy="199" r="3" fill="#38BDF8" />
           <circle cx="273" cy="199" r="3" fill="#38BDF8" />
           <text x="320" y="166" text-anchor="middle" fill="#FFFFFF" font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="0.8">01 · MODEL</text>
-          <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="${svgSansFont}" font-size="10.8">概率推理内核</text>
+          <text x="320" y="186" text-anchor="middle" fill="#BAE6FD" font-family="${svgSansFont}" font-size="${isEn ? "9.8" : "10.8"}">${isEn ? "Probabilistic Kernel" : "概率推理内核"}</text>
 
           <line x1="40" y1="264" x2="600" y2="264" stroke="#1D3357" stroke-width="1" />
-          <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="${svgSansFont}" font-size="11" letter-spacing="0.8">把概率模型的不确定性，关进确定性软件工程的笼子</text>
+          <text x="320" y="287" text-anchor="middle" fill="#CBD5E1" font-family="${svgSansFont}" font-size="${isEn ? "10.6" : "11"}" letter-spacing="${isEn ? "0.2" : "0.8"}">${isEn ? "Contain probabilistic model uncertainty inside deterministic software engineering" : "把概率模型的不确定性，关进确定性软件工程的笼子"}</text>
 
           <g font-family="SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2">
             <rect x="22" y="322" width="84" height="26" rx="4" fill="#13223C" stroke="#233B63" stroke-width="1" />
@@ -759,7 +786,25 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
 
       <div class="cover-bottom-block">
         <div class="cover-metrics">
+          ${
+            isEn
+              ? `<div class="cover-metric">
+            <div class="cover-metric-num">${stats.enChapterCount}<span class="unit">Ch</span></div>
+            <div class="cover-metric-label">6 Parts · ${stats.enAppendixCount} Appendices<br />${escapeHtml(stats.enWordsLabel)} concise edition</div>
+          </div>
           <div class="cover-metric">
+            <div class="cover-metric-num">${stats.testCount}<span class="unit">Tests</span></div>
+            <div class="cover-metric-label">${escapeHtml(stats.tsLinesLabel)} zero-dep TS<br />12 conformance + 20 evals</div>
+          </div>
+          <div class="cover-metric">
+            <div class="cover-metric-num">${stats.enSvgCount}<span class="unit">SVGs</span></div>
+            <div class="cover-metric-label">Bespoke English diagrams<br />100% pure vector geometry</div>
+          </div>
+          <div class="cover-metric">
+            <div class="cover-metric-num">${stats.refCount}<span class="unit">Sources</span></div>
+            <div class="cover-metric-label">Primary papers &amp; specs<br />Verified source traceability</div>
+          </div>`
+              : `<div class="cover-metric">
             <div class="cover-metric-num">${stats.chapterCount}<span class="unit">章</span></div>
             <div class="cover-metric-label">6 大部分 · ${stats.appendixCount} 篇附录<br />${escapeHtml(stats.hanziWanLabel)}全栈体系</div>
           </div>
@@ -774,17 +819,18 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
           <div class="cover-metric">
             <div class="cover-metric-num">${stats.refCount}<span class="unit">出处</span></div>
             <div class="cover-metric-label">一手论文 · 规范 · 源码<br />完整溯源索引与快照</div>
-          </div>
+          </div>`
+          }
         </div>
 
         <div class="cover-footer">
           <div>
-            <div class="cover-author">Keith 著</div>
-            <div>2026 年 12 月 · v2.2</div>
+            <div class="cover-author">${isEn ? "Keith" : "Keith 著"}</div>
+            <div>${isEn ? "December 2026 · v2.3 (English Edition)" : "2026 年 12 月 · v2.3"}</div>
           </div>
           <div style="text-align:right">
             <div class="cover-repo">github.com/xiaoxiath/ai-agent-engineering</div>
-            <div class="cover-license">正文 CC BY-NC-SA 4.0 &nbsp;·&nbsp; 配套代码 MIT License</div>
+            <div class="cover-license">${isEn ? "Text CC BY-NC-SA 4.0 &nbsp;·&nbsp; Code MIT License" : "正文 CC BY-NC-SA 4.0 &nbsp;·&nbsp; 配套代码 MIT License"}</div>
           </div>
         </div>
       </div>
@@ -792,7 +838,7 @@ function buildHtmlDocument({ pageNumbers = null, preferPrintCidFonts = false } =
   </section>
 
   <section class="toc-page">
-    <h1>目录</h1>
+    <h1>${isEn ? "Table of Contents" : "目录"}</h1>
     ${tocChunks.join("\n    ")}
   </section>
 
@@ -1011,6 +1057,8 @@ function extractSectionPageNumbers(pdfAbsPath, sections) {
   const runningHeaders = new Set([
     normalize("AI Agent 工程（第 2 版 / 2026）"),
     normalize("Keith 著"),
+    normalize("AI Agent Engineering (2nd Ed. / 2026)"),
+    normalize("Keith"),
   ]);
 
   const pageMap = new Map();
@@ -1050,12 +1098,18 @@ function extractSectionPageNumbers(pdfAbsPath, sections) {
 const args = process.argv.slice(2);
 const htmlOnly = args.includes("--html-only");
 const strictMode = args.includes("--strict");
+const langIdx = args.indexOf("--lang");
+const lang = langIdx >= 0 && args[langIdx + 1] ? args[langIdx + 1].toLowerCase() : "zh";
+if (lang !== "zh" && lang !== "en") {
+  throw new Error(`Unsupported --lang "${lang}". Expected "zh" or "en".`);
+}
 const outDirIdx = args.indexOf("--out-dir");
 const outDir = path.resolve(ROOT, outDirIdx >= 0 && args[outDirIdx + 1] ? args[outDirIdx + 1] : "dist");
 
 mkdirSync(outDir, { recursive: true });
-const htmlPath = path.join(outDir, "ai-agent-engineering-v2.html");
-const pdfPath = path.join(outDir, "ai-agent-engineering-v2.pdf");
+const fileBase = lang === "en" ? "ai-agent-engineering-v2-en" : "ai-agent-engineering-v2";
+const htmlPath = path.join(outDir, `${fileBase}.html`);
+const pdfPath = path.join(outDir, `${fileBase}.pdf`);
 
 const chromeBin = htmlOnly ? null : findChromeBinary();
 
@@ -1063,10 +1117,10 @@ if (htmlOnly || !chromeBin) {
   if (!htmlOnly && !chromeBin && strictMode) {
     throw new Error("Strict PDF build failed: Chrome/Chromium binary not found. Set CHROME_PATH.");
   }
-  const { html, svgCount } = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: false });
+  const { html, svgCount } = buildHtmlDocument({ lang, pageNumbers: null, preferPrintCidFonts: false });
   writeFileSync(htmlPath, html, "utf8");
   const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
-  console.log(`Built standalone HTML (${svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`);
+  console.log(`Built [${lang}] standalone HTML (${svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`);
   if (!htmlOnly && !chromeBin) {
     console.warn("Chrome/Chromium binary not found; skipped PDF export. Set CHROME_PATH to build PDF.");
   }
@@ -1077,8 +1131,8 @@ if (htmlOnly || !chromeBin) {
   const pass2HtmlPath = path.join(tmpDir, "pass2.html");
 
   try {
-    // Pass 1: Print with CID CJK fonts & vector-only SVGs to measure exact printed page numbers
-    const pass1 = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: true });
+    // Pass 1: Print with vector-only SVGs to measure exact printed page numbers
+    const pass1 = buildHtmlDocument({ lang, pageNumbers: null, preferPrintCidFonts: true });
     writeFileSync(pass1HtmlPath, pass1.html, "utf8");
     await printPdfWithOutline(chromeBin, pass1HtmlPath, pass1PdfPath);
 
@@ -1088,8 +1142,8 @@ if (htmlOnly || !chromeBin) {
     }
     const pageNumbers = extracted?.pageMap ?? null;
 
-    // Pass 2: Build final PDF (CID fonts + pure vector SVGs + exact TOC page numbers + /Outlines)
-    const finalPdfDoc = buildHtmlDocument({ pageNumbers, preferPrintCidFonts: true });
+    // Pass 2: Build final PDF (pure vector SVGs + exact TOC page numbers + /Outlines)
+    const finalPdfDoc = buildHtmlDocument({ lang, pageNumbers, preferPrintCidFonts: true });
     writeFileSync(pass2HtmlPath, finalPdfDoc.html, "utf8");
     await printPdfWithOutline(chromeBin, pass2HtmlPath, pdfPath);
 
@@ -1111,16 +1165,16 @@ if (htmlOnly || !chromeBin) {
     }
 
     // Standalone screen offline HTML omits printed page numbers for clean screen reading
-    const finalHtmlDoc = buildHtmlDocument({ pageNumbers: null, preferPrintCidFonts: false });
+    const finalHtmlDoc = buildHtmlDocument({ lang, pageNumbers: null, preferPrintCidFonts: false });
     writeFileSync(htmlPath, finalHtmlDoc.html, "utf8");
 
     const htmlKb = (statSync(htmlPath).size / 1024).toFixed(1);
     const pdfMb = (statSync(pdfPath).size / (1024 * 1024)).toFixed(2);
     console.log(
-      `Built standalone HTML (${finalHtmlDoc.svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`
+      `Built [${lang}] standalone HTML (${finalHtmlDoc.svgCount} inline vector SVGs): ${htmlPath} (${htmlKb} KB)`
     );
     console.log(
-      `Built vector PDF (${extracted ? `${extracted.totalPages} pages, verified TOC page numbers + /Outlines bookmarks` : "/Outlines bookmarks"}): ${pdfPath} (${pdfMb} MB)`
+      `Built [${lang}] vector PDF (${extracted ? `${extracted.totalPages} pages, verified TOC page numbers + /Outlines bookmarks` : "/Outlines bookmarks"}): ${pdfPath} (${pdfMb} MB)`
     );
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

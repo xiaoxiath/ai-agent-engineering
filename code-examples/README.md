@@ -1,4 +1,4 @@
-# 配套 TypeScript 参考实现（Agent Harness v2.2.3）
+# 配套 TypeScript 参考实现（Agent Harness v2.3.0）
 
 本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 13 个测试文件、共 **83 项自动化测试**、一套可复用于自有 Harness 的 **12 项 Fail-Closed 合规测试套件**（`npm run test:conformance`）、一套 **20 题 × 5 次对照基准**（`npm run eval:offline`）、**4 个独立可运行失败案例**（[`cases/`](cases/README.md)）、**5 套离线端到端演示**（含 44 行核心入门循环与第 14 章多端交互竞态演示）、1 个一键接入真实模型的 `demo:live` 脚本、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 

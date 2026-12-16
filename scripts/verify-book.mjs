@@ -316,6 +316,14 @@ for (const rel of metricDocs) {
       );
     }
   }
+  const ratioCounts = [...text.matchAll(/\b(\d+)\/\1\s*测试(?:通过)?/g)];
+  for (const m of ratioCounts) {
+    if (Number(m[1]) !== stats.testCount) {
+      errors.push(
+        `[METRICS] ${rel} states "${m[0]}" but live code-examples/tests has ${stats.testCount} tests`
+      );
+    }
+  }
 }
 
 if (errors.length > 0) {

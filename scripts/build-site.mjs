@@ -32,9 +32,10 @@ import {
 import { EN_PAGES } from "./site-en.mjs";
 import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
+const BOOK_VERSION = "v2.2.3";
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
-const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.2";
+const RELEASE_URL = `https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/${BOOK_VERSION}`;
 const OG_IMAGE_URL = `${SITE_ORIGIN}/assets/og-cover.png`;
 const BUILD_MARKER = ".aae-site-build";
 
@@ -722,8 +723,8 @@ const SITE_JS = `
       lightbox.className = "svg-lightbox";
       lightbox.setAttribute("role", "dialog");
       lightbox.setAttribute("aria-modal", "true");
-      lightbox.setAttribute("aria-label", "架构图放大视图");
-      lightbox.innerHTML = '<div class="svg-lightbox-inner"><button type="button" class="svg-lightbox-close" aria-label="关闭大图">关闭 (Esc)</button><div class="svg-lightbox-stage"></div><div class="svg-lightbox-cap"></div></div>';
+      lightbox.setAttribute("aria-label", isEnDoc ? "Zoomed diagram view" : "架构图放大视图");
+      lightbox.innerHTML = '<div class="svg-lightbox-inner"><button type="button" class="svg-lightbox-close" aria-label="' + (isEnDoc ? "Close zoomed view" : "关闭大图") + '">' + (isEnDoc ? "Close (Esc)" : "关闭 (Esc)") + '</button><div class="svg-lightbox-stage"></div><div class="svg-lightbox-cap"></div></div>';
       lightbox.addEventListener("click", function (e) { if (e.target === lightbox) closeLightbox(); });
       lightbox.querySelector(".svg-lightbox-close").addEventListener("click", closeLightbox);
       document.body.appendChild(lightbox);
@@ -738,7 +739,7 @@ const SITE_JS = `
     lightbox.classList.add("open");
   }
   document.querySelectorAll("figure.diagram svg.diagram-svg").forEach(function (svgEl) {
-    svgEl.setAttribute("title", "点击放大查看高清矢量图");
+    svgEl.setAttribute("title", isEnDoc ? "Click to zoom vector diagram" : "点击放大查看高清矢量图");
     svgEl.addEventListener("click", function () {
       var fig = svgEl.closest("figure");
       var cap = fig ? fig.querySelector("figcaption") : null;
@@ -755,11 +756,13 @@ const SITE_JS = `
     var btn = document.createElement("button");
     btn.className = "copy-btn";
     btn.type = "button";
-    btn.textContent = "复制";
+    var copyLabel = isEnDoc ? "Copy" : "复制";
+    var copiedLabel = isEnDoc ? "Copied" : "已复制";
+    btn.textContent = copyLabel;
     btn.addEventListener("click", function () {
       navigator.clipboard.writeText(pre.innerText).then(function () {
-        btn.textContent = "已复制";
-        setTimeout(function () { btn.textContent = "复制"; }, 1400);
+        btn.textContent = copiedLabel;
+        setTimeout(function () { btn.textContent = copyLabel; }, 1400);
       });
     });
     wrap.appendChild(btn);
@@ -796,7 +799,8 @@ const SITE_JS = `
 
   function loadIndex() {
     if (!indexPromise) {
-      indexPromise = fetch(basePath + "search-index.json").then(function (r) {
+      var idxUrl = basePath + (isEnDoc ? "en/search-index.json" : "search-index.json");
+      indexPromise = fetch(idxUrl).then(function (r) {
         if (!r.ok) throw new Error("Failed to load search index");
         return r.json();
       });
@@ -861,7 +865,9 @@ const SITE_JS = `
     selectedIdx = -1;
     var trimmed = q.trim();
     if (!trimmed) {
-      results.innerHTML = '<div class="search-empty">输入关键词搜索全书小节（支持中英同义词如 <code>KV缓存</code>、<code>致命三要素</code>、<code>模型选型</code>、<code>lease_epoch</code>、<code>MCP</code>，↑↓ 回车跳转）</div>';
+      results.innerHTML = isEnDoc
+        ? '<div class="search-empty">Search guides and labs by topic or identifier (e.g. <code>KV cache</code>, <code>ACL</code>, <code>INV-01</code>, <code>idempotency</code>; ↑↓ and Enter to jump).</div>'
+        : '<div class="search-empty">输入关键词搜索全书小节（支持中英同义词如 <code>KV缓存</code>、<code>致命三要素</code>、<code>模型选型</code>、<code>lease_epoch</code>、<code>MCP</code>，↑↓ 回车跳转）</div>';
       return;
     }
     loadIndex().then(function (docs) {
@@ -904,7 +910,9 @@ const SITE_JS = `
       }
       hits.sort(function (a, b) { return b.score - a.score; });
       if (hits.length === 0) {
-        results.innerHTML = '<div class="search-empty">未找到匹配内容</div>';
+        results.innerHTML = isEnDoc
+          ? '<div class="search-empty">No results found.</div>'
+          : '<div class="search-empty">未找到匹配内容</div>';
         return;
       }
       results.innerHTML = hits.slice(0, 14).map(function (h) {
@@ -917,7 +925,9 @@ const SITE_JS = `
       updateSelection(0);
     }).catch(function () {
       if (seq === querySeq) {
-        results.innerHTML = '<div class="search-empty">搜索索引加载失败，请刷新页面重试</div>';
+        results.innerHTML = isEnDoc
+          ? '<div class="search-empty">Could not load the search index. Reload and try again.</div>'
+          : '<div class="search-empty">搜索索引加载失败，请刷新页面重试</div>';
       }
     });
   }
@@ -981,13 +991,16 @@ const SITE_JS = `
 })();
 `;
 
-function renderHeadMeta({ title, description, canonicalPath, base, noindex = false }) {
+function renderHeadMeta({ title, description, canonicalPath, base, noindex = false, alternates = [] }) {
   const canonicalUrl = canonicalPath ? `${SITE_ORIGIN}${canonicalPath}` : "";
+  const altLinks = !noindex && alternates.length > 0
+    ? "\n" + alternates.map((a) => `<link rel="alternate" hreflang="${escapeHtml(a.hreflang)}" href="${escapeHtml(a.href)}" />`).join("\n")
+    : "";
   return `<meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}" />
-${noindex ? '<meta name="robots" content="noindex, nofollow" />' : `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`}
+${noindex ? '<meta name="robots" content="noindex, nofollow" />' : `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />${altLinks}`}
 <link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="${escapeHtml(title)}" />
@@ -1055,13 +1068,15 @@ function renderTopbar(base, showMenuBtn, opts = {}) {
   const isEn = opts.lang === "en";
   const switchHref = opts.switchHref ?? (isEn ? base : `${base}en/`);
   const switchLabel = isEn ? "中文" : "EN";
-  const switchAria = isEn ? "切换到中文完整版" : "Switch to English Preview";
+  const switchAria = opts.switchAria ?? (isEn ? "Switch to Chinese edition" : "Switch to English Preview");
   const brandHref = isEn ? `${base}en/` : base;
   const brandTitle = isEn ? "AI Agent Engineering" : "AI Agent 工程";
   const menuLabel = isEn ? "Menu" : "目录";
   const searchLabel = isEn ? "Search" : "搜索";
   const labsLabel = isEn ? "Labs" : "实验室";
+  const labsHref = isEn ? `${base}en/labs/` : `${base}labs/`;
   const themeLabel = isEn ? "Dark" : "深色";
+  const githubAria = isEn ? "GitHub repository" : "GitHub 仓库";
   return `<header class="topbar">
   <div class="topbar-left">
     ${showMenuBtn ? `<button id="menu-toggle" class="btn-icon menu-btn" type="button" aria-label="${isEn ? "Toggle navigation" : "展开目录"}" aria-controls="sidebar" aria-expanded="false">${menuLabel}</button>` : ""}
@@ -1071,14 +1086,14 @@ function renderTopbar(base, showMenuBtn, opts = {}) {
     </a>
   </div>
   <div class="topbar-actions">
-    <button id="search-open" class="search-trigger" type="button" aria-label="${isEn ? "Search book" : "搜索全书"}">
+    <button id="search-open" class="search-trigger" type="button" aria-label="${isEn ? "Search guides and labs" : "搜索全书"}">
       <span>${searchLabel}</span>
       <kbd>⌘K</kbd>
     </button>
-    <a class="btn-icon hide-mobile" href="${base}labs/">${labsLabel}</a>
-    <a class="btn-icon" href="${switchHref}" aria-label="${switchAria}" hreflang="${isEn ? "zh-CN" : "en"}">${switchLabel}</a>
+    <a class="btn-icon hide-mobile" href="${labsHref}">${labsLabel}</a>
+    <a class="btn-icon" data-lang-switch="1" href="${switchHref}" aria-label="${switchAria}" hreflang="${isEn ? "zh-CN" : "en"}">${switchLabel}</a>
     <a class="btn-icon hide-mobile" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a>
-    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库"><span aria-hidden="true">★</span><span class="star-label"> GitHub</span></a>
+    <a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="${githubAria}"><span aria-hidden="true">★</span><span class="star-label"> GitHub</span></a>
     <button id="theme-toggle" class="btn-icon" type="button" aria-label="${isEn ? "Toggle theme" : "切换主题"}">${themeLabel}</button>
   </div>
 </header>`;
@@ -1104,11 +1119,11 @@ function renderChapterActions(sec, base) {
 </div>`;
 }
 
-function renderSearchModal() {
-  return `<div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="全书搜索">
+function renderSearchModal(isEn = false) {
+  return `<div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="${isEn ? "Search guides and labs" : "全书搜索"}">
   <div class="search-modal">
     <div class="search-input-row">
-      <input id="search-input" type="search" placeholder="搜索小节、概念、协议或标识符（↑↓ 选择，Enter 跳转，Esc 关闭）…" autocomplete="off" />
+      <input id="search-input" type="search" placeholder="${isEn ? "Search by topic or identifier (↑↓ to select, Enter to open, Esc to close)…" : "搜索小节、概念、协议或标识符（↑↓ 选择，Enter 跳转，Esc 关闭）…"}" autocomplete="off" />
     </div>
     <div id="search-results" class="search-results"></div>
   </div>
@@ -1144,7 +1159,7 @@ function renderEnSidebar(activeSlug, base) {
   }
   chunks.push(
     `<div class="nav-part">Resources</div>` +
-      `<a class="nav-link" href="${base}labs/">Interactive Labs (Browser)</a>` +
+      `<a class="nav-link" href="${base}en/labs/">Interactive Labs</a>` +
       `<a class="nav-link" href="${base}">中文原版（16 章完整版）</a>` +
       `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
   );
@@ -1344,33 +1359,113 @@ ${renderSearchModal()}
 
     writeFileSync(path.join(stageDir, "search-index.json"), JSON.stringify(searchChunks), "utf8");
 
-    // Zero-backend Interactive Engineering Labs (`/labs/`)
-    const labsHtml = `<!DOCTYPE html>
-<html lang="zh-CN">
+    // Zero-backend Interactive Engineering Labs (`/labs/` zh + `/en/labs/` en)
+    const labsAlternates = [
+      { hreflang: "zh-CN", href: `${SITE_ORIGIN}/labs/` },
+      { hreflang: "en", href: `${SITE_ORIGIN}/en/labs/` },
+    ];
+    const labsRoutes = [
+      {
+        lang: "zh",
+        htmlLang: "zh-CN",
+        outDir: path.join(stageDir, "labs"),
+        base: "../",
+        canonicalPath: "/labs/",
+        switchHref: "../en/labs/",
+        switchAria: "Switch to English labs",
+        title: "互动工程实验室 — AI Agent 工程（v2.2）",
+        description:
+          "零后端浏览器内互动实验：KV Cache 与模型选型 Cost per Solved Task 模拟器、Hybrid RRF + 文档级 ACL 隔离实验室、Agent 执行轨迹回放器与 pass@k / pass^k 计算器。",
+        crumbHtml: `<a href="../">← 返回《AI Agent 工程》首页</a> · <a href="../en/labs/" data-lang-switch="1">English Labs</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">配套 TypeScript 源码</a>`,
+      },
+      {
+        lang: "en",
+        htmlLang: "en",
+        outDir: path.join(stageDir, "en", "labs"),
+        base: "../../",
+        canonicalPath: "/en/labs/",
+        switchHref: "../../labs/",
+        switchAria: "Switch to Chinese labs",
+        title: "Interactive Engineering Labs — AI Agent Engineering",
+        description:
+          "Explore caching costs, document permissions, and repeated-run reliability. Zero-backend browser simulations aligned with the MIT TypeScript reference harness.",
+        crumbHtml: `<a href="../">← English overview</a> · <a href="../../labs/" data-lang-switch="1">中文实验室</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">TypeScript source</a>`,
+      },
+    ];
+    for (const r of labsRoutes) {
+      const isEn = r.lang === "en";
+      const labsHtml = `<!DOCTYPE html>
+<html lang="${r.htmlLang}">
 <head>
 ${renderHeadMeta({
-  title: "互动工程实验室 — AI Agent 工程（v2.2）",
-  description: "零后端浏览器内互动实验：KV Cache 与模型选型 Cost per Solved Task 模拟器、Hybrid RRF + 文档级 ACL 隔离实验室、Agent 执行轨迹回放器与 pass@k / pass^k 计算器。",
-  canonicalPath: "/labs/",
-  base: "../",
+  title: r.title,
+  description: r.description,
+  canonicalPath: r.canonicalPath,
+  base: r.base,
+  alternates: labsAlternates,
 })}
 </head>
-<body data-base="../">
-${renderTopbar("../", false)}
+<body data-base="${r.base}">
+${renderTopbar(r.base, false, { lang: r.lang, switchHref: r.switchHref, switchAria: r.switchAria })}
 <main class="labs-wrap">
   <div style="margin-bottom:14px;font-size:13.5px;color:var(--text-muted)">
-    <a href="../">← 返回《AI Agent 工程》首页</a> · <a href="../en/">English Preview</a> · <a href="${REPO_URL}/tree/main/code-examples" target="_blank" rel="noopener noreferrer">配套 TypeScript 源码</a>
+    ${r.crumbHtml}
   </div>
-  ${renderInteractiveLabsBody()}
+  ${renderInteractiveLabsBody(r.lang)}
 </main>
-${renderSearchModal()}
-<script src="../assets/app.js"></script>
+${renderSearchModal(isEn)}
+<script src="${r.base}assets/app.js"></script>
 </body>
 </html>
 `;
-    const labsDir = path.join(stageDir, "labs");
-    mkdirSync(labsDir, { recursive: true });
-    writeFileSync(path.join(labsDir, "index.html"), labsHtml, "utf8");
+      mkdirSync(r.outDir, { recursive: true });
+      writeFileSync(path.join(r.outDir, "index.html"), labsHtml, "utf8");
+    }
+
+    // English search index (`en/search-index.json`) covering EN_PAGES + English labs
+    const stripHtmlPlain = (html) =>
+      html
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/\s+/g, " ")
+        .trim();
+    const enSearchChunks = [
+      ...EN_PAGES.map((p) => ({
+        slug: p.slug ? `en/${p.slug}` : "en",
+        hash: "",
+        chapterTitle: p.navTitle,
+        sectionTitle: p.title,
+        body: stripHtmlPlain(p.bodyHtml),
+      })),
+      {
+        slug: "en/labs",
+        hash: "#cost",
+        chapterTitle: "Interactive Labs",
+        sectionTitle: "1. Cache Costs & Model Selection",
+        body: "KV cache prefix caching cumulative session cost budget limit Cost per Solved Task pass@1 reasoning balanced budget model comparison.",
+      },
+      {
+        slug: "en/labs",
+        hash: "#acl",
+        chapterTitle: "Interactive Labs",
+        sectionTitle: "2. Hybrid Search & Document Permissions",
+        body: "Hybrid RRF BM25 cosine similarity document ACL pre-filter vs post-filter top-5 crowding starvation role:eng role:hr anonymous fail-closed corpus N.",
+      },
+      {
+        slug: "en/labs",
+        hash: "#trace",
+        chapterTitle: "Interactive Labs",
+        sectionTitle: "3. Trace Replay & Reliability",
+        body: "pass@k vs pass^k repeated run reliability calculator and illustrative execution traces for coding agent bug fix, HITL refund idempotency, INV-01 truncated write guard, and INV-02 doom-loop pairing.",
+      },
+    ];
+    mkdirSync(path.join(stageDir, "en"), { recursive: true });
+    writeFileSync(path.join(stageDir, "en", "search-index.json"), JSON.stringify(enSearchChunks), "utf8");
 
     // Curated English Preview Edition (`/en/` and `/en/<slug>/`)
     for (let i = 0; i < EN_PAGES.length; i++) {
@@ -1385,6 +1480,10 @@ ${renderSearchModal()}
       </nav>`;
       const zhTargetSlug = EN_TO_ZH_SLUG[page.slug] ?? "";
       const switchHref = zhTargetSlug ? `${base}${zhTargetSlug}/` : base;
+      const enAlternates = [
+        { hreflang: "zh-CN", href: `${SITE_ORIGIN}/${zhTargetSlug ? `${zhTargetSlug}/` : ""}` },
+        { hreflang: "en", href: `${SITE_ORIGIN}${canonicalPath}` },
+      ];
       const enHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1393,6 +1492,7 @@ ${renderHeadMeta({
   description: page.description,
   canonicalPath,
   base,
+  alternates: enAlternates,
 })}
 </head>
 <body data-base="${base}">
@@ -1405,7 +1505,7 @@ ${renderTopbar(base, true, { lang: "en", switchHref })}
   </main>
   <aside class="toc-rail"></aside>
 </div>
-${renderSearchModal()}
+${renderSearchModal(true)}
 <script src="${base}assets/app.js"></script>
 </body>
 </html>
@@ -1426,7 +1526,11 @@ ${renderSearchModal()}
       group.items.push(sec);
     }
 
-    const homeDesc = `开源中文 AI Agent 生产工程技术书（v2.2）：${stats.chapterCount} 章（${stats.hanziWanLabel}）、${totalSvgs} 张原生矢量架构图、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 3 个互动实验室。`;
+    const homeDesc = `开源中文 AI Agent 生产工程书（${BOOK_VERSION}）。不必先信正文：clone 后运行 npm run eval:offline 可复现离线回归对照 NaiveLoop 20% vs GuardedHarness 100%，npm test 运行 ${stats.testCount} 项测试，test:conformance 运行 12 项 Fail-Closed 合规套件；/labs/ 与 /en/labs/ 可在浏览器零后端试验。共 ${stats.chapterCount} 章、${totalSvgs} 张原生 SVG、${stats.tsLinesLabel} 行零依赖 TypeScript、${stats.refCount} 篇一手出处。`;
+    const homeAlternates = [
+      { hreflang: "zh-CN", href: `${SITE_ORIGIN}/` },
+      { hreflang: "en", href: `${SITE_ORIGIN}/en/` },
+    ];
     const homeHtml = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1435,6 +1539,7 @@ ${renderHeadMeta({
   description: homeDesc,
   canonicalPath: "/",
   base: "./",
+  alternates: homeAlternates,
 })}
 </head>
 <body data-base="./">
@@ -1442,21 +1547,47 @@ ${renderTopbar("./", false)}
 <main class="home-wrap">
   <section class="hero-card">
     <div>
-      <div class="hero-kicker">SECOND EDITION · v2.2 (2026) · KEITH 著</div>
+      <div class="hero-kicker">SECOND EDITION · ${BOOK_VERSION} (2026) · KEITH 著</div>
       <h1>AI Agent 工程</h1>
-      <p class="hero-sub">从 Model + Harness 到生产级控制面——写给一线软件工程师与架构师的开源工程专著</p>
+      <p class="hero-sub">写给一线软件工程师与架构师的生产工程开源书。全书约 17 万字不必先信，先花几分钟验 3 件事。</p>
       <div class="hero-formula">
         Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
       </div>
       <div class="hero-ctas">
-        <a class="cta-primary" href="./preface/">开始阅读（序言） →</a>
-        <a class="cta-secondary" href="./labs/">互动工程实验室</a>
+        <a class="cta-primary" href="#verify">先验 3 件事 ↓</a>
+        <a class="cta-secondary" href="./labs/">打开零后端实验室</a>
+        <a class="cta-secondary" href="./preface/">开始阅读（序言）</a>
         <a class="cta-secondary" href="./en/">English Preview</a>
         <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">免费下载矢量 PDF</a>
-        <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub 源码</a>
+        <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub</a>
       </div>
     </div>
     <div>${renderHomeEmblemSvg()}</div>
+  </section>
+
+  <section id="verify" aria-label="30 秒本地验证" style="margin:0 0 30px 0;">
+    <h2 style="margin:0 0 6px 0;font-size:22px;">先验 3 件事，再决定读不读</h2>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Node.js &ge; 22，零第三方运行时依赖，无需 API Key。</p>
+    <div class="home-feature-grid" style="margin-bottom:14px;">
+      <div class="home-feature-card">
+        <strong>① 20 题离线对照：裸循环 vs Harness</strong>
+        <span><code>npm run eval:offline</code> → NaiveLoop <b>20.0%</b> vs GuardedHarness <b>100.0%</b>（<code>pass^5</code>，20 题 × 5 次）。题目为作者构造的确定性回归夹具，测的是 Harness 边界防线而非模型智力。</span>
+      </div>
+      <div class="home-feature-card">
+        <strong>② 每条防线都有代码与测试兜底</strong>
+        <span><code>npm test</code> → ${stats.testCount} 项通过（含 14 项云端生产守卫与 26 项交互不变量）；<code>npm run test:conformance</code> → 12/12 PASS（<code>INV-01</code>..<code>INV-12</code>）。</span>
+      </div>
+      <a class="home-feature-card" href="./labs/">
+        <strong>③ 浏览器直接试 (/labs/) →</strong>
+        <span>零后端纯前端（支持中/英双语）：拖动轮次看缓存成本曲线、切换 ACL 前置 / 后置过滤、对比 <code>pass@k</code> 与 <code>pass^k</code> 并回放轨迹。</span>
+      </a>
+    </div>
+    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
+cd ai-agent-engineering/code-examples &amp;&amp; npm ci
+npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
+    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
+      <strong>全链路可验证承诺：</strong>正文 30 段代码摘录由 CI 逐字节比对源码与行号；${stats.refCount} 篇一手出处与章末引用逐条校验；本页所有统计数字由脚本从仓库实时计算；凡标注“工程经验 / 架构推断 / 教学合成场景”的段落均明示非实测内容。
+    </p>
   </section>
 
   <section class="metrics-grid" aria-label="本书核心指标">
@@ -1466,7 +1597,7 @@ ${renderTopbar("./", false)}
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.testCount}<span>测试</span></div>
-      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS · 12 项合规套件 · 20 题基准</div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS · 12 项合规 · 离线对照 100% vs 20%</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${totalSvgs}<span>矢量图</span></div>
@@ -1480,16 +1611,16 @@ ${renderTopbar("./", false)}
 
   <section class="home-feature-grid" aria-label="特色阅读与实验入口">
     <a class="home-feature-card" href="./labs/">
-      <strong>零后端互动实验室 (/labs/) →</strong>
+      <strong>零后端互动实验室 (/labs/ · /en/labs/) →</strong>
       <span>在浏览器里直接调参 KV Cache 与模型选型 Cost per Solved Task、验证 ACL 前置过滤与后置过滤差异、单步回放 Agent 执行轨迹。</span>
     </a>
     <a class="home-feature-card" href="./en/">
       <strong>English Preview Edition (/en/) →</strong>
-      <span>面向国际读者的 8 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行、人机交互工程与上线检查清单。</span>
+      <span>面向国际读者的精选架构导读、生产检查清单与纯英文互动实验室，30 秒可复现全部核心不变量。</span>
     </a>
     <a class="home-feature-card" href="./appendix-a/">
       <strong>配套参考工程与合规套件 (/appendix-a/) →</strong>
-      <span>${escapeHtml(stats.tsLinesLabel)} 行零第三方依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、可复用的 12 项 Fail-Closed 合规套件与 20 题离线对比基准，全部可直接运行。</span>
+      <span>${escapeHtml(stats.tsLinesLabel)} 行零第三方依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 20 题离线回归对照，全部可直接运行。</span>
     </a>
   </section>
 
@@ -1554,6 +1685,7 @@ ${renderSearchModal()}
       `${SITE_ORIGIN}/`,
       ...sections.map((s) => `${SITE_ORIGIN}/${s.slug}/`),
       `${SITE_ORIGIN}/labs/`,
+      `${SITE_ORIGIN}/en/labs/`,
       ...EN_PAGES.map((p) => `${SITE_ORIGIN}/en/${p.slug ? `${p.slug}/` : ""}`),
     ];
     const sitemapXml =
@@ -1577,7 +1709,7 @@ ${renderSearchModal()}
     }
     if (backupDir) rmSync(backupDir, { recursive: true, force: true });
     console.log(
-      `Built multi-page online reading site (${sections.length} zh pages + 1 labs + ${EN_PAGES.length} en pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
+      `Built multi-page online reading site (${sections.length} zh pages + 2 labs + ${EN_PAGES.length} en pages, ${searchChunks.length} searchable subsections, ${totalSvgs} inline SVGs, ${stats.hanziWanLabel}): ${resolvedOutDir}`
     );
   } catch (err) {
     rmSync(stageDir, { recursive: true, force: true });

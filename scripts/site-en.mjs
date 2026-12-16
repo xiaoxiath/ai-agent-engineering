@@ -1,6 +1,6 @@
 /**
  * Curated English Preview Edition (`/en/`) for international readers of
- * "AI Agent Engineering (v2.1, 2026): From Model + Harness to Production Control Planes".
+ * "AI Agent Engineering (v2.2, 2026): From Model + Harness to Production Control Planes".
  */
 
 export const EN_PAGES = [
@@ -9,34 +9,42 @@ export const EN_PAGES = [
     navTitle: "Overview & Quickstart",
     title: "AI Agent Engineering (v2.2) — English Preview",
     description:
-      "Production Agent System = Model + Harness + Control Plane. Zero-dependency TypeScript reference harness, 12-invariant conformance suite, 20-task benchmark, interaction engineering, and interactive labs.",
+      "A zero-dependency TypeScript reference harness for testing tool execution, permissions, approvals, and crash recovery. GuardedHarness 100% vs NaiveLoop 20% on offline regression fixtures, 83 tests, 12-invariant conformance suite, and English browser labs.",
     bodyHtml: `
       <div class="part-kicker">ENGLISH PREVIEW · v2.2 (2026)</div>
-      <h1>AI Agent Engineering: From Model + Harness to Production Control Planes</h1>
-      <p><strong>Full Monograph</strong>: 16 Chapters + 5 Appendices (~170k Chinese characters), 46 bespoke vector SVG diagrams, and a zero-dependency TypeScript reference harness with 83 automated tests, a reusable <strong>12-Invariant Fail-Closed Conformance Suite</strong>, a <strong>20-Task Harness Benchmark</strong>, and an <strong>Interaction Engineering &amp; UI Projection</strong> state-machine reference.</p>
-      <div class="hero-formula" style="margin:18px 0">Production Agent System = Model + Harness + Control Plane</div>
-      <p>This English Preview distills the six load-bearing architecture chapters and the production launch checklist so international engineers can evaluate the architecture and run the TypeScript harness in 60 seconds.</p>
+      <h1>What happens when a tool call is cut off halfway through?</h1>
+      <p>Run a zero-dependency TypeScript reference harness that tests whether a truncated response can trigger a file write, whether restricted documents distort search rankings, and whether retrying an approved refund executes it twice.</p>
+      <p>
+        <a class="cta-primary" href="./labs/#acl" style="display:inline-block;margin:6px 8px 6px 0">Try the permission-filtering lab →</a>
+        <a class="cta-secondary" href="#quickstart" style="display:inline-block;margin:6px 8px 6px 0;color:var(--text);border-color:var(--border-strong);background:var(--bg-soft)">30-second local verification</a>
+        <a class="cta-secondary" href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/src/conformance/harness-conformance.ts" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:6px 0;color:var(--text);border-color:var(--border-strong);background:var(--bg-soft)">Inspect the conformance suite</a>
+      </p>
 
-      <h2>60-Second Quickstart (Zero Runtime Dependencies, Node.js &gt;= 22)</h2>
-      <pre class="code-block"><code>git clone https://github.com/xiaoxiath/ai-agent-engineering.git
-cd ai-agent-engineering/code-examples &amp;&amp; npm install
-npm test                  # 83 unit, contract, cloud-guard, interaction race, UI projection, HTTP MCP, gateway &amp; e2e tests
-npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard
-npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness (100%) vs NaiveLoop (20%)
-npm run demo:interaction  # Multi-client approvals, browser takeover epoch, SecretRef &amp; Canvas conflict</code></pre>
-
-      <h2>20-Task Benchmark: Same Model, Different Harness</h2>
-      <p>Fixing identical model responses across 20 tasks × 5 trials (100 runs) across Coding, ACL Hybrid Retrieval, Enterprise HITL Security, and Long-Context Compaction proves why deterministic Harness engineering dominates reliability:</p>
+      <h2 id="benchmark">Offline Harness Comparison (Deterministic Regression Fixtures)</h2>
+      <p>Running <strong>20 hand-written regression cases × 5 trials (100 runs per harness)</strong> across Coding, ACL Hybrid Retrieval, Enterprise HITL Approvals, and Long-Context Compaction:</p>
       <table>
         <thead><tr><th>Harness Variant</th><th>Overall pass^5</th><th>Coding</th><th>ACL Retrieval</th><th>Enterprise HITL</th><th>Long Context</th></tr></thead>
         <tbody>
-          <tr><td><code>NaiveLoop</code> (unprotected baseline)</td><td><strong>20.0%</strong></td><td>40%</td><td>20%</td><td>20%</td><td>0%</td></tr>
-          <tr><td><code>GuardedHarness</code> (reference v2.1)</td><td><strong>100.0%</strong></td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+          <tr><td><code>NaiveLoop</code> (minimal baseline)</td><td><strong>20.0%</strong></td><td>40%</td><td>20%</td><td>20%</td><td>0%</td></tr>
+          <tr><td><code>GuardedHarness</code> (reference implementation)</td><td><strong>100.0%</strong></td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
         </tbody>
       </table>
+      <p style="font-size:13.5px;color:var(--text-muted)"><em>Scope note:</em> The baseline deliberately omits selected controls, several cases exercise the same failure class, retrieval cases vary queries, and compaction cases call no model. These scores describe the included deterministic fixtures—not live-model accuracy or production failure rates.</p>
 
-      <h2>Curated English Guides</h2>
+      <h2 id="quickstart">Verify in ~30 Seconds (Node.js &gt;= 22, Zero Runtime Dependencies)</h2>
+      <pre class="code-block"><code>git clone https://github.com/xiaoxiath/ai-agent-engineering.git
+cd ai-agent-engineering/code-examples &amp;&amp; npm ci
+npm run eval:offline      # GuardedHarness 100/100 vs NaiveLoop 20/100
+npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard
+npm test                  # 83 tests (cloud guards, interaction races, UI projection, HTTP MCP, gateway &amp; e2e)
+npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoch, SecretRef &amp; Canvas conflict</code></pre>
+
+      <div class="hero-formula" style="margin:18px 0">Production Agent System = Model + Harness + Control Plane</div>
+      <p><strong>About the full monograph</strong>: 16 Chapters + 5 Appendices (~170k Chinese characters), 46 bespoke vector SVG diagrams, and a MIT-licensed TypeScript reference harness. This English Preview provides an overview, six chapter guides, a production launch checklist, and full English interactive browser labs.</p>
+
+      <h2>English Guides &amp; Interactive Labs</h2>
       <ul>
+        <li><a href="./labs/"><strong>Interactive Browser Labs (English)</strong> — Cache Costs, Hybrid Search &amp; Document ACL, and Trace Replay</a></li>
         <li><a href="./ch01/"><strong>Chapter 1</strong> — Three-Layer Architecture &amp; Six-Level Evidence Ladder</a></li>
         <li><a href="./ch02/"><strong>Chapter 2</strong> — Minimal 44-Line Loop, Truncated Tool Guards &amp; Dual-Queue Steering</a></li>
         <li><a href="./ch03/"><strong>Chapter 3 &amp; 11</strong> — Context Engineering, KV Cache Economics &amp; Cost per Solved Task</a></li>
@@ -44,7 +52,6 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
         <li><a href="./ch09/"><strong>Chapter 9</strong> — Security, Lethal Trifecta, Single-Use Approvals &amp; MCP Tool Pinning</a></li>
         <li><a href="./ch14/"><strong>Chapter 14</strong> — Agent Interaction Engineering: IOM, Reversibility Law &amp; Co-Driving State Machines</a></li>
         <li><a href="./checklist/"><strong>Appendix C</strong> — Production Launch Security &amp; Reliability Checklist</a></li>
-        <li><a href="../labs/"><strong>Interactive Browser Labs</strong> — KV Cache Simulator, ACL RRF Lab &amp; Trace Replayer</a></li>
       </ul>
     `,
   },
@@ -91,7 +98,7 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
         <li><strong>Zero-Orphan Pairing on Abort &amp; Doom Loop (INV-02)</strong>: Whether halted by <code>AbortSignal</code> or repeated identical call signatures, every unexecuted <code>tool_call_id</code> receives a synthetic error result so resumed transcripts remain protocol-valid.</li>
         <li><strong>Dual-Queue Mid-Run Steering</strong>: <code>steer()</code> injects user corrections after the active tool batch closes cleanly; <code>followUp()</code> drains only after natural stop and optional <code>onTurnEnd</code> Stop Hook verification.</li>
       </ol>
-      <p>Try it live in the browser: <a href="../../labs/#trace">Interactive Trajectory Replayer →</a> · Full chapter: <a href="../../ch02/">第 2 章 →</a></p>
+      <p>Try it live in the browser: <a href="../labs/#trace">Interactive Trajectory Replayer →</a> · Full chapter: <a href="../../ch02/">第 2 章 →</a></p>
     `,
   },
   {
@@ -113,14 +120,14 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
         <li><strong>Tier 3 (Frontier + Reasoning Effort)</strong>: Complex planning, debugging, and adversarial review—tuning <code>reasoning_effort</code> per step and pinning one model per KV-cached session (never hot-swap models mid-session).</li>
       </ul>
       <p>Model bills in exact integer picodollars (<code>BigInt</code>) and fail-close whenever upstream omits or emits conflicting usage telemetry (<strong>INV-05</strong>).</p>
-      <p>Experiment now: <a href="../../labs/#cost">Interactive KV Cache &amp; Model Cost Simulator →</a> · Full chapters: <a href="../../ch03/">第 3 章</a> · <a href="../../ch11/">第 11 章</a></p>
+      <p>Experiment now: <a href="../labs/#cost">Interactive KV Cache &amp; Model Cost Simulator →</a> · Full chapters: <a href="../../ch03/">第 3 章</a> · <a href="../../ch11/">第 11 章</a></p>
     `,
   },
   {
     slug: "ch08",
     navTitle: "Ch08 · Control Plane & Durability",
     title: "Chapter 8: Control Plane, Event Sourcing & Durable Execution",
-    description: "Crash recovery, monotonic event logs, POSIX Lamport Bakery file locks, and effectively-once cross-session idempotency.",
+    description: "Crash recovery, monotonic event logs, POSIX Lamport Bakery file locks, effectively-once idempotency, and write-once immutable callbacks.",
     bodyHtml: `
       <div class="part-kicker">CHAPTER 8 · CONTROL PLANE &amp; DURABILITY</div>
       <h1>Event Sourcing, Fencing &amp; Effectively-Once Idempotency</h1>
@@ -128,6 +135,7 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
       <ul>
         <li><strong>Append-Only Event Log</strong>: Strict monotonic sequence numbers serialized via POSIX Lamport Bakery ticket directories (zero fixed-path <code>unlink</code> TOCTOU races), with atomic torn-trailing-line recovery and fail-loud corruption errors.</li>
         <li><strong>Cross-Session <code>(tenantId, idempotencyKey)</code> Ledger</strong>: Bind idempotency keys to immutable business IDs (never mutable amounts or session IDs), write a <code>"pending"</code> intent before executing external side effects, allow safe retries after retryable errors, and require fail-closed <code>reconcile()</code> on crash recovery.</li>
+        <li><strong>Write-Once Immutable Callbacks (<code>src/runtime/immutable-callback.ts</code>)</strong>: Freeze async completion results into CAS storage before push/poll consumers read them, snapshotting caller inputs before the first <code>await</code> and enforcing a strict RFC 8259 JSON profile (fatal UTF-8, no duplicate keys, no unsafe &gt;53-bit integers) so concurrent writers converge on one SHA-256 digest.</li>
         <li><strong>Cluster Scale-Out</strong>: Replace local files with transactional PostgreSQL (<code>code-examples/infra/schema.sql</code> with <code>lease_epoch</code> fencing) or durable execution engines like Temporal or Restate.</li>
       </ul>
       <p>Full chapter: <a href="../../ch08/">第 8 章 →</a> · Failure case: <a href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/cases/tainted-checkpoint-replay/README.md" target="_blank" rel="noopener noreferrer"><code>cases/tainted-checkpoint-replay</code></a></p>
@@ -148,7 +156,7 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
         <li><strong>Action-Bound Single-Use Approvals (INV-07)</strong>: Bind every human approval to <code>(sessionId, callId, toolName, sha256(canonicalArgs))</code> plus <code>expiresAt</code> and <code>expectedStateHash</code>, consuming it atomically on execution (and layering HMAC/asymmetric signatures across untrusted channels).</li>
         <li><strong>MCP Tool Pinning (INV-08)</strong>: Hash every remote tool's description, schema, and side-effect level on first trust (TOFU) to block silent rug-pull mutations.</li>
       </ol>
-      <p>Full chapter: <a href="../../ch09/">第 9 章 →</a> · Try ACL pre-filtering: <a href="../../labs/#acl">Hybrid RRF + ACL Lab →</a></p>
+      <p>Full chapter: <a href="../../ch09/">第 9 章 →</a> · Try ACL pre-filtering: <a href="../labs/#acl">Hybrid Search &amp; Document Permissions Lab →</a></p>
     `,
   },
   {
@@ -182,13 +190,13 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
       <h1>Production Launch Security &amp; Reliability Checklist</h1>
       <ul>
         <li><strong>Kernel &amp; Context</strong>: Explicit 9-state <code>StopReason</code>; zero tool execution on truncated/abnormal <code>finishReason</code>; code-point sorted tool schemas &amp; stable static prefix; monotonic taint preserved across compaction.</li>
-        <li><strong>Tools &amp; Memory</strong>: Realpath-confined filesystem tools; document-level ACL <strong>pre-filtering</strong> before BM25 IDF and vector search (<strong>INV-04</strong>); write gate blocking untrusted external memory poisoning.</li>
-        <li><strong>Isolation &amp; Control Plane</strong>: OS/MicroVM sandbox with secret-free egress proxy; Git Worktree for parallel writers; cross-session <code>(tenantId, immutableBusinessKey)</code> idempotency with write-ahead <code>pending</code> + fail-closed <code>reconcile()</code>.</li>
+        <li><strong>Tools &amp; Memory</strong>: Realpath-confined filesystem tools; zero-<code>await</code> task quota reservation (<code>TaskQuotaGuard</code>); document-level ACL <strong>pre-filtering</strong> before BM25 IDF and vector search (<strong>INV-04</strong>); write gate blocking untrusted external memory poisoning.</li>
+        <li><strong>Isolation &amp; Control Plane</strong>: OS/MicroVM sandbox with secret-free egress proxy; Git Worktree for parallel writers; cross-session <code>(tenantId, immutableBusinessKey)</code> idempotency with write-ahead <code>pending</code> + fail-closed <code>reconcile()</code>; write-once immutable callbacks.</li>
         <li><strong>Security &amp; Evals</strong>: Monotonic Lethal Trifecta egress block; single-use bound approvals with TTL &amp; state hash; MCP tool-pinning; track both <code>pass@k</code> and <code>pass^k</code> against deterministic final-state graders and the Six-Level Evidence Ladder.</li>
-        <li><strong>Gateway &amp; Economics</strong>: Native protocol passthrough (preserve thinking signatures &amp; cache breakpoints); HRW cache-affinity routing with strict ZDR filtering; <code>PRE_COMMIT</code> vs <code>COMMITTED</code> SSE boundary; exact integer budget guard + fail-closed missing telemetry.</li>
+        <li><strong>Gateway &amp; Economics</strong>: Native protocol passthrough (preserve thinking signatures &amp; cache breakpoints); bounded wire-byte request limits (local 413 = zero upstream calls; upstream 413 never fails over); HRW cache-affinity routing with strict ZDR filtering; <code>PRE_COMMIT</code> vs <code>COMMITTED</code> SSE boundary; exact integer budget guard + fail-closed missing telemetry.</li>
         <li><strong>Progressive Rollout</strong>: L0 Shadow Mode → L1 Human-Gated Writes → L2 Policy-Scoped Autonomy → L3 Continuous Regression &amp; Kill-Switch.</li>
       </ul>
-      <p>Verify your own Harness against 12 automated invariants: <code>cd code-examples &amp;&amp; npm run test:conformance</code> · Full Chinese checklist: <a href="../../appendix-c/">附录 C →</a></p>
+      <p>Run the reference harness conformance suite: <code>cd code-examples &amp;&amp; npm run test:conformance</code> · Full Chinese checklist: <a href="../../appendix-c/">附录 C →</a></p>
     `,
   },
 ];

@@ -26,10 +26,10 @@ OPENAI_API_KEY="sk-..." npm run demo:live
 #   npm run demo:live
 ```
 
-### 实测演示输出（Node.js v24.12.0，65/65 测试通过）
+### 实测演示输出（Node.js v24.12.0，83/83 测试通过）
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`
-- `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleBrowserClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`
+- `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleEpochAgentClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`
 
 - `npm run demo:coding`：
 
@@ -81,15 +81,15 @@ OPENAI_API_KEY="sk-..." npm run demo:live
 |---|---|---|
 | 第 1–2 章 | `src/core/types.ts`, `src/core/events.ts`, `src/core/hooks.ts`, `src/core/steering-queue.ts`, `src/core/agent-loop.ts`, `src/core/mock-provider.ts`, `src/examples/minimal-50-line-loop.ts` | 44 行核心入门循环、生产主循环、事件流（含 `model_call_started` / `model_call_failed` / `tool_call_requested`）、Hook 组合（含 `onTurnEnd` Stop Hook）、双队列运行中引导与 Layer-1.5 错误分级、批前预鉴权、批中 `AbortSignal` 先结算用量再配对、异常 `finishReason` 与空 `tool_calls` 拦截、死循环配对熔断、OpenAI 兼容 HTTP Provider（支持 `reasoning_content` 透传） |
 | 第 3 章 | `src/context/context-manager.ts`, `src/context/compactor.ts` | KV Cache 稳定前缀校验、保守 CJK Token 估算、两级上下文压缩（保留工具配对、污点元数据与多轮结构化交接合并） |
-| 第 4 章 | `src/tools/registry.ts`, `src/tools/ptc-runner.ts`, `src/tools/workspace-tools.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（`tool_search` + `tool_invoke` 目标策略鉴权）、`ProgrammaticToolBridge`（`allowedCallers` + 宿主机 Hook/审计 + 旁路上下文）、`realpath` 防逃逸工作区工具、`SKILL.md` / `AGENTS.md` |
+| 第 4 章 | `src/tools/registry.ts`, `src/tools/ptc-runner.ts`, `src/tools/workspace-tools.ts`, `src/tools/task-quota-guard.ts`, `src/skills/skill-loader.ts` | ACI 防错参数校验、延迟工具发现（`tool_search` + `tool_invoke` 目标策略鉴权）、`ProgrammaticToolBridge`（`allowedCallers` + 宿主机 Hook/审计 + 旁路上下文）、`realpath` 防逃逸工作区工具、任务级共享配额守卫（零 `await` 同步预占、软拒绝与未知结果对账）、`SKILL.md` / `AGENTS.md` |
 | 第 5 章 | `src/memory/memory-store.ts`, `src/memory/hybrid-search.ts` | 文件系统优先记忆、并发写入序列化、防投毒写门禁、时效窗口、单次文档级 ACL 预过滤与 BM25 IDF 隔离、参数与唯一 ID 校验、BM25（剔除零分项）+ 向量余弦 + RRF 混合检索 |
 | 第 6 章 | `src/sandbox/sandbox-runner.ts` | `SandboxProvider` 隔离抽象、白名单命令、`realpath` cwd 校验、脱敏环境变量（默认省略 `HOME`）、进程组超时/取消 `SIGKILL` 与输出截断 |
 | 第 7 章 | `src/multi-agent/subagent-runner.ts`, `src/multi-agent/worktree-coordinator.ts` | 上下文隔离只读 Subagent 并发派发与错误隔离、真实 `git worktree` 创建、锚定 `baseSha`（含已提交改动与未跟踪新文件）Diff 与两步清理 |
-| 第 8 章 | `src/runtime/file-lock.ts`, `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts` | POSIX Lamport Bakery 跨进程锁（唯一 UUID 票据零 `unlink` 竞态 + PID 存活校验）、追加写 JSONL 事件溯源（严格单调递增序号）、原子检查点（`temp + fsync + rename`，损坏文件 Fail-Closed）与单射编码 `(tenantId, key)` 跨会话幂等账本（兼容旧 `v2.effect` 迁移 + Fail-Closed `reconcile`） |
+| 第 8 章 | `src/runtime/file-lock.ts`, `src/runtime/event-store.ts`, `src/runtime/durable-runner.ts`, `src/runtime/immutable-callback.ts` | POSIX Lamport Bakery 跨进程锁（唯一 UUID 票据零 `unlink` 竞态 + PID 存活校验）、追加写 JSONL 事件溯源（严格单调递增序号）、原子检查点（`temp + fsync + rename`，损坏文件 Fail-Closed）、单射编码 `(tenantId, key)` 跨会话幂等账本（兼容旧 `v2.effect` 迁移 + Fail-Closed `reconcile` + `A→B→A` 修订漂移决策），以及写一次不可变回调（严格 RFC 8259 JSON 校验、并发单胜者与推拉同源摘要） |
 | 第 9 章 | `src/security/policy-engine.ts`, `src/security/tool-pinning.ts` | Fail-Closed 最小代理权策略引擎、单调 Lethal Trifecta 外发阻断、参数摘要/时效/状态哈希绑定单次消费 `ApprovalGrant`、MCP 工具 SHA-256 指纹固定防 Rug Pull |
 | 第 10 章 | `src/eval/graders.ts`, `src/eval/eval-runner.ts`, `src/eval/benchmark-suite.ts` | 确定性外部状态断言 `stateAssertionGrader`、覆盖 `tool_call_requested` 的轨迹策略评测器、`grader_error` 异常隔离、防浮点溢出 `pass@k`/`pass^k`，以及 20 题 × 5 次对照基准 |
 | 第 11 章 | `src/observability/telemetry.ts`, `src/observability/cost-tracker.ts` | OpenTelemetry GenAI (`gen_ai.*`) 追踪采集、Anthropic 用量归一化与 5m/1h 拆分一致性校验、整数皮美元（`BigInt`）防漂移成本账本、非法/缺失用量 Fail-Closed 与轮后预算熔断 |
-| 第 12 章 | `src/gateway/model-gateway.ts` | 零依赖 `node:http` 原生透传模型网关：`StickyAffinityRouter`（HRW 缓存亲和 + 租约 TTL + 严格 ZDR 过滤）、`PRE_COMMIT`/`COMMITTED` SSE 提交点状态机、空流/缺用量 `"missing"` 账本标记、客户端断开上游 `Abort` 透传 |
+| 第 12 章 | `src/gateway/model-gateway.ts`, `src/gateway/bounded-request-body.ts` | 零依赖 `node:http` 原生透传模型网关：`StickyAffinityRouter`（HRW 缓存亲和 + 租约 TTL + 严格 ZDR 过滤）、`PRE_COMMIT`/`COMMITTED` SSE 提交点状态机、按实际传输字节限流（本地 413 零上游调用、上游 413 禁止切换重放）、空流/缺用量 `"missing"` 账本标记、客户端断开上游 `Abort` 透传 |
 | 第 13 章 | `src/protocols/mcp-stateless-http.ts`, `src/protocols/mcp-http-server.ts`, `src/protocols/ag-ui-stream.ts` | MCP `2026-07-28` 无状态 Streamable HTTP Handler（`Mcp-Method`/`Mcp-Name` Base64 UTF-8 与 `-32020`/`-32022`）、零 Mock 回环 `node:http` MCP 服务端（防 DNS 重绑定 + 1 MiB 体积上限）与 `fetch` 客户端、AG-UI 1.0 SSE 事件适配器与 `${seq}:${frameIndex}` 帧级重放缓冲 |
 | 第 14 章 | `src/interaction/{contracts,interaction-controller,resource-control,ui-intent,attention-and-artifact,ui-projection}.ts`, `src/examples/interaction-agent-demo.ts` | 五大交互对象模型（IOM）、幂等命令队列、原子单胜者审批四态生命周期（含 `delivery_failed` 分支）与执行前 `createInteractionExecutionHook`、独立 `SecretRef` 旁路、`SharedResourceControl` 共驾 `epoch`/`draining`、`UiIntentPort` 无头 Fail-Closed、注意力收件箱、版本化 Canvas 防 ABA 冲突检测与 §14.6 四级可见性/审批卡/交付证据卡/收件箱徽章纯函数投影（`H01`–`H26` 共 26 项不变量验证） |
 | 第 15 章 | `src/examples/coding-agent-demo.ts` | Coding Agent 离线闭环演示：串联 `JsonlEventStore` + `PolicyHook` + `runEvalSuite`（3 次 `pass^3 = 1`）+ 循环外独立终态验证 |

@@ -464,6 +464,33 @@ export interface ExecuteIdempotentEffectOptions {
   readonly reconcile?: () => Promise<ToolResult | null>;
 }
 
+function isValidSucceededReceipt(result: ToolResult | undefined): boolean {
+  if (!result || typeof result.output !== "string") return false;
+  if (result.isError === true) return false;
+  const meta = result.metadata;
+  if (!meta) return true;
+  if (meta.persistAsSucceededReceipt === false || meta.preservePendingIntent === true) {
+    return false;
+  }
+  const outcome = meta.outcome;
+  if (
+    outcome === "quota_blocked" ||
+    outcome === "unknown" ||
+    outcome === "unknown_bucket" ||
+    outcome === "failed"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function shouldPreservePendingIntent(result: ToolResult): boolean {
+  return (
+    result.metadata?.preservePendingIntent === true ||
+    result.metadata?.outcome === "unknown"
+  );
+}
+
 /**
  * Executes a side-effecting tool with cross-session `(tenantId, idempotencyKey)` locking,
  * write-ahead `"pending"` intent logging, fail-closed downstream reconciliation on crash recovery,
@@ -494,7 +521,13 @@ export async function executeIdempotentEffect(
 
     // 1. Authoritative cross-session effect ledger (`v3.effect` / verified legacy `v2.effect`):
     //    check `"succeeded"` AND `"pending"` BEFORE any legacy checkpoint fallback!
-    if (existingRecord?.status === "succeeded" && existingRecord.result) {
+    if (existingRecord?.status === "succeeded") {
+      const existingResult = existingRecord.result;
+      if (!existingResult || !isValidSucceededReceipt(existingResult)) {
+        throw new Error(
+          `Corrupted or non-persistent succeeded receipt for idempotent effect "${idempotencyKey}"; refusing to replay fail-closed.`
+        );
+      }
       const synced =
         diskOwnedCleanly && Object.hasOwn(diskCp.completedEffects, idempotencyKey)
           ? diskCp
@@ -502,9 +535,9 @@ export async function executeIdempotentEffect(
               fallbackCheckpoint,
               tenantId,
               idempotencyKey,
-              existingRecord.result
+              existingResult
             );
-      return { result: existingRecord.result, replayed: true, checkpoint: synced };
+      return { result: existingResult, replayed: true, checkpoint: synced };
     }
 
     // 2. Pending intent MUST ALWAYS be reconciled BEFORE touching legacy checkpoint fallbacks!
@@ -516,10 +549,10 @@ export async function executeIdempotentEffect(
       }
       const remoteReceipt = await options.reconcile();
       if (remoteReceipt !== null) {
-        if (remoteReceipt.isError) {
-          // Reconciliation failed / indeterminate -> keep `"pending"` intact and NEVER re-execute!
+        if (!isValidSucceededReceipt(remoteReceipt)) {
+          // Reconciliation failed, soft-rejected, or indeterminate -> keep `"pending"` intact and NEVER re-execute!
           throw new Error(
-            `Reconciliation failed for pending idempotent effect "${idempotencyKey}": ${remoteReceipt.output}; keeping "pending" and refusing to re-execute.`
+            `Reconciliation failed (no valid succeeded receipt) for pending idempotent effect "${idempotencyKey}": ${remoteReceipt.output}; keeping "pending" and refusing to re-execute.`
           );
         }
         await store.saveEffectRecord(tenantId, idempotencyKey, {
@@ -577,7 +610,7 @@ export async function executeIdempotentEffect(
       }
       if (canTrustLegacy) {
         const legacyCached = legacySource.completedEffects[idempotencyKey];
-        if (legacyCached && !legacyCached.isError) {
+        if (legacyCached && isValidSucceededReceipt(legacyCached)) {
           return { result: legacyCached, replayed: true, checkpoint: legacySource };
         }
       }
@@ -596,15 +629,15 @@ export async function executeIdempotentEffect(
 
     const freshResult = await effectFn();
 
-    // 5. Structured tool-reported failure (`isError: true`) OR intentional non-persistent soft
-    //    rejection (e.g., task quota exhausted with `isError: false`): clear `"pending"` intent
-    //    without persisting a `"succeeded"` receipt, and preserve same-tenant history safely.
-    const skipReceiptCommit =
-      freshResult.isError === true ||
-      freshResult.metadata?.persistAsSucceededReceipt === false ||
-      freshResult.metadata?.outcome === "quota_blocked";
-    if (skipReceiptCommit) {
-      await store.deleteEffectRecord(tenantId, idempotencyKey);
+    // 5. Non-success outcomes split strictly into two safety classes:
+    //    - Indeterminate (`unknown` / `preservePendingIntent: true`): KEEP `"pending"` on disk
+    //      so subsequent attempts MUST reconcile before retrying (prevents double execution).
+    //    - Confirmed non-execution (`isError: true` or soft-reject `quota_blocked`): clear
+    //      `"pending"` without writing `"succeeded"`, preserving same-tenant history safely.
+    if (!isValidSucceededReceipt(freshResult)) {
+      if (!shouldPreservePendingIntent(freshResult)) {
+        await store.deleteEffectRecord(tenantId, idempotencyKey);
+      }
       const latest = await store.load(fallbackCheckpoint.sessionId);
       const latestTainted =
         latest !== null &&
@@ -674,6 +707,10 @@ export function decideRevisionAction(
   }
   if (remote.kind === "absent") {
     return "apply";
+  }
+  if (typeof remote.revision !== "string" || remote.revision.trim().length === 0) {
+    // Malformed remote revision observation: reconcile rather than blindly applying or reusing.
+    return "reconcile";
   }
   if (remote.revision !== desired) {
     return "apply";

@@ -18,8 +18,10 @@ import {
   CallbackIntegrityError,
   freezeCallback,
   InMemoryWriteOnceStore,
+  type WriteOnceStore,
 } from "../src/runtime/immutable-callback.js";
-import { TaskQuotaGuard } from "../src/tools/task-quota-guard.js";
+import { startMcpHttpServer } from "../src/protocols/mcp-http-server.js";
+import { TaskQuotaGuard, type QuotaExecution } from "../src/tools/task-quota-guard.js";
 
 function makeAnthropicOkUpstream() {
   let calls = 0;
@@ -645,5 +647,319 @@ test("Ch08/Ch11: decideRevisionAction prevents A -> B -> A state drift and stale
   assert.equal(
     decideRevisionAction("revision-a", { kind: "absent" }, "succeeded"),
     "apply"
+  );
+  // 8. Malformed blank remote revision string returns reconcile fail-closed (Codex P2-4).
+  assert.equal(
+    decideRevisionAction("revision-a", { kind: "known", revision: "   ", healthy: true }, "succeeded"),
+    "reconcile"
+  );
+});
+
+test("Ch04/Ch08: CR regression — recovery never persists quota soft-reject, unknown keeps pending intent, malformed outcomes hold quota, reconcileUnknown resolves", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "aae-cr-quota-"));
+  try {
+    const store = new FileCheckpointStore(dir);
+    const makeCp = (sessionId: string) => ({
+      sessionId,
+      tenantId: "tenant-a",
+      status: "running" as const,
+      messages: [],
+      completedEffects: {},
+      updatedAt: new Date().toISOString(),
+    });
+
+    // 1. P1-1: Crash leaves "pending"; reconcile() returns quota soft-reject -> MUST reject and keep "pending", NOT save "succeeded"!
+    const cp1 = makeCp("sess-p1-1");
+    await store.save(cp1);
+    await assert.rejects(
+      executeIdempotentEffect(
+        store,
+        cp1,
+        "idem-p1-1",
+        async () => {
+          throw new Error("crash after send");
+        },
+        { tenantId: "tenant-a" }
+      ),
+      /crash after send/
+    );
+    const exhaustedGuard = new TaskQuotaGuard("task-p1-1", { total: 0, buckets: { image: 0 } });
+    await assert.rejects(
+      executeIdempotentEffect(
+        store,
+        cp1,
+        "idem-p1-1",
+        async () => {
+          throw new Error("must not re-execute");
+        },
+        {
+          tenantId: "tenant-a",
+          reconcile: async () =>
+            exhaustedGuard.execute("image", async () => ({
+              kind: "succeeded",
+              result: { output: "never" },
+            })),
+        }
+      ),
+      /keeping "pending"/
+    );
+    // Legacy checkpoint with a soft-reject entry must also NOT be replayed as succeeded.
+    const legacyCp = {
+      ...makeCp("sess-legacy-soft"),
+      completedEffects: {
+        "idem-legacy-soft": {
+          output: "Quota exhausted",
+          isError: false,
+          metadata: { outcome: "quota_blocked", persistAsSucceededReceipt: false },
+        },
+      },
+    };
+    let legacyRan = 0;
+    const legacyOut = await executeIdempotentEffect(
+      store,
+      legacyCp,
+      "idem-legacy-soft",
+      async () => {
+        legacyRan += 1;
+        return { output: "real-success" };
+      },
+      { tenantId: "tenant-a" }
+    );
+    assert.equal(legacyRan, 1);
+    assert.equal(legacyOut.replayed, false);
+    assert.equal(legacyOut.result.output, "real-success");
+
+    // 2. P1-2: `unknown` outcome holds quota AND preserves `"pending"` intent (both with isError:true and omitted isError).
+    const cp2 = makeCp("sess-p1-2");
+    await store.save(cp2);
+    const guard2 = new TaskQuotaGuard("task-p1-2", { total: 2, buckets: { image: 2 } });
+    let providerCalls = 0;
+    const firstUnknown = await executeIdempotentEffect(
+      store,
+      cp2,
+      "idem-p1-2",
+      async () =>
+        guard2.execute("image", async () => {
+          providerCalls += 1;
+          // Intentionally omit `isError` on unknown result to verify guard normalizes it!
+          return { kind: "unknown", result: { output: "timed out after send" } };
+        }),
+      { tenantId: "tenant-a" }
+    );
+    assert.equal(firstUnknown.result.isError, true);
+    assert.equal(firstUnknown.result.metadata?.preservePendingIntent, true);
+    assert.equal(guard2.snapshot().totalUnknownHeld, 1);
+    assert.equal(providerCalls, 1);
+
+    // Calling again WITHOUT reconcile() MUST throw (pending still on disk -> zero duplicate provider call!).
+    await assert.rejects(
+      executeIdempotentEffect(
+        store,
+        firstUnknown.checkpoint,
+        "idem-p1-2",
+        async () => {
+          providerCalls += 1;
+          return { output: "duplicate" };
+        },
+        { tenantId: "tenant-a" }
+      ),
+      /unresolved "pending" intent/
+    );
+    assert.equal(providerCalls, 1);
+
+    // Reconciling the held unknown quota slot updates accounting cleanly (Claude P2-4).
+    assert.equal(guard2.reconcileUnknown("image", "failed"), true);
+    assert.equal(guard2.snapshot().totalUnknownHeld, 0);
+    assert.equal(guard2.snapshot().totalRemaining, 2);
+    assert.equal(guard2.reconcileUnknown("image", "failed"), false);
+
+    // 3. P1-3: Malformed / contradictory outcomes NEVER refund quota and NEVER produce succeeded receipts.
+    const guard3 = new TaskQuotaGuard("task-p1-3", { total: 5, buckets: { image: 5 } });
+    const badReturns: unknown[] = [
+      null,
+      undefined,
+      { kind: "oops", result: { output: "?" } },
+      { kind: "succeeded", result: {} },
+      { kind: "succeeded", result: { output: "contradiction", isError: true } },
+    ];
+    for (let i = 0; i < badReturns.length; i++) {
+      const cpBad = makeCp(`sess-bad-${i}`);
+      await store.save(cpBad);
+      const res = await executeIdempotentEffect(
+        store,
+        cpBad,
+        `idem-bad-${i}`,
+        async () => guard3.execute("image", async () => badReturns[i] as QuotaExecution),
+        { tenantId: "tenant-a" }
+      );
+      assert.equal(res.result.isError, true);
+      assert.equal(res.result.metadata?.preservePendingIntent, true);
+    }
+    assert.equal(guard3.snapshot().totalUnknownHeld, badReturns.length);
+    assert.equal(guard3.snapshot().totalRemaining, 0);
+
+    // `{ kind: "failed", result: { output: "declined" } }` (omitting isError) refunds quota AND does NOT write succeeded!
+    const guard4 = new TaskQuotaGuard("task-p1-4", { total: 1, buckets: { image: 1 } });
+    const cp4 = makeCp("sess-p1-4");
+    await store.save(cp4);
+    const failedRes = await executeIdempotentEffect(
+      store,
+      cp4,
+      "idem-p1-4",
+      async () =>
+        guard4.execute("image", async () => ({
+          kind: "failed",
+          result: { output: "declined without isError" },
+        })),
+      { tenantId: "tenant-a" }
+    );
+    assert.equal(failedRes.result.isError, true);
+    assert.equal(guard4.snapshot().totalRemaining, 1);
+    const retryOk = await executeIdempotentEffect(
+      store,
+      failedRes.checkpoint,
+      "idem-p1-4",
+      async () =>
+        guard4.execute("image", async () => ({
+          kind: "succeeded",
+          result: { output: "ok-after-failed" },
+        })),
+      { tenantId: "tenant-a" }
+    );
+    assert.equal(retryOk.replayed, false);
+    assert.equal(retryOk.result.output, "ok-after-failed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Ch08: CR regression — ImmutableCallbackFreeze defeats post-await buffer/options mutation and strict RFC 8259 rejects unsafe ints, duplicate keys & invalid UTF-8", async () => {
+  const inner = new InMemoryWriteOnceStore();
+  let releasePut!: () => void;
+  const gate = new Promise<void>((r) => {
+    releasePut = r;
+  });
+  const delayedStore: WriteOnceStore = {
+    get: (k) => inner.get(k),
+    putIfAbsent: async (k, body) => {
+      await gate;
+      return inner.putIfAbsent(k, body);
+    },
+  };
+
+  // Pre-seed key with {"a":1}
+  await inner.putIfAbsent("k-mutate", Buffer.from('{"a":1}', "utf8"));
+  const mutableInput = Buffer.from('{"a":2}', "utf8");
+  const mutableOptions = { maxBytes: 7 };
+  const pending = freezeCallback(delayedStore, "k-mutate", mutableInput, undefined, mutableOptions);
+
+  // Mutate BOTH caller buffer and caller options BEFORE putIfAbsent resolves (Codex P1-4)!
+  Buffer.from('{"a":1}', "utf8").copy(mutableInput);
+  mutableOptions.maxBytes = 500;
+  releasePut();
+
+  await assert.rejects(pending, CallbackIntegrityError);
+
+  // Also test options.maxBytes mutation alone on a larger existing object:
+  await inner.putIfAbsent(
+    "k-maxbytes",
+    Buffer.from('{"a":1,"delivered_command_ids":["cmd-1","cmd-2"]}', "utf8")
+  );
+  const opts2 = { maxBytes: 7 };
+  const pending2 = freezeCallback(inner, "k-maxbytes", Buffer.from('{"a":1}', "utf8"), undefined, opts2);
+  opts2.maxBytes = 500;
+  await assert.rejects(pending2, CallbackIntegrityError);
+
+  // P1-5a: Unsafe >53-bit integer rejected on BOTH creation and verification!
+  await assert.rejects(
+    freezeCallback(inner, "k-big", Buffer.from('{"id":9007199254740993}', "utf8"), ["cmd-1"]),
+    CallbackIntegrityError
+  );
+  await inner.putIfAbsent("k-big-existing", Buffer.from('{"id":9007199254740992}', "utf8"));
+  await assert.rejects(
+    freezeCallback(inner, "k-big-existing", Buffer.from('{"id":9007199254740993}', "utf8")),
+    CallbackIntegrityError
+  );
+
+  // P1-5b: Duplicate JSON keys in existing object rejected!
+  await inner.putIfAbsent("k-dup-key", Buffer.from('{"a":9,"a":1}', "utf8"));
+  await assert.rejects(
+    freezeCallback(inner, "k-dup-key", Buffer.from('{"a":1}', "utf8")),
+    CallbackIntegrityError
+  );
+
+  // P1-5c: Duplicate delivered_command_ids key (first invalid [null], second []) rejected!
+  await inner.putIfAbsent(
+    "k-dup-delivered",
+    Buffer.from('{"a":1,"delivered_command_ids":[null],"delivered_command_ids":[]}', "utf8")
+  );
+  await assert.rejects(
+    freezeCallback(inner, "k-dup-delivered", Buffer.from('{"a":1}', "utf8")),
+    CallbackIntegrityError
+  );
+
+  // P1-5d: Invalid UTF-8 byte 0xff inside JSON string rejected!
+  const badUtf8 = Buffer.concat([Buffer.from('{"s":"', "utf8"), Buffer.from([0xff]), Buffer.from('"}', "utf8")]);
+  await assert.rejects(freezeCallback(inner, "k-utf8", badUtf8), CallbackIntegrityError);
+});
+
+test("Ch02/Ch12/Ch13: CR regression — HTTP 413 precedence, raw non-UTF-8 upstream error passthrough, and MCP maxBodyBytes validation", async () => {
+  // P2-1: HTTP 413 takes precedence over fuzzy rate-limit/quota wording; 400 + payload_too_large recognized.
+  for (const sample of [
+    { status: 413, message: "rate limit exceeded" },
+    { status: 413, message: "Too many tokens, please wait" },
+    { status: 413, code: "insufficient_quota", message: "Billing limit" },
+    { status: 400, message: "Error: payload_too_large" },
+  ]) {
+    const c = classifyModelError(sample);
+    assert.equal(c.category, "payload_too_large");
+    assert.equal(c.retryable, false);
+    assert.equal(c.triggerCompaction, false);
+  }
+
+  // P2-2: Upstream 413 with raw ISO-8859-1 byte 0xe9 passes through byte-for-byte without U+FFFD corruption.
+  const latin1Payload = Buffer.from([0x63, 0x61, 0x66, 0xe9]); // "café" in ISO-8859-1
+  const upstream = createServer((_req, res) => {
+    res.writeHead(413, { "content-type": "text/plain; charset=iso-8859-1" });
+    res.end(latin1Payload);
+  });
+  const up = await listenServer(upstream);
+  const router = new StickyAffinityRouter([
+    { id: "dep-latin1", protocolFamily: "anthropic", baseUrl: up.url, zdrCompliant: true, healthy: true },
+  ]);
+  const gateway = new NativeModelGateway({ router });
+  const gw = await gateway.listen();
+  try {
+    const res = await fetch(`${gw.url}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"ok":true}',
+    });
+    assert.equal(res.status, 413);
+    const raw = Buffer.from(await res.arrayBuffer());
+    assert.equal(Buffer.compare(raw, latin1Payload), 0, "Non-UTF-8 error bytes must pass through verbatim");
+  } finally {
+    await gateway.close();
+    await new Promise<void>((r) => upstream.close(() => r()));
+  }
+
+  // P2-3: MCP HTTP server rejects invalid maxBodyBytes at startup (instead of failing with 500 on first POST).
+  await assert.rejects(
+    startMcpHttpServer({
+      serverName: "test-mcp",
+      serverVersion: "1.0.0",
+      tools: [],
+      maxBodyBytes: Number.NaN,
+    }),
+    RangeError
+  );
+  await assert.rejects(
+    startMcpHttpServer({
+      serverName: "test-mcp",
+      serverVersion: "1.0.0",
+      tools: [],
+      maxBodyBytes: -1,
+    }),
+    RangeError
   );
 });

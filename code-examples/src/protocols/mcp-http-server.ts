@@ -126,6 +126,9 @@ export async function startMcpHttpServer(
   const host = options.host ?? "127.0.0.1";
   const port = options.port ?? 0;
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
+  if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 0) {
+    throw new RangeError("maxBodyBytes must be a non-negative safe integer.");
+  }
   const handler = new StatelessMcpHandler(
     options.serverName,
     options.serverVersion,

@@ -53,10 +53,10 @@ function parseDeclaredContentLength(header: string | string[] | undefined): numb
 /**
  * Reads an HTTP request body strictly bounded by wire bytes (`Buffer.length`, never JS `.length`).
  *
- * Guarantees:
+ * Guarantees (within the HTTP message body framed by Node's HTTP parser per RFC 9112 §6.3):
  * - Fast-rejects requests whose declared `Content-Length` already exceeds `maxBytes`.
  * - Still enforces exact streaming byte count chunk-by-chunk (handles chunked encoding,
- *   missing/spoofed `Content-Length`, multi-byte UTF-8, and Base64 multimodal payloads).
+ *   missing `Content-Length`, multi-byte UTF-8, and Base64 multimodal payloads).
  * - Returns the raw `Buffer` untouched so protocol gateways preserve byte-level transparency.
  */
 export function readBoundedRequestBody(

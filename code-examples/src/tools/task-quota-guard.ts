@@ -45,19 +45,51 @@ function assertNonNegativeSafeInt(value: unknown, label: string): number {
   return value;
 }
 
+function isPlainToolResult(value: unknown): value is ToolResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.output !== "string") return false;
+  if (candidate.isError !== undefined && typeof candidate.isError !== "boolean") return false;
+  if (
+    candidate.metadata !== undefined &&
+    (candidate.metadata === null ||
+      typeof candidate.metadata !== "object" ||
+      Array.isArray(candidate.metadata))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function hasNonSuccessResultMarkers(result: ToolResult): boolean {
+  const outcome = result.metadata?.outcome;
+  return (
+    result.isError === true ||
+    result.metadata?.persistAsSucceededReceipt === false ||
+    outcome === "quota_blocked" ||
+    outcome === "unknown" ||
+    outcome === "unknown_bucket" ||
+    outcome === "failed"
+  );
+}
+
 /**
  * Task-scoped synchronous quota guard shared across a parent agent and its subagents (Ch04/Ch07/Ch11).
  *
  * Concurrency & accounting invariants (single-process JS event loop):
  * 1. Atomic check + reserve with ZERO `await` between checking remaining quota and occupying both
  *    bucket and task-total counters, preventing parallel tool-call stampedes at `cap - 1`.
- * 2. Explicit failure (`kind: "failed"` or thrown error) refunds the reservation at most once.
- *    Ambiguous outcomes (`kind: "unknown"`) retain the reservation pending external reconciliation.
- * 3. Quota exhaustion returns an intentional soft-reject (`isError: false`,
+ * 2. Explicit failure (`kind: "failed"` or thrown error from `operation`) refunds the reservation
+ *    at most once and normalizes `isError: true` + `persistAsSucceededReceipt: false`.
+ * 3. Ambiguous or malformed outcomes (`kind: "unknown"` or invalid runtime return shapes) retain
+ *    the reservation in `unknownHeld` (never refunded automatically) and emit
+ *    `preservePendingIntent: true` so durable runners keep `"pending"` until externally reconciled
+ *    (call `reconcileUnknown(bucket, "succeeded" | "failed")` once remote truth is verified).
+ * 4. Quota exhaustion returns an intentional soft-reject (`isError: false`,
  *    `metadata.outcome = "quota_blocked"`, `metadata.persistAsSucceededReceipt = false`) so the
  *    model switches strategy instead of entering a transient-error retry loop, while keeping
- *    telemetry observable and blocking durable receipt caching.
- * 4. Scope is single-process; multi-process deployments require atomic store / CAS counters.
+ *    telemetry observable and blocking durable `"succeeded"` receipt caching.
+ * 5. Scope is single-process; multi-process deployments require atomic store / CAS counters.
  *    This guards call counts and does NOT replace exact provider billing ledgers.
  */
 export class TaskQuotaGuard {
@@ -152,23 +184,107 @@ export class TaskQuotaGuard {
       // "failed": reservation released back to pool once.
     };
 
+    // Isolate operation throws from post-return validation so malformed return values
+    // NEVER accidentally refund quota.
+    let rawOutcome: unknown;
     try {
-      const outcome = await operation();
-      if (outcome.kind === "succeeded") {
-        settleOnce("succeeded");
-        return outcome.result;
-      }
-      if (outcome.kind === "failed") {
-        settleOnce("failed");
-        return outcome.result;
-      }
-      // "unknown" (or unrecognized): retain reservation until reconciled.
-      settleOnce("unknown");
-      return outcome.result;
+      rawOutcome = await operation();
     } catch (err) {
       settleOnce("failed");
       throw err;
     }
+
+    const failClosedMalformed = (detail: string): ToolResult => {
+      settleOnce("unknown");
+      return {
+        output: `[QUOTA_INVALID_OUTCOME] ${detail}; quota held pending reconciliation.`,
+        isError: true,
+        metadata: {
+          outcome: "unknown",
+          reason: "invalid_execution_outcome",
+          retryable: false,
+          persistAsSucceededReceipt: false,
+          preservePendingIntent: true,
+          taskId: this.taskId,
+          bucket,
+        },
+      };
+    };
+
+    if (!rawOutcome || typeof rawOutcome !== "object" || Array.isArray(rawOutcome)) {
+      return failClosedMalformed("Operation returned null or non-object outcome");
+    }
+    const candidate = rawOutcome as { readonly kind?: unknown; readonly result?: unknown };
+    if (
+      candidate.kind !== "succeeded" &&
+      candidate.kind !== "failed" &&
+      candidate.kind !== "unknown"
+    ) {
+      return failClosedMalformed(`Operation returned unrecognized outcome kind "${String(candidate.kind)}"`);
+    }
+    if (!isPlainToolResult(candidate.result)) {
+      return failClosedMalformed("Operation returned malformed ToolResult (missing string output)");
+    }
+
+    const res = candidate.result;
+    if (candidate.kind === "succeeded") {
+      if (hasNonSuccessResultMarkers(res)) {
+        return failClosedMalformed(
+          "Contradictory outcome: kind='succeeded' carried error or non-persistent markers"
+        );
+      }
+      settleOnce("succeeded");
+      return res;
+    }
+
+    if (candidate.kind === "failed") {
+      settleOnce("failed");
+      return {
+        ...res,
+        isError: true,
+        metadata: {
+          ...(res.metadata ?? {}),
+          outcome: "failed",
+          persistAsSucceededReceipt: false,
+          taskId: this.taskId,
+          bucket,
+        },
+      };
+    }
+
+    // `kind === "unknown"`: hold quota reservation AND signal durable runners to preserve `"pending"`.
+    settleOnce("unknown");
+    return {
+      ...res,
+      isError: true,
+      metadata: {
+        ...(res.metadata ?? {}),
+        outcome: "unknown",
+        retryable: false,
+        persistAsSucceededReceipt: false,
+        preservePendingIntent: true,
+        taskId: this.taskId,
+        bucket,
+      },
+    };
+  }
+
+  /**
+   * Resolves one previously held `"unknown"` reservation after external reconciliation confirms
+   * whether the remote provider succeeded or never executed. Returns `false` if no held unit exists.
+   */
+  reconcileUnknown(bucket: string, finalOutcome: "succeeded" | "failed"): boolean {
+    const state = this.buckets.get(bucket);
+    if (!state || state.unknownHeld <= 0 || this.totalUnknownHeld <= 0) {
+      return false;
+    }
+    state.unknownHeld -= 1;
+    this.totalUnknownHeld -= 1;
+    if (finalOutcome === "succeeded") {
+      state.used += 1;
+      this.totalUsed += 1;
+    }
+    return true;
   }
 
   snapshot(): QuotaSnapshot {

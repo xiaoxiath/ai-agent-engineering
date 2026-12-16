@@ -152,7 +152,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 
 ### 第 1.5 层：基础设施可恢复错误——上下文溢出自救 vs 429 限流退避
 
-在“语义错喂回模型”与“系统错立刻熔断”之间，生产环境还卡着一层极易混淆的**基础设施可恢复错误**（配套分类器见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `L92–L230` `classifyModelError`）：
+在“语义错喂回模型”与“系统错立刻熔断”之间，生产环境还卡着一层极易混淆的**基础设施可恢复错误**（配套分类器见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `L92–L239` `classifyModelError`）：
 - **严格区分「上下文窗口溢出（`context_overflow`）」与「请求体字节超限（`payload_too_large`）」**：
   - 真正的 Token 窗口溢出（如 `prompt is too long`、`context_length_exceeded`）绝不能当成 429 盲目退避，正确处置是将失败响应排除出模型投影、触发一次第 3 章的上下文压缩后**最多重试 1 次**——仍超限则立刻报错退出，绝不无限压缩；
   - HTTP `413` 与代理/网关报出的请求体字节上限（`request_too_large` / `payload_too_large`）则往往由多张高分辨率图片 Base64 等多模态载荷撑爆传输上限引发，此时模型 Token 窗口可能还远未见底。压缩纯文本或原样重试只会连续撞墙（工程经验），必须归类为不可原样重试的 `payload_too_large`：先在入口按传输字节封顶拦截（见第 12 章 [bounded-request-body.ts](../../code-examples/src/gateway/bounded-request-body.ts)），并由上层缩减或抽帧附件重建更小请求后再受限重试。

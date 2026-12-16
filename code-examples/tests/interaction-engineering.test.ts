@@ -926,8 +926,12 @@ test("H16-H18: Disclosure levels & pending floor, inbox undo/upsert invariants, 
   for (let i = 1; i <= 500; i += 1) {
     display.publish(i);
   }
-  assert.ok(Date.now() - t0 < 25);
-  await new Promise((r) => setTimeout(r, 50));
+  // Synchronous non-blocking publish must finish orders of magnitude faster than 500 * 15ms = 7500ms.
+  assert.ok(Date.now() - t0 < 250);
+  const waitStart = Date.now();
+  while (received.at(-1) !== 500 && Date.now() - waitStart < 500) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
   assert.ok(display.droppedCount() >= 498);
   assert.ok(received.length <= 2);
   assert.equal(received.at(-1), 500);

@@ -746,9 +746,12 @@ export class NativeModelGateway {
         continue;
       }
 
-      // Non-retryable upstream HTTP error (e.g. 400 / 401 / 429): passthrough verbatim + Retry-After.
+      // Non-retryable upstream HTTP error (e.g. 400 / 401 / 413 / 429): passthrough raw bytes verbatim + Retry-After.
       if (!upstreamRes.ok || !upstreamRes.body) {
-        const errBody = await upstreamRes.text().catch(() => "");
+        const errBody = await upstreamRes
+          .arrayBuffer()
+          .then((ab) => Buffer.from(ab))
+          .catch(() => Buffer.alloc(0));
         const retryAfter = upstreamRes.headers.get("retry-after");
         this.recordAttempt({
           attemptId,

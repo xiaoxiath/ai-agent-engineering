@@ -118,7 +118,18 @@ export function classifyModelError(input: {
     }
   }
 
-  // 1. Spend-limit / quota exhaustion (HTTP 400 or 429 depending on provider/tier, typically no
+  // 1. Explicit HTTP 413 payload byte ceiling takes precedence over fuzzy body wording:
+  //    distinct from rate-limit 429, spend-limit, and model token-window overflow.
+  if (status === 413) {
+    return {
+      category: "payload_too_large",
+      retryable: false,
+      triggerCompaction: false,
+      cooldownKey: false,
+    };
+  }
+
+  // 2. Spend-limit / quota exhaustion (HTTP 400 or 429 depending on provider/tier, typically no
   // retry-after) MUST stop retrying immediately rather than looping in SDK exponential backoff.
   if (
     code.includes("enforced_spend_limit") ||
@@ -136,7 +147,7 @@ export function classifyModelError(input: {
     };
   }
 
-  // 2. Negative exclusion: rate-limit wording mentioning "tokens" is NOT context overflow.
+  // 3. Negative exclusion: rate-limit wording mentioning "tokens" is NOT context overflow.
   const isRateLimitWording =
     status === 429 ||
     code.includes("rate_limit") ||
@@ -153,13 +164,11 @@ export function classifyModelError(input: {
     };
   }
 
-  // 3. HTTP/proxy payload byte ceiling (HTTP 413 / multimodal request-body overflow):
-  //    distinct from model token-window overflow. Compacting text or blindly retrying the
-  //    identical oversized payload will fail again with 413 until attachments/body are shrunk.
+  // 4. Proxy/gateway payload byte ceiling signaled via error code or message (e.g. HTTP 400).
   const isPayloadTooLarge =
-    status === 413 ||
     code.includes("payload_too_large") ||
     code.includes("request_too_large") ||
+    msg.includes("payload_too_large") ||
     msg.includes("payload too large") ||
     msg.includes("request entity too large") ||
     msg.includes("request body exceeded") ||
@@ -173,7 +182,7 @@ export function classifyModelError(input: {
     };
   }
 
-  // 4. Context token-window overflow across major providers -> compact ONCE and retry.
+  // 5. Context token-window overflow across major providers -> compact ONCE and retry.
   const isOverflow =
     code.includes("context_length_exceeded") ||
     msg.includes("prompt is too long") ||

@@ -1,6 +1,6 @@
 # 配套 TypeScript 参考实现（Agent Harness v2.2）
 
-本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 13 个测试文件、共 **80 项自动化测试**、一套可复用于自有 Harness 的 **12 项 Fail-Closed 合规测试套件**（`npm run test:conformance`）、一套 **20 题 × 5 次对照基准**（`npm run eval:offline`）、**4 个独立可运行失败案例**（[`cases/`](cases/README.md)）、**5 套离线端到端演示**（含 44 行核心入门循环与第 14 章多端交互竞态演示）、1 个一键接入真实模型的 `demo:live` 脚本、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+本目录是《AI Agent 工程（第 2 版 / 2026）》的渐进式配套工程。全套代码**零第三方运行时依赖**（仅依赖 Node.js `>=22` 标准库与开发期 TypeScript 类型检查），包含 13 个测试文件、共 **83 项自动化测试**、一套可复用于自有 Harness 的 **12 项 Fail-Closed 合规测试套件**（`npm run test:conformance`）、一套 **20 题 × 5 次对照基准**（`npm run eval:offline`）、**4 个独立可运行失败案例**（[`cases/`](cases/README.md)）、**5 套离线端到端演示**（含 44 行核心入门循环与第 14 章多端交互竞态演示）、1 个一键接入真实模型的 `demo:live` 脚本、1 套开箱即用的本地优先 Markdown 助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ## 快速开始
 
@@ -8,7 +8,7 @@
 cd code-examples
 npm install
 npm run typecheck         # 严格 TypeScript 类型检查（strict + noUncheckedIndexedAccess）
-npm test                  # 编译并运行全部 80 项自动化测试
+npm test                  # 编译并运行全部 83 项自动化测试
 npm run test:conformance  # 运行 12 项 Fail-Closed Harness 生产合规评分卡（12/12 PASS）
 npm run eval:offline      # 运行 20 题 × 5 次对照基准（GuardedHarness 100% vs NaiveLoop 20%）
 npm run demo:minimal      # 运行第 2 章 44 行核心零抽象最小入门 Agent 循环（完整脚本 107 行）
@@ -102,7 +102,7 @@ OPENAI_API_KEY="sk-..." npm run demo:live
 
 本目录定位为**零依赖本地教学与参考 Harness**：
 
-- 全部 80 项测试、12 项合规套件、20 题离线对照基准与 5 套离线 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志（跨进程文件锁）、原子检查点、跨会话幂等账本、**真实 OS 子进程重启**、**真实 `node:http` 原生透传模型网关**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用；如需直连线上大模型，可运行 `OPENAI_API_KEY="sk-..." npm run demo:live` 或 `OPENAI_API_KEY="sk-..." npm run eval:live`。
+- 全部 83 项测试、12 项合规套件、20 题离线对照基准与 5 套离线 Demo 默认使用确定性的 `ScriptedModelProvider` 保证离线 100% 可复现；文件系统、子进程、`git worktree`、磁盘 JSONL 事件日志（跨进程文件锁）、原子检查点、跨会话幂等账本、**真实 OS 子进程重启**、**真实 `node:http` 原生透传模型网关**以及 **`127.0.0.1` TCP/HTTP MCP 通信**均为真实本机系统调用；如需直连线上大模型，可运行 `OPENAI_API_KEY="sk-..." npm run demo:live` 或 `OPENAI_API_KEY="sk-..." npm run eval:live`。
 - `LocalRestrictedSandbox` 仅为受信任仓库下的本机受限子进程封装，**并非操作系统/多租户安全隔离边界**；`ProgrammaticToolBridge` 为进程内桥接抽象。
 - 面向多租户生产上线时，须沿相同接口替换为：**真实 LLM API**（可从内置 `OpenAICompatibleProvider` 或官方 SDK 起步）、**硬件/用户态内核沙箱**（Firecracker / E2B / gVisor）、**分布式持久执行后端**（PostgreSQL + DBOS / Temporal / Restate），以及**官方 MCP 与 OpenTelemetry SDK**。
 

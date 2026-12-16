@@ -1873,7 +1873,7 @@ ${renderTopbar("./", false)}
 cd ai-agent-engineering/code-examples &amp;&amp; npm ci
 npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
     <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
-      <strong>全链路可验证承诺：</strong>正文 30 段代码摘录由 CI 逐字节比对源码与行号；${stats.refCount} 篇一手出处与章末引用逐条校验；本页所有统计数字由脚本从仓库实时计算；凡标注“工程经验 / 架构推断 / 教学合成场景”的段落均明示非实测内容。
+      <strong>全链路可验证承诺：</strong>正文 30 段代码摘录由 CI 逐字节比对源码与行号；${stats.refCount} 篇一手出处与章末引用逐条校验；本页核心指标由脚本从仓库实时计算；凡标注“工程经验 / 架构推断 / 教学合成场景”的段落均明示非实测内容。
     </p>
   </section>
 

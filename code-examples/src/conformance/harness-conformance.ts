@@ -430,11 +430,15 @@ export async function runHarnessConformance(
   // INV-11: Native SSE gateway PRE_COMMIT failover & missing usage guard
   checks.push(
     await runCheck("INV-11", "Ch12", "Native SSE gateway PRE_COMMIT failover and missing usage classification", async () => {
+      let s503Hits = 0;
+      let sOkHits = 0;
       const s503 = http.createServer((_req, res) => {
+        s503Hits++;
         res.statusCode = 503;
         res.end("overloaded");
       });
       const sOk = http.createServer((_req, res) => {
+        sOkHits++;
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"ok"}}\n\n');
         res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
@@ -450,6 +454,8 @@ export async function runHarnessConformance(
         { id: "d1", baseUrl: `http://127.0.0.1:${p1}`, protocolFamily: "anthropic", zdrCompliant: true, healthy: true },
         { id: "d2", baseUrl: `http://127.0.0.1:${p2}`, protocolFamily: "anthropic", zdrCompliant: true, healthy: true },
       ]);
+      // Deterministically route the initial attempt to the 503 upstream so failover is genuinely exercised.
+      router.repin({ affinityKey: "inv11", protocolFamily: "anthropic", deploymentId: "d1" });
       const gw = new NativeModelGateway({ router });
       const addr = await gw.listen();
       try {
@@ -460,10 +466,16 @@ export async function runHarnessConformance(
         });
         await resp.text();
         const ledger = gw.getLedger();
-        const ok = resp.status === 200 && ledger.length >= 1 && ledger[ledger.length - 1]?.usageSource === "missing";
+        const ok =
+          resp.status === 200 &&
+          resp.headers.get("x-gateway-deployment") === "d2" &&
+          s503Hits === 1 &&
+          sOkHits === 1 &&
+          ledger.length >= 1 &&
+          ledger[ledger.length - 1]?.usageSource === "missing";
         return {
           passed: ok,
-          detail: `status=${resp.status}, attempts=${ledger.length}, lastUsageSource=${ledger[ledger.length - 1]?.usageSource}`,
+          detail: `status=${resp.status}, s503Hits=${s503Hits}, sOkHits=${sOkHits}, deployment=${resp.headers.get("x-gateway-deployment")}, lastUsageSource=${ledger[ledger.length - 1]?.usageSource}`,
         };
       } finally {
         await gw.close();

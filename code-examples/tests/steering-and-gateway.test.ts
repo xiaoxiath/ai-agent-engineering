@@ -542,6 +542,36 @@ test("Ch12: NativeModelGateway enforces sticky affinity, native signature passth
     });
     assert.equal(r7.status, 503);
     assert.match(await r7.text(), /compliance boundary/);
+
+    // 6. SSE keepalive comments emit between delayed chunks during idle upstream pauses
+    const slowKeepaliveUpstream = await startFakeUpstream((_body, _headers, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"hi"}}\n\n');
+      setTimeout(() => {
+        res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+        res.end();
+      }, 90);
+    });
+    const kaRouter = new StickyAffinityRouter([
+      { id: "ka-up", baseUrl: slowKeepaliveUpstream.url, protocolFamily: "anthropic", zdrCompliant: true, healthy: true },
+    ]);
+    const kaGateway = new NativeModelGateway({ router: kaRouter, keepaliveIntervalMs: 25 });
+    const { url: kaUrl } = await kaGateway.listen();
+    try {
+      const r8 = await fetch(`${kaUrl}/v1/messages`, {
+        method: "POST",
+        headers: { "x-session-id": "sess-ka" },
+        body: JSON.stringify({ model: "claude-sonnet", stream: true }),
+      });
+      assert.equal(r8.status, 200);
+      const kaBody = await r8.text();
+      assert.ok(kaBody.includes(": keepalive\n\n"), "Gateway MUST emit SSE keepalive comments during slow upstream pauses");
+      assert.ok(kaBody.includes('"text":"hi"'));
+    } finally {
+      await kaGateway.close();
+      slowKeepaliveUpstream.server.closeAllConnections?.();
+      await new Promise<void>((resolve) => slowKeepaliveUpstream.server.close(() => resolve()));
+    }
   } finally {
     await gateway.close();
     upstreamA.server.closeAllConnections?.();

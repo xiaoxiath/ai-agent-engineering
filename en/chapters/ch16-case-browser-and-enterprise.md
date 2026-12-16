@@ -137,4 +137,4 @@ Across software engineering ([Chapter 15](./ch15-case-coding-agent.md)), browser
 - Run the enterprise HITL refund demo: `cd code-examples && npm ci && npm run demo:enterprise`
 - Run the zero-mock HTTP MCP restart lab: `npm run demo:mcp-lab`
 - Inspect the PostgreSQL 17 `lease_epoch` schema: [`code-examples/infra/schema.sql`](../../code-examples/infra/schema.sql)
-- Continue to [Appendix A: Reference TypeScript Harness Index](../appendix/appendix-a-reference-harness.md) & [Appendix C: Production Launch Checklist](../appendix/appendix-c-production-checklist.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Appendix A: Reference TypeScript Harness Index](../appendix/appendix-a-reference-harness.md) & [Appendix C: Production Launch Security and Reliability Checklist](../appendix/appendix-c-production-checklist.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

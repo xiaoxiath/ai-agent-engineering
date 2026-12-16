@@ -24,7 +24,7 @@
 | **优化对象** | 单次静态指令的措辞、角色设定、Few-shot 示例 | 多轮循环中整个动态窗口内的全部 Token 构成 |
 | **核心矛盾** | 如何把一件事表述清楚 | 如何在有限注意力与预算内持续维持高信噪比 |
 | **主要内容来源** | 人工手写的 System Prompt | 系统指令 + 工具 Schema + 历史轨迹 + 工具输出 + 外部检索 |
-| **典型失效表现** | 输出格式不稳、理解偏差 | 长任务中段遗忘、重复踩坑、延迟飙升、账单失控 |
+| **典型失效表现** | 输出格式不稳、理解偏差 | 长任务中段遗忘、重复犯错、延迟飙升、账单失控 |
 
 Anthropic 在 *Effective context engineering for AI agents* [3] 中给出了最凝练的定义：上下文是一种有边际递减效应的有限注意力资源，上下文工程的目标不是“多给信息”，而是**在每一个推理步骤，都只为模型找到最小的高信噪比 Token 集合**。Manus 团队的实战复盘 [4] 也印证了同一点：决定真实线上 Agent 稳不稳定、省不省钱的，往往不是换一套更华丽的 Prompt 模板，而是如何围绕注意力衰减和推理缓存来精细调度上下文的进与出。
 
@@ -167,7 +167,7 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 3. **可逆卸载指针与有损显式标注（`L72–L82`）**：Tier 1 检查由 `agent-loop.ts` 透传进来的 `msg.offloadedPath`——存在时写入 `offloaded=<path>` 保持可逆回查；未落盘时写入 `lossy=true` 明确告知信息已有损裁剪。
 4. **P0 安全底线——单调污点与工具历史继承（`L111–L121`、`L175–L191`）**：如果把早期包含外部不可信网页内容（`provenance: "untrusted_external"`）和读取私密数据工具（如 `read_secrets`）的对话压缩成一条 `provenance: "system"` 的普通摘要，攻击者就能借助长对话触发压缩，把“致命三要素（Lethal Trifecta）”污点彻底“洗白”，绕过第 9 章的外发阻断策略！因此，Tier 2 严格执行**单调污点继承**：只要被折叠的历史里存在任意一条 `untrusted_external` 消息，摘要消息就必须继承 `provenance: "untrusted_external"`；同时向上合并 `taintedPrivateData` 与 `compactedToolNames`（递归合并历次已折叠的工具名），让第 9 章的安全策略引擎在任意多次压缩之后依然能够准确识破并拦截外泄动作。
 5. **多次 Tier-2 压缩的结构化合并与信息边界（`L124–L173`）**：如果直接把上一轮 Tier-2 生成的 `role: "user"` 摘要当成普通用户文本再次截成 140 字符，连续压缩两次就会把早期失败原因和磁盘卸载路径彻底压没！因此，[compactor.ts](../../code-examples/src/context/compactor.ts) 在消息上挂载了 `compactionSummary: CompactionHandoffState` 结构化字段，触发第二次及后续 Tier-2 压缩时直接归并前序 `objectives`、`recentFailures`（保留全部 `isError` 报错至多 8 条）、`offloadedPointers`（去重保留至多 12 条）与 `completedActions`（保留最近 12 条），避免“摘要套摘要”退化。但仍需坦诚其信息边界：确定性截断摘要必然丢失精确参数值与完整 Diff；对于跨数十步、状态全在仓库文件与测试里的长程编码任务，甚至不必硬做多次 Tier-2 压缩——可以改用第 2 章对比过的 **外层干净上下文循环（Ralph Wiggum Loop [8]）**，每次重开空白窗口直接读取磁盘规约与 Git 现状，彻底消除累积摘要失真（持久化状态见第 5 章）。
-6. **灵活配置与模型原生压缩权衡**：正如第 1 章讨论的 `Freehand` 预印本（未经同行评审，数据为作者自报）消融实验所提示的，在 90% 窗口阈值强制触发自动压缩替换自管理记忆后，前沿强模型的任务分数大致持平，但整体成本上升约 **7%–19%**——硬阈值自动压缩对弱模型是有效的“防爆仓拐杖”，对前沿强模型的主要代价则是频繁打碎上下文缓存与额外压缩开销。生产级 Harness 应将压缩挂载在 `beforeModelCall` Hook 上（无侵入接入 `runAgentLoop`），按模型能力将水位线与触发策略做成可配置项，并为强模型暴露实时 Token 预算表与外部笔记工具（如 Manus 持续更新 `todo.md` 的做法 [4]），让模型能够自主把关键状态写入文件并在尾部复述锚定，正面化解 *Lost in the Middle* [1]。此外，2026 年 OpenAI Codex 等运行时引入了**模型原生服务端压缩**（如 `/responses/compact`），由模型服务端将长对话与中间推理直接折叠为加密隐状态载荷（`encrypted_content`）以突破纯文本摘要的信息损失；其工程权衡也同样清晰——高保真度换来的是强供应商绑定、不可跨模型迁移，且人类难以像审阅 Tier-2 结构化交接那样直接审计压缩内容，因此跨模型生产平台往往将客户端结构化压缩作为基线、把原生压缩作为单供应商长程编码的可选加速通道。
+6. **灵活配置与模型原生压缩权衡**：正如第 1 章讨论的 `Freehand` 预印本（未经同行评审，数据为作者自报）消融实验所提示的，在 90% 窗口阈值强制触发自动压缩替换自管理记忆后，前沿强模型的任务分数大致持平，但整体成本上升约 **7%–19%**——硬阈值自动压缩对弱模型是有效的“防爆仓拐杖”，对前沿强模型的主要代价则是频繁打碎上下文缓存与额外压缩开销。生产级 Harness 应将压缩挂载在 `beforeModelCall` Hook 上（无侵入接入 `runAgentLoop`），按模型能力将水位线与触发策略做成可配置项，并为强模型暴露实时 Token 预算表与外部笔记工具（如 Manus 持续更新 `todo.md` 的做法 [4]），让模型能够自主把关键状态写入文件并在尾部复述锚定，正面化解 *Lost in the Middle* [1]。此外，OpenAI Codex 等运行时引入了**模型原生服务端压缩**（如 `/responses/compact`）[9]，由模型服务端将长对话与中间推理折叠为加密的不透明压缩载荷（`encrypted_content`）以降低纯文本摘要的信息损失；其工程权衡也同样清晰——高保真度换来的是强供应商绑定、不可跨模型迁移，且人类难以像审阅 Tier-2 结构化交接那样直接审计压缩内容，因此跨模型生产平台往往将客户端结构化压缩作为基线、把原生压缩作为单供应商长程编码的可选加速通道。
 
 ### 核心权衡：压缩与 KV Cache 的天生张力
 
@@ -235,3 +235,5 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 [7] Charles Packer et al. (2023-10-12). *MemGPT: Towards LLMs as Operating Systems*. https://arxiv.org/abs/2310.08560 — 借鉴操作系统虚拟内存分层思想管理主上下文与外部存储的换入换出，支撑本章将上下文窗口类比为高速工作内存的心智模型。
 
 [8] Geoffrey Huntley (2025/2026). *Ralph Wiggum as a "software engineer"*. https://ghuntley.com/ralph/ — 支撑第 3.3 节关于在具备完整磁盘状态与测试验收的长程编码任务中，以“外层干净上下文重开”替代反复有损压缩的架构对照。
+
+[9] Michael Bolin / OpenAI (2026-01-23). *Unrolling the Codex agent loop*. https://openai.com/index/unrolling-the-codex-agent-loop/ — 剖析 Codex 循环前缀稳定性与 `/responses/compact` 服务端不透明压缩载荷（`encrypted_content`）机制，支撑本章 3.3 节客户端结构化压缩与模型原生压缩的权衡分析。

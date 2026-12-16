@@ -30,7 +30,7 @@
 
 ### 层级 1：OS 进程受限包装与本地 OS 沙箱（本地受控开发辅助）
 
-这是最轻的一层：不启动虚拟化，直接在宿主机进程模型之上叠加约束。需要严格区分两个子层级：仅靠应用层的**受信命令包装器（Trusted-Command Subprocess Wrapper）**——如可执行命令白名单、强制 **`shell: false`** 杜绝 Shell 元字符注入、`fs.realpath` 工作目录校验与环境变量脱敏——本质上仍在宿主机 OS UID 权限下运行，**并不是真正的文件系统监狱**；只有进一步叠加操作系统级强制访问控制（如 Linux 的 **Bubblewrap + Landlock LSM + Seccomp-BPF**，或 macOS 的 **Seatbelt**），才能在内核侧把子进程允许读写的路径、网络和系统调用收紧到最小集合。生产落地中，OpenAI Codex 采用了**「声明式命令策略（`execpolicy`）+ 沙箱优先、受阻再进程内升权（Sandboxed-First → In-Band Escalation）」**模式：命令先过允许/询问/禁止三态规则表，再默认落进断网只读或工作区受限的本地 OS 沙箱静默运行；只有当命令被沙箱挡下且确实需要突破边界（如联网拉依赖）时，才由 Agent 附带上下文理由触发人类审批——在不降低默认拒绝底线的前提下，大幅削减无意义的同步弹窗（呼应第 14 章可逆性兑换律）。
+这是最轻的一层：不启动虚拟化，直接在宿主机进程模型之上叠加约束。需要严格区分两个子层级：仅靠应用层的**受信命令包装器（Trusted-Command Subprocess Wrapper）**——如可执行命令白名单、强制 **`shell: false`** 杜绝 Shell 元字符注入、`fs.realpath` 工作目录校验与环境变量脱敏——本质上仍在宿主机 OS UID 权限下运行，**并不是真正的文件系统监狱**；只有进一步叠加操作系统级强制访问控制（如 Linux 的 **Bubblewrap + Landlock LSM + Seccomp-BPF**，或 macOS 的 **Seatbelt**），才能在内核侧把子进程允许读写的路径、网络和系统调用收紧到最小集合。生产落地中，OpenAI Codex（`openai/codex`）[15] 采用了**「声明式命令策略（`execpolicy`）+ 沙箱优先、受阻再进程内升权（Sandboxed-First → In-Band Escalation）」**模式：命令先过允许/询问/禁止三态规则表，再默认落进断网只读或工作区受限的本地 OS 沙箱静默运行；只有当命令被沙箱挡下且确实需要突破边界（如联网拉依赖）时，才由 Agent 附带上下文理由触发人类审批——在不降低默认拒绝底线的前提下，大幅削减无意义的同步弹窗（呼应第 14 章可逆性兑换律）。
 
 > **失效边界（严守红线）**：即便叠加了本地 OS 沙箱，该层级仍与宿主机共享同一内核；而仅靠应用层命令包装器时，若白名单放行了参数可读取任意路径的工具（如 `cat /etc/hosts`）或自带脚本/配置钩子的工具（如 `git -c`、`npm run`、`python3`），子进程依然具备宿主机当前 UID 的文件读写与网络权限。因此它**只适合开发者本机的受控单人场景**，**不可用于多租户 SaaS 生产环境或执行不可信代码**。
 
@@ -250,3 +250,5 @@ export interface LocalSandboxPolicy {
 [13] Fly.io (2026). *The Design & Implementation of Sprites*. https://fly.io/blog/design-and-implementation/ — 阐述基于 Firecracker MicroVM、持久化存储、闲置缩容至零与秒级文件系统 Checkpoint 回滚的持久化 Agent 沙箱架构，支撑本章 6.3 节状态化沙箱对比。
 
 [14] Turso Database. *AgentFS (`tursodatabase/agentfs`) — SQLite-Backed Filesystem for AI Agents*. https://github.com/tursodatabase/agentfs — 将 Agent 文件树、KV 状态与操作审计封装于单 SQLite 文件并支持写时复制（CoW）隔离与快照，支撑本章 6.3 节文件层状态沙箱分析。
+
+[15] OpenAI. *Codex CLI (`openai/codex`) — `codex-rs/execpolicy` & Local OS Sandboxing*. https://github.com/openai/codex — 官方开源编码 Agent 仓库，包含基于 Starlark 规则的声明式命令策略引擎 `execpolicy`、macOS Seatbelt / Linux Bubblewrap+Landlock+Seccomp 沙箱及受阻升权机制，支撑本章 6.2 节本地 OS 沙箱工程实践。

@@ -48,7 +48,7 @@
     return path.join(parentReal, path.basename(lexicalTarget));
 ```
 
-把 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 的三个工作区工具与 [registry.ts](../../code-examples/src/tools/registry.ts) 的统一防错注册层放在一起看，每一处工程约束都在回应真实踩坑：
+把 [workspace-tools.ts](../../code-examples/src/tools/workspace-tools.ts) 的三个工作区工具与 [registry.ts](../../code-examples/src/tools/registry.ts) 的统一防错注册层放在一起看，每一处工程约束都在回应真实故障：
 
 - **路径牢笼与 TOCTOU 安全边界**（`workspace-tools.ts`, L18–L61）：断链会让 `realpath` 返回 `ENOENT`，若直接放行去查父目录，就可能让写操作顺着悬空软链接落到宿主机越界路径；先调用 `lstat` 显式拦断软链接，再配合 `grep_files` 遍历时用 `lstat` 跳过符号链接（L199–L200），彻底堵死静态软链接逃逸。**但必须坦诚标明它的安全边界**：用户态 `realpath`/`lstat` 校验仍无法消除面对并发不可信写入者时的 **TOCTOU（Time-of-Check to Time-of-Use）目录切换竞态**——因此只要执行不可信代码或开放多租户工作区，必须在操作系统层叠加 Mount Namespace、容器或 MicroVM 沙箱隔离（详见第 6 章）。
 - **带坐标头与严格越界校验的切片读取**（`read_file`, L64–L109）：默认最多返回 200 行（`start + 199`），顶部标明 `lines ${start}-${end} of ${lines.length}`，对 `startLine > lines.length` 显式返回 `[READ_OUT_OF_RANGE]`、对 `endLine < startLine` 返回 `[INVALID_RANGE]`，再由 `truncateToolOutput(..., 8000)` 兜底，避免静默返回空内容误导模型以为文件为空。
@@ -222,7 +222,7 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 - **辅助目录是惯例而非强制**：规范核心只是一个包含 `SKILL.md` 的目录，`scripts/`、`references/`、`assets/` 只是便于协作的目录约定，内部引用一律采用相对于 `SKILL.md` 所在目录的**相对路径**（避免依赖早已在生态中淘汰的自定义模板占位符）[7][11]；
 - **规范硬性要求 vs 跨 Harness 宽松兼容**：Agent Skills 官方规范**明确要求（`must`）** Frontmatter 中的 `name` 与父目录名保持一致 [7]；但在多工具共享同一份技能库时，强制阻断容易破坏软链接或版本化目录命名，因此像 Pi 这样的运行时会采用**宽松兼容策略**——在 `name` 缺失时回退到目录名、在名称不一致时记录非致命告警而非直接丢弃（`skill-loader.ts` L100–L108 的 `warnings` 字段即复现了这一折中）[11]；
 - **关于技能根目录裸 `*.md` 的扫描范围取舍**：在 `earendil-works/pi`（如提交 `cb45898` 的 `packages/coding-agent/src/core/skills.ts`）中，为了兼容轻量单文件技能，**仍保留了技能根目录直属 `*.md` 的加载路径** [11]；而在本书参考实现 `discoverSkills` 中，我们**刻意将扫描规则收敛为仅认 `<dir>/SKILL.md`**，以主动避免同目录下的 `README.md`、`AGENTS.md` 等说明文档被误注入成噪声技能。
-- **用可验证工程原则替代空泛“专家人设”**：编写代码评审或架构辅助类 `SKILL.md` 时，写一句“请像资深工程师一样严谨”几乎没有约束力。社区实践（例如将 John Carmack 公开 `.plan` 与文章提炼为审码原则的 Carmack 风格 Skill）证明，真正有效的是**把抽象品味翻译成带反模式清单的可验证规则**——例如“优先显式可见的控制流与状态、删除无收益的间接抽象层、先测热路径数据再做性能优化”。把这类具象检查项写进 `SKILL.md` 或 `AGENTS.md`，远比堆砌形容词更能稳定提升模型产出质量。
+- **用可验证工程原则替代空泛“专家人设”**：编写代码评审或架构辅助类 `SKILL.md` 时，写一句“请像资深工程师一样严谨”几乎没有约束力。社区实践（例如将 John Carmack 公开 `.plan` 与文章提炼为审码原则的 `echo` 等 Carmack 风格 Skill [17]）表明，真正有效的是**把抽象品味翻译成带反模式清单的可验证规则**——例如“优先显式可见的控制流与状态、删除无收益的间接抽象层、先测热路径数据再做性能优化”。把这类具象检查项写进 `SKILL.md` 或 `AGENTS.md`，远比堆砌形容词更能稳定提升模型产出质量。
 
 ---
 
@@ -288,3 +288,5 @@ Agent Skills 规范 [7] 的核心美学极其克制——每个技能就是一�
 [15] Vercel Labs. *`agent-browser` — Browser Automation CLI for AI Agents*. https://github.com/vercel-labs/agent-browser — 面向 AI Agent 的原生命令行浏览器自动化工具，采用紧凑元素引用（`@eN`）快照循环降低工具 Schema 与上下文开销，支撑本章 4.2 节 CLI vs MCP 选型对比。
 
 [16] Microsoft. *Playwright CLI (`microsoft/playwright-cli`)*. https://github.com/microsoft/playwright-cli — 面向编码 Agent 优化的高 Token 效率浏览器 CLI 与可安装技能包，支撑本章 4.2 节与第 16 章关于 CLI 落盘快照与 MCP 对比的工程依据。
+
+[17] romene-dev. *Echo (`romene-dev/echo`) — Evidence-Grounded Engineering Principle Skills*. https://github.com/romene-dev/echo — 将公开工程文献与 `.plan` 提炼为可验证审码原则的开源实践，支撑本章 4.3 节关于“具象规则清单优于空泛专家人设”的技能编写建议。

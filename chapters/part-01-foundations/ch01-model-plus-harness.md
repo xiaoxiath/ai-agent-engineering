@@ -102,7 +102,7 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 | Agent 类型 | 典型代表 | 关键架构重心（投入最高回报区） | 不可妥协的工程防线 | 可省掉的过度设计 | 深潜章节 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. 软件工程 / Coding Agent** | Claude Code、Codex、Pi、Devin | 强反馈回路（单测 / 类型 / 编译 Sensors）+ 极薄主循环 + Worktree / Checkpoint 可逆性 + 高 KV Cache 命中率 | 受限沙箱/OS 隔离、循环外独立测试验真、禁止篡改测试断言 | 复杂向量 RAG（文件系统 + `grep` 更精准）、多角色扮演投票 | 第 2、3、4、6、7、15 章 |
-| **2. 深度研究 / 知识检索 Agent** | Deep Research、企业知识库助手 | 主编排 + **只读并行 Subagent** 扇出汇总 + Contextual Hybrid Retrieval（BM25 + 向量 + RRF）+ 来源溯源 | 文档级 ACL 前置预过滤、引用与原文核验、高昂扇出 Token 预算封顶（防 15× 膨胀） | 写工作区隔离（Worktree）、跨会话写库幂等账本 | 第 3、5、7、10、11 章 |
+| **2. 深度研究 / 知识检索 Agent** | Deep Research、企业知识库助手 | 主编排 + **只读并行 Subagent** 扇出汇总 + Contextual Hybrid Retrieval（BM25 + 向量 + RRF）+ 来源溯源 | 文档级 ACL 前置预过滤、引用与原文核验、为约 15× 的扇出 Token 开销设定预算上限 [9] | 写工作区隔离（Worktree）、跨会话写库幂等账本 | 第 3、5、7、10、11 章 |
 | **3. 企业交易 / 业务流程 Agent** | 售后退款、财务审核、ERP 工单 | **持久执行 Control Plane**（事件溯源 + 跨会话幂等账本 + `reconcile()` 对账）+ 强绑定 HITL 审批 | 致命三要素外泄阻断、参数哈希与业务状态哈希绑定、多轮一致性 `pass^k` 门禁 | 通用代码执行沙箱、流式交互终端 PTY | 第 8、9、10、14、16 章 |
 | **4. 浏览器 / 桌面操作型 Agent** | Operator、Playwright CLI/MCP、RPA 升级 | 无障碍树快照 / CLI 落盘快照（或 WebMCP）+ 共享页面 `epoch`/`draining` 共驾状态机 | 独立登录态沙箱、Egress 域名白名单、验证码/支付交还人类接管、防间接 Prompt 注入 | 每步全量传高清截图（优先语义树与元素引用） | 第 4、6、9、14、16 章 |
 | **5. 后台异步运维 / SRE 巡检 Agent** | 告警自愈、CI 失败提 PR、定时巡检 | 事件驱动 / 异常静默哨兵 + 云端三层快照与回合末检查点（用完即毁 VM）+ Draft PR 交付 | 单调 `lease_epoch` 防僵尸 Worker 双写、静默不刷屏门控、绝对止损预算上限 | 高频常驻轮询心跳（空耗额度）、全天候挂机 VM | 第 8、11、12、14 章 |

@@ -180,10 +180,22 @@ function isTerminalEntry(entry: TimelineEntry): boolean {
  * - Never downgrades a terminal `tool_error` back to `tool_ok`.
  * - Rejects out-of-order frames with a lower `updateSeq`.
  */
+function hasInvalidByteField(raw: TimelineEntry): boolean {
+  const rawProvided = raw.rawBytes !== undefined;
+  const shownProvided = raw.shownBytes !== undefined;
+  if (!rawProvided && !shownProvided) return false;
+  const rawValid = !rawProvided || (Number.isSafeInteger(raw.rawBytes) && raw.rawBytes! >= 0);
+  const shownValid = !shownProvided || (Number.isSafeInteger(raw.shownBytes) && raw.shownBytes! >= 0);
+  if (!rawValid || !shownValid) return true;
+  if (rawProvided && shownProvided && raw.shownBytes! > raw.rawBytes!) return true;
+  return false;
+}
+
 export function mergeStreamingEntry(
   existing: TimelineEntry | undefined,
   incoming: TimelineEntry
 ): TimelineEntry {
+  const incomingBytesInvalid = hasInvalidByteField(incoming);
   const next = normalizeEntry(incoming);
   if (!existing) return next;
   const cur = normalizeEntry(existing);
@@ -205,18 +217,25 @@ export function mergeStreamingEntry(
     if (isTerminalEntry(cur) && next.updateSeq === cur.updateSeq) {
       return cur;
     }
-  }
-  if (
-    isTerminalEntry(cur) &&
-    (next.updateSeq === undefined || cur.updateSeq === undefined || next.updateSeq <= cur.updateSeq)
-  ) {
-    return cur;
+  } else if (isTerminalEntry(cur)) {
+    // Unsequenced terminal entry may receive its first sequenced frame or escalate to `runtime` error;
+    // reject unsequenced non-escalating terminal overwrites.
+    const isRuntimeEscalation = next.errorScope === "runtime" && cur.errorScope !== "runtime";
+    if (next.updateSeq === undefined && !isRuntimeEscalation) {
+      return cur;
+    }
   }
   const merged: Record<string, unknown> = { ...cur };
   for (const [key, value] of Object.entries(next as unknown as Record<string, unknown>)) {
     if (value !== undefined) {
       merged[key] = value;
     }
+  }
+  // If the incoming frame carried invalid/contradictory truncation telemetry, clear stale bytes
+  // instead of inheriting outdated counts from an earlier running frame.
+  if (incomingBytesInvalid) {
+    delete merged["rawBytes"];
+    delete merged["shownBytes"];
   }
   // Fail-closed: a runtime-level error can NEVER downgrade into `tool_recovered`.
   if (cur.errorScope === "runtime") {
@@ -249,6 +268,7 @@ export type TimelineRow = TimelineEntryRow | ExplorationGroupRow;
 
 function isGroupableReadOnly(entry: TimelineEntry): boolean {
   return (
+    !isL0AlwaysVisibleEntry(entry) &&
     entry.kind === "tool_ok" &&
     entry.status === "ok" &&
     entry.pending !== true &&
@@ -629,30 +649,60 @@ export function projectDeliverySummary(input: {
     }
   }
 
-  // Keep highest-revision evidence per checkName; break same-revision ties by monotonic `runSeq`
-  // or fail-closed toward the more severe failure status (order-independent / commutative).
-  const latestByCheck = new Map<string, VerificationEvidence>();
+  // Commutative, order-independent reduction per checkName:
+  // Track the highest revision's latest sequenced run AND worst unsequenced record separately so
+  // mixed sequenced + unsequenced failures can NEVER disappear under any permutation.
+  interface CheckAccumulator {
+    highestRevision: number;
+    bestSequenced?: VerificationEvidence;
+    worstUnsequenced?: VerificationEvidence;
+  }
+  const accByCheck = new Map<string, CheckAccumulator>();
   for (const ev of input.evidence) {
     assertNonNegativeSafeInt(ev.verifiedRevision, `evidence(${ev.checkName}).verifiedRevision`);
     if (ev.runSeq !== undefined) {
       assertNonNegativeSafeInt(ev.runSeq, `evidence(${ev.checkName}).runSeq`);
     }
-    const prev = latestByCheck.get(ev.checkName);
-    if (!prev) {
-      latestByCheck.set(ev.checkName, ev);
+    let acc = accByCheck.get(ev.checkName);
+    if (!acc || ev.verifiedRevision > acc.highestRevision) {
+      acc = { highestRevision: ev.verifiedRevision };
+      accByCheck.set(ev.checkName, acc);
+    } else if (ev.verifiedRevision < acc.highestRevision) {
       continue;
     }
-    if (ev.verifiedRevision > prev.verifiedRevision) {
-      latestByCheck.set(ev.checkName, ev);
-    } else if (ev.verifiedRevision === prev.verifiedRevision) {
-      if (ev.runSeq !== undefined && prev.runSeq !== undefined && ev.runSeq !== prev.runSeq) {
-        if (ev.runSeq > prev.runSeq) {
-          latestByCheck.set(ev.checkName, ev);
-        }
-      } else if (EVIDENCE_FAILURE_PRECEDENCE[ev.status] > EVIDENCE_FAILURE_PRECEDENCE[prev.status]) {
-        // Without disambiguating `runSeq`, fail-closed so out-of-order replay never turns failure into pass.
-        latestByCheck.set(ev.checkName, ev);
+    if (ev.runSeq !== undefined) {
+      if (
+        !acc.bestSequenced ||
+        ev.runSeq > acc.bestSequenced.runSeq! ||
+        (ev.runSeq === acc.bestSequenced.runSeq &&
+          EVIDENCE_FAILURE_PRECEDENCE[ev.status] > EVIDENCE_FAILURE_PRECEDENCE[acc.bestSequenced.status])
+      ) {
+        acc.bestSequenced = ev;
       }
+    } else if (
+      !acc.worstUnsequenced ||
+      EVIDENCE_FAILURE_PRECEDENCE[ev.status] > EVIDENCE_FAILURE_PRECEDENCE[acc.worstUnsequenced.status]
+    ) {
+      acc.worstUnsequenced = ev;
+    }
+  }
+
+  const latestByCheck = new Map<string, VerificationEvidence>();
+  for (const [checkName, acc] of accByCheck.entries()) {
+    if (acc.worstUnsequenced && acc.worstUnsequenced.status !== "passed") {
+      if (
+        acc.bestSequenced &&
+        EVIDENCE_FAILURE_PRECEDENCE[acc.bestSequenced.status] >
+          EVIDENCE_FAILURE_PRECEDENCE[acc.worstUnsequenced.status]
+      ) {
+        latestByCheck.set(checkName, acc.bestSequenced);
+      } else {
+        latestByCheck.set(checkName, acc.worstUnsequenced);
+      }
+    } else if (acc.bestSequenced) {
+      latestByCheck.set(checkName, acc.bestSequenced);
+    } else if (acc.worstUnsequenced) {
+      latestByCheck.set(checkName, acc.worstUnsequenced);
     }
   }
 

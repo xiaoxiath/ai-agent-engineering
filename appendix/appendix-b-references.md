@@ -46,7 +46,7 @@
 33. **OpenAI (2025).** *A Practical Guide to Building Agents.* https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf （第 1、2、7、9、16 章）
 34. **OpenAI (2025).** *BrowseComp: a benchmark for browsing agents.* https://openai.com/index/browsecomp/ （第 10、16 章）
 35. **OpenAI (2026).** *Harness engineering: leveraging Codex in an agent-first world.* https://openai.com/index/harness-engineering/ （第 1、4、10、15 章）
-36. **OpenAI (2026).** *Unlocking the Codex Harness.* https://openai.com/index/unlocking-the-codex-harness/ （第 15 章）
+36. **OpenAI (2026).** *Unlocking the Codex Harness.* https://openai.com/index/unlocking-the-codex-harness/ （第 14、15 章）
 37. **OpenAI.** *Prompt caching — OpenAI API Docs.* https://developers.openai.com/api/docs/guides/prompt-caching （第 2、3、11、12、15 章）
 38. **OpenAI.** *Human-in-the-loop (`RunState` serialization) — OpenAI Agents JS Docs.* https://openai.github.io/openai-agents-js/guides/human-in-the-loop/ （第 2、7 章）
 39. **Böckeler, B. (published on martinfowler.com, 2026).** *Harness engineering for coding agent users.* https://martinfowler.com/articles/harness-engineering.html （第 1、15 章）
@@ -167,3 +167,6 @@
 144. **OpenClaw — Local-First Multi-Channel Personal Agent & Automation Gateway:** https://github.com/openclaw/openclaw （第 8、9 章）
 145. **Sierra Research — τ-bench Official Repository (`sierra-research/tau-bench`):** https://github.com/sierra-research/tau-bench （第 16 章）
 146. **Model Context Protocol — MCP Apps (`modelcontextprotocol/ext-apps`, SEP-1865 / `io.modelcontextprotocol/ui`):** https://github.com/modelcontextprotocol/ext-apps （第 14 章）
+147. **Michael Bolin / OpenAI (2026-01-23).** *Unrolling the Codex agent loop.* https://openai.com/index/unrolling-the-codex-agent-loop/ （第 3 章）
+148. **OpenAI.** *Codex CLI (`openai/codex`) — `execpolicy`, Local OS Sandboxing & App Server.* https://github.com/openai/codex （第 6、14 章）
+149. **romene-dev.** *Echo (`romene-dev/echo`) — Evidence-Grounded Engineering Principle Skills.* https://github.com/romene-dev/echo （第 4 章）

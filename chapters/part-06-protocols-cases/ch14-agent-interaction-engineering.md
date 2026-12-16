@@ -59,7 +59,7 @@ T3 Code 仓库规范 `AGENTS.md` 中有一句直指要害的工程原则（原�
 
 ## 14.3 五大交互对象模型（IOM）与四条逻辑通道
 
-既然不能把所有交互状态塞进聊天消息数组，Control Plane 应该维护哪些一等数据结构？对照 `pi` [5]、`t3code` [6] 以及 OpenAI Codex App Server（采用 `Thread → Turn → Item` 双向 JSON-RPC 原语与 Submission/Event 双队列解耦多端表面）的演进路径，核心骨架收敛为 **五大一等交互对象（IOM）+ 四条逻辑通道**（图 14-2）：
+既然不能把所有交互状态塞进聊天消息数组，Control Plane 应该维护哪些一等数据结构？对照 `pi` [5]、`t3code` [6] 以及 OpenAI Codex App Server（采用 `Thread → Turn → Item` 双向 JSON-RPC 原语与 Submission/Event 双队列解耦多端表面 [10][11]）的演进路径，核心骨架收敛为 **五大一等交互对象（IOM）+ 四条逻辑通道**（图 14-2）：
 
 ![图 14-2：人机交互工程三层穿透架构与四条逻辑通道](../../assets/diagrams/ch14-human-agent-interaction-architecture.svg)
 
@@ -67,7 +67,7 @@ T3 Code 仓库规范 `AGENTS.md` 中有一句直指要害的工程原则（原�
 
 1. **`Status`（注意力投影）**：把离散事件流归约为一眼可读的状态灯：`idle | working | blocked{...} | done | error`。在 `pi` 中，终端通过 `OSC 7501` 向支持的终端和仪表盘上报 `permission | question | auth` 三类阻塞状态（`tmux`/`screen` 不转发该序列），并严格执行**隐私白名单**——仅上报标题、会话名或错误首行，绝不泄露用户 Prompt 与正文 [5]。本书在此基础上将阻塞子类扩展为五种，补齐了 `secret` 与 `takeover`。
 2. **`Request`（持久化阻塞实体）**：不要把确认框当作浏览器内存里的瞬时组件状态。参考 `t3code` 的 `OrchestrationV2RuntimeRequest` [6]，每个阻塞请求都是服务端持久化实体，显式携带 `status` 与 `responseCapability`（`live | message | not_resumable`）——切换设备打开时，能否恢复由服务端权威判定。**本书的工程扩展**是结合第 9 章策略引擎，为其补齐 `expiresAt` 有效期与四态交付跟踪（`answered → delivered → executed` + `delivery_failed`）。
-3. **`Artifact`（可寻址协作产物）**：Plan、按执行轮次切分并剔除 `git pull`/`merge` 噪音的 `ThreadTurnDiff`（见 `t3code` `CheckpointDiffQuery` [6]）、Canvas 文档与页面预览。每个产物携带单调版本号与评论锚点，支持局部审阅与无冲突回滚。
+3. **`Artifact`（可寻址协作产物）**：Plan、按执行轮次切分并剔除 `git pull`/`rebase` 噪音的 `ThreadTurnDiff`（见 `t3code` `CheckpointDiffQuery` [6]）、Canvas 文档与页面预览。每个产物携带单调版本号与评论锚点，支持局部审阅与无冲突回滚。
 4. **`Steering Input`（带投递语义的命令队列）**：每条运行中插话携带唯一 `commandId` 与修订号——同 `commandId` 且同载荷视为网络重试（幂等去重），同 `commandId` 但载荷变更则报冲突拒绝，换用新 `commandId` 发送相同文案则视为用户有意重复发送。`pi` 支持在消费前召回编辑排队消息；`t3code` 的排队编辑逻辑则在另一台设备抢先消费时拒绝陈旧提交，且在当前线程草稿为空时自动保住未保存内容（若已有新草稿则明确提示丢弃）[5][6]。
 5. **`Control Lease`（共享资源共驾租约）**：`t3code` 的 `SessionControl` 通过串行排空队列与内部 `epoch`（对外暴露为 `generation`）复核实现了「立即预留、排空在途后再交权」，并在控制权变更时要求刷新快照 [6]；**本书的扩展**是将排空阶段显式建模为 `phase: "draining"` 立即拒绝屏障，并强制每次 Agent 动作必须携带整数 `domRefVersion`。
 
@@ -82,7 +82,7 @@ $$\text{Client View} = \text{Project}(\text{Authoritative State},\; \text{Princi
 - **① 命令通道**：`steer / interrupt / approve / decline / answer / take_control`——强制幂等 `commandId`、由可信接入层注入真实身份并返回明确回执；
 - **② 事实事件通道**：请求建单、审批裁决、工具执行、外部回执——严格有序落盘，配第 13 章 AG-UI 游标与快照续传 [1][2]；
 - **③ 临时展示通道**：Token 流式增量、终端滚动日志、实时画面——**异步非阻塞 + 有界合并降采样**，绝不允许慢客户端反压后端主循环；
-- **④ 独立秘密旁路通道**：涉及密码、API Token 或 2FA 验证码时，**严禁在聊天框明文输入**。参考 `t3code` 的独立秘密请求机制 [6]，宿主弹出原生掩码输入框，秘密直接落入隔离保管库，会话与事件流里仅留一张一次性不透明取件码 `SecretRef`（绑定会话与请求、读完即焚、超期自动清理）。需要注意投递模式差异：`tool_only` 经由受控内存通道直传工具，模型与会话日志全程不可见；而落盘临时文件模式（如 `0600` 文件）须配合路径隔离与受控工具，避免开放 Shell 命令直接读取文件造成回流。
+- **④ 独立秘密旁路通道**：涉及密码、API Token 或 2FA 验证码时，**严禁在聊天框明文输入**。参考 `t3code` 的独立秘密请求机制（其交付模式取值为 `secretRef | file` [6]），宿主弹出原生掩码输入框，秘密直接落入隔离保管库，会话与事件流里仅留一张一次性不透明取件码 `SecretRef`（绑定会话与请求、读完即焚、超期自动清理）。按本书契约命名（`tool_only` / `private_temp_file`），需严格区分两类投递边界：`tool_only` 经由受控内存通道直传工具，模型与会话日志全程不可见；而落盘临时文件模式（如 `0600` 文件）须配合路径隔离与受控工具，避免开放 Shell 命令直接读取文件造成回流。
 
 > **跨层协作样本（`pi` × `t3code`）** [5][6]：
 > `pi` 将扩展 UI 抽象为与像素无关的意图接口（`select / confirm / input / notify`）：跑本地 TUI 时画终端弹窗；无 UI 时切到无操作适配器，`confirm` 固定返回 `false`；挂载在 `t3code` 的 RPC 模式下，一次 `confirm()` 请求会被适配层翻译成持久化 `approval_request` 推到桌面与手机端，人类批准后再经事件回流返回给 `pi` 放行。同一套交互意图，由此实现跨端复用。
@@ -104,7 +104,7 @@ $$\text{Client View} = \text{Project}(\text{Authoritative State},\; \text{Princi
 
 进入工作台阶段后，操作者往往同时监管 5 到 20 条会话线程。如果左侧列表全在旋转等待图标，人的工作就会退化为逐个标签页巡检日志。
 
-- **关键设计**：① **注意力分诊收件箱**（Pinned / Active / Working / Snoozed / Settled）——普通排序可防抖防跳屏，但待审批或报错必须零延迟上浮，即便线程处于 Snooze 状态也须立即唤醒；② 渐进披露分四档（`t3code` 采用 camelCase `showAll / hideSuccessful / hideAll / zen`，默认 `showAll`；本书 TS 契约采用 snake_case），其中两套过滤机制各司其职：`hideAll` 按条目类型隐藏工具调用（包含中途失败的命令），而 `zen` 模式（仅呈现最终答复视图）进一步收紧，只保留最终回答、已答复提问、压缩分隔、待处理请求与运行级错误 [6]；③ `Plan` 只读规划与 `RuntimeMode` 执行权限正交分离；④ 按轮次切分 `Turn Diff`（剔除 `git pull` 噪音），选中代码片段可直接挂载为上下文锚点；⑤ 子 Agent 的审批请求向上冒泡至父线程，且权限边界绝不超过父线程。
+- **关键设计**：① **注意力分诊收件箱**（Pinned / Active / Working / Snoozed / Settled）——普通排序可防抖防跳屏，但待审批或报错必须零延迟上浮，即便线程处于 Snooze 状态也须立即唤醒；② 渐进披露分四档（`t3code` 采用 camelCase `showAll / hideSuccessful / hideAll / zen`，默认 `showAll`；本书 TS 契约采用 snake_case），其中两套过滤机制各司其职：`hideAll` 按条目类型隐藏工具调用（包含中途失败的命令），而 `zen` 模式（仅呈现最终答复视图）进一步收紧，只保留最终回答、已答复提问、压缩分隔、待处理请求与运行级错误 [6]；③ `Plan` 只读规划与 `RuntimeMode` 执行权限正交分离；④ 按轮次切分 `Turn Diff`（剔除 `git pull`/`rebase` 噪音），选中代码片段可直接挂载为上下文锚点；⑤ 子 Agent 的审批请求向上冒泡至父线程，且权限边界绝不超过父线程。
 - **典型失效模式**：把「认可 Plan 方案」隐式视作「授权后续所有高危写库操作」；把整棵 Git 树的合并噪音混计为 Agent 改动；仅凭模型输出「已修复」就标绿，实际并未运行测试。
 
 ### 14.4.3 Canvas / 生成式 UI / 直接操纵混合型（代表：Canvas、A2UI [3]、MCP Apps [4]）
@@ -246,7 +246,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 - **共驾与多端意图**（[resource-control.ts](../../code-examples/src/interaction/resource-control.ts)、[ui-intent.ts](../../code-examples/src/interaction/ui-intent.ts)、[attention-and-artifact.ts](../../code-examples/src/interaction/attention-and-artifact.ts)）：分别落地 `draining`/`epoch`/`domRefVersion` 双向排空屏障、无头 Fail-Closed 与 JSONL RPC 适配器、收件箱不可隐藏不变量、防 ABA 单调版本 Undo 与有界合并展示通道；
 - **确定性视图投影**（[ui-projection.ts](../../code-examples/src/interaction/ui-projection.ts)）：纯函数实现 §14.6 的四级可见性过滤、先聚合后披露的时间线管线、防欺骗审批卡、绑版本交付证据卡与跨桶去重收件箱徽章。
 
-为了保持正文明快，这里仅摘录最核心的两段守卫骨架——**同步排空屏障与代次递增**（[resource-control.ts](../../code-examples/src/interaction/resource-control.ts)，`L96–L113`）与**后置披露过滤的 L0 穿透底线**（[ui-projection.ts](../../code-examples/src/interaction/ui-projection.ts)，`L369–L395`），完整实现与 26 项不变量测试可直接查阅对应源文件：
+为了保持正文明快，这里仅摘录最核心的两段守卫骨架——**同步排空屏障与代次递增**（[resource-control.ts](../../code-examples/src/interaction/resource-control.ts)，`L96–L113`）与**后置披露过滤的 L0 穿透底线**（[ui-projection.ts](../../code-examples/src/interaction/ui-projection.ts)，`L389–L415`），完整实现与 26 项不变量测试可直接查阅对应源文件：
 
 ```ts
 // 摘自 code-examples/src/interaction/resource-control.ts (L96–L113)
@@ -271,7 +271,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 ```
 
 ```ts
-// 摘自 code-examples/src/interaction/ui-projection.ts (L369–L395)
+// 摘自 code-examples/src/interaction/ui-projection.ts (L389–L415)
   // Stage 3: Apply disclosure policy AFTER grouping while preserving L0 floor & truncation honesty.
   return grouped.filter((row) => {
     if (row.kind === "exploration_group") {
@@ -334,8 +334,8 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 > **2026 生态版本快照与一手源码锚点（时效信息隔离）**：
 > 本章提炼的**在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、四条逻辑通道（含独立秘密旁路）、四态审批生命周期、共驾 `epoch`/`draining` 状态机与四级可见性 UI 信息架构**属于跨代稳定的工程原则；具体源码锚点与协议规范均为 2026 年底生态截面快照：
 > - **`pi@cb45898`** [5]：`ExtensionUIContext`；`OSC 7501` 隐私白名单含会话名（`program-status.ts` / `program-status-reporter.ts:19–20`，`terminal-setup.md` 注明 `tmux`/`screen` 不转发）；工具按类型默认预览与 `Ctrl+O` 全局切换（`renderers/read.ts:122`、`BASH_PREVIEW_LINES=5`、`interactive-mode.ts:4874`、`tool-execution.ts:283–287` `toolErrorBg`）；双层截断剥离（`core/tools/bash.ts:378–399` 与 `renderers/bash.ts:41–89`）；分支切换可选摘要（`interactive-mode.ts:5914–5920`）；状态栏阈值与压缩后未知态 `"?"`（`footer.ts:151–230`）。
-> - **`t3code@42444929`** [6]：`OrchestrationV2RuntimeRequest`（`orchestrationV2.ts:1477–1501`）；`CheckpointDiffQuery.ts:135` 排除 pull/merge 噪音；`useQueuedRunEdit.ts` 草稿保留边界；`SessionControl.ts` 串行排空与 `epoch`/`generation` 复核；`SecretRequests.ts` 秘密旁路；`provider-pi/src/server/adapter.ts`（请求翻译 `:1885–1962`、响应回传 `:3856–3860`）；`ThreadHandoff.ts` 与 `ThreadImportService.ts:100–112`；披露设置 `settings.ts:371`、`hideAll`（`presentation.ts:409–424`）与 `zen`（`MessagesTimeline.logic.ts:1453, 1467–1468`）；轮次折叠（`deriveTurnFolds` `:1064, 1174–1182, 1260–1300, 1592–1728`）与相邻工具组摘要（`MessagesTimeline.logic.ts:2079–2189`、`presentation.ts:357–359, 742`）；审批主次按钮（`ComposerPendingApprovalActions.tsx:56–61`）与头尾截断（`threadRequests.ts:155–160, 233–275`）；侧边栏后退策略（`Sidebar.logic.ts:947–969`）。
-> - **协议与本书扩展**：AG-UI 1.0 [1]、A2UI `v1.0` [3]、MCP Apps `SEP-1865` [4]；`expiresAt`、`delivery_failed` 四态跟踪、显式立即拒绝的 `phase: "draining"` 屏障、强制整数 `domRefVersion`、不可逆禁选 `Always` 以及 `ui-projection.ts` 中的绑版本交付证据卡（`projectDeliverySummary`）为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
+> - **`t3code@42444929`** [6]：`OrchestrationV2RuntimeRequest`（`orchestrationV2.ts:1477–1501`）；`CheckpointDiffQuery.ts:135` 排除 pull/rebase 噪音；`useQueuedRunEdit.ts` 草稿保留边界；`SessionControl.ts` 串行排空与 `epoch`/`generation` 复核；`SecretRequests.ts` 与 `orchestratorMcp.ts:951` 秘密旁路；`provider-pi/src/server/adapter.ts`（请求翻译 `:1885–1962`、响应回传 `:3856–3860`）；`ThreadHandoff.ts` 与 `ThreadImportService.ts:100–112`；披露设置 `settings.ts:371`、`hideAll`（`packages/client-runtime/src/work-log/presentation.ts:409–424`）与 `zen`（`MessagesTimeline.logic.ts:1453, 1467–1468`）；轮次折叠（`deriveTurnFolds` `:1064, 1174–1182, 1260–1300, 1592–1728`）与相邻工具组摘要（`MessagesTimeline.logic.ts:2079–2189`、`packages/client-runtime/src/work-log/presentation.ts:357–359, 742`）；审批主次按钮（`ComposerPendingApprovalActions.tsx:56–61`）与头尾截断（`threadRequests.ts:155–160, 233–275`）；侧边栏后退策略（`Sidebar.logic.ts:947–969`）。
+> - **协议与本书扩展**：AG-UI 1.0 [1]、A2UI `v1.0` [3]、MCP Apps `SEP-1865` [4]、Codex App Server [10][11]；`expiresAt`、`delivery_failed` 四态跟踪、显式立即拒绝的 `phase: "draining"` 屏障、强制整数 `domRefVersion`、不可逆禁选 `Always` 以及 `ui-projection.ts` 中的绑版本交付证据卡（`projectDeliverySummary`）为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -366,3 +366,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 [8] OWASP GenAI Security Project. *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 支撑本章关于人类信任校准、ASI09 审批疲劳与不可逆高危动作红线的威胁模型依据。
 
 [9] OpenTelemetry. *GenAI Semantic Conventions (`semantic-conventions-genai`)*. https://github.com/open-telemetry/semantic-conventions-genai — 支撑本章将交互工程指标纳入统一可观测性事件流的集成方案。
+
+[10] OpenAI (2026). *Unlocking the Codex Harness*. https://openai.com/index/unlocking-the-codex-harness/ — 阐述 Codex App Server 以 `Thread → Turn → Item` 双向 JSON-RPC 原语统一服务多端交互表面的架构模式。
+
+[11] OpenAI. *Codex CLI (`openai/codex`) — `codex-rs/app-server`*. https://github.com/openai/codex — 官方开源实现，支撑本章 14.3 节关于 Submission/Event 双队列与多端解耦原语的行业对照。

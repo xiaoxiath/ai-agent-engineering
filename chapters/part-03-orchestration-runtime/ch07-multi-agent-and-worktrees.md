@@ -127,7 +127,7 @@ export interface SubagentDispatcherConfig {
   }
 ```
 
-落地 Worktree 隔离时还有五条容易踩坑的**工程经验**：
+落地 Worktree 隔离时还有五条极易疏漏的**工程经验**：
 
 - **精确锁定 `baseSha` 并审查全量变更面**：`create()` 在创建瞬间就用 `git rev-parse --verify` 记下确切的 `baseSha`（L57）；`diff(handle)`（L71–L87）随后执行 `git diff <baseSha>` 同时覆盖 Worker 已提交、已暂存与未暂存改动，再通过 `git ls-files --others --exclude-standard` 揪出未追踪新建文件（例如新补的单元测试），绝不因 Worker 自行 `git commit` 或漏 `git add` 而产生审查盲区。底层 `runGit`（L16、L26–L32）还把 `maxBuffer` 调大到 **16MB** 且不调用 `.trim()`，防止大补丁触发缓冲区溢出或破坏补丁尾部换行符。
 - **用 `execFile` 与无碰撞 Slug 杜绝注入与覆写**：[worktree-coordinator.ts](../../code-examples/src/multi-agent/worktree-coordinator.ts) 用 `execFile("git", [...args])` 传参数组避免 shell 注入；L34–L41 的 `makeUniqueSlug` 在发生字符替换时自动拼接 8 位 SHA-256 短哈希后缀，防止 `"a b"` 与 `"a-b"` 两个 Worker 撞成同一个目录和分支。
@@ -148,7 +148,7 @@ export interface SubagentDispatcherConfig {
 
 这里顺便划清一条极易混淆的架构红线：**进程内多 Agent 编排 vs 跨系统 A2A 协议**。同一应用、同一代码库内部的 Subagent 派发与 Handoff，本质上是函数调用与状态传递，延迟以毫秒计，切忌为了赶时髦把每个子 Agent 拆成独立微服务走 HTTP 互调。只有当你对接的是**跨组织、跨团队、不同语言栈的黑盒异构 Agent**（需要通过 Agent Card 声明能力、跨越信任边界委派任务与交换产物）时，才应该引入 Linux Foundation 托管的 **Agent2Agent（A2A）协议** [15]（第 13 章将深入拆解协议细节）。
 
-**什么时候不该用 Handoff**：用户问题经常跨越两个领域边界（例如“帮我查物流顺便修改开票抬头”）时，纯 Handoff 容易在两个专员之间来回踢皮球、丢失上下文。此时与其拆成一堆微服务式专员，不如用一个主 Agent 配上第 4 章的延迟工具搜索（Tool Search）和 `SKILL.md` 渐进技能包，边界更清爽、成本也更低（架构推断）。
+**什么时候不该用 Handoff**：用户问题经常跨越两个领域边界（例如“帮我查物流顺便修改开票抬头”）时，纯 Handoff 容易在两个专员之间反复推诿、丢失上下文。此时与其拆成一堆微服务式专员，不如用一个主 Agent 配上第 4 章的延迟工具搜索（Tool Search）和 `SKILL.md` 渐进技能包，边界更清爽、成本也更低（架构推断）。
 
 ---
 
@@ -182,7 +182,7 @@ export interface SubagentDispatcherConfig {
 1. **窄职责命名与 Read-Heavy 优先**：给 Subagent 取名用 `code_mapper`、`security_reviewer`、`test_triager` 这类窄而硬的岗位名，彻底戒掉 `smart_engineer` 或 `general_helper`；遵循「多路只读探索收集证据 → 主 Agent 汇总定方案 → 少数隔离 Worker 在明确文件边界内修改 → 独立验证」的节奏。
 2. **显式 Ownership 与禁改清单**：一旦并行派发写 Worker，除了 Git Worktree 物理隔离外，任务书还必须写清每个 Worker 的文件归属与**公共禁改清单**（例如 `package.json`、共享类型 `types.ts`、数据库迁移脚本只能由主协调者统一改，避免合并时语义撞车）。
 3. **严控 Fan-out 与递归深度**：默认把 Subagent 最大嵌套深度限制在 **1 层**（禁止子 Agent 无限递归再派生子 Agent），单轮并发上限控制在 **3–6 个**；超过这个规模请改用批处理作业或显式 Workflow。
-4. **结果验证原则（绝不盲信 Subagent 总结）**：Subagent 的最终汇报本质上是“它宣称自己做了什么”，不等于“客观世界真的变了”。主 Agent 在向用户交付前必须做轻量核验——改了文件就看 `git diff`，查了外部文档就抽检来源，绝不做无脑传话筒；同时要求汇报中显式列出未验证项（`not_verified`），防止主 Agent 把猜测当定论。
+4. **结果验证原则（绝不盲信 Subagent 总结）**：Subagent 的最终汇报本质上是“它宣称自己做了什么”，不等于“客观世界真的变了”。主 Agent 在向用户交付前必须做轻量核验——改了文件就看 `git diff`，查了外部文档就抽检来源，绝不盲目转述；同时要求汇报中显式列出未验证项（`not_verified`），防止主 Agent 把猜测当定论。
 
 ---
 

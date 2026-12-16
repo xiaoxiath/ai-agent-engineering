@@ -1508,12 +1508,51 @@ test("H19-H20: Timeline aggregation enforces fail-closed read-only grouping, pre
   );
   assert.equal(badTruncRows[0]!.kind === "entry" ? badTruncRows[0]!.truncationNotice : "", "Output truncated (original size unknown)");
 
-  // Runtime status error (`kind: "status", status: "error", errorScope: "runtime"`) MUST pierce `zen` (L0)!
+  // Runtime status error (`kind: "status", status: "error", errorScope: "runtime"`) AND read_only entry with `errorScope: "runtime"` MUST pierce `zen` (never swallowed by grouping)!
   const zenRuntimeStatus = projectTimeline(
-    [{ id: "st-err", turnId: "t1", kind: "status", status: "error", errorScope: "runtime", title: "Provider disconnected" }],
+    [
+      { id: "st-err", turnId: "t1", kind: "status", status: "error", errorScope: "runtime", title: "Provider disconnected" },
+      { id: "ro-err", turnId: "t1", kind: "tool_ok", sideEffect: "read_only", errorScope: "runtime", title: "read crash" },
+      { id: "ro-ok", turnId: "t1", kind: "tool_ok", sideEffect: "read_only", title: "read ok" },
+    ],
     { level: "zen" }
   );
-  assert.deepEqual(zenRuntimeStatus.map((r) => r.id), ["st-err"]);
+  assert.deepEqual(zenRuntimeStatus.map((r) => r.id), ["st-err", "ro-err"]);
+
+  // Unsequenced `tool_recovered` MUST allow upgrading to sequenced `runtime` error (and stay `runtime` in reverse!)
+  const recFrame = { id: "esc-1", title: "retry", kind: "tool_error" as const, errorScope: "tool_recovered" as const };
+  const rtFrame = { id: "esc-1", title: "failed", kind: "tool_error" as const, errorScope: "runtime" as const, updateSeq: 9 };
+  const escalated = mergeStreamingEntry(recFrame, rtFrame);
+  assert.equal(escalated.errorScope, "runtime");
+  assert.equal(projectTimeline([escalated], { level: "zen" }).length, 1);
+  assert.equal(mergeStreamingEntry(rtFrame, recFrame).errorScope, "runtime");
+
+  // Streaming merge with contradictory truncation bytes on later frame MUST clear stale bytes from earlier running frame!
+  const runBytes = mergeStreamingEntry(undefined, {
+    id: "tr-m",
+    turnId: "t1",
+    kind: "tool_running",
+    title: "grep",
+    updateSeq: 1,
+    rawBytes: 80,
+    shownBytes: 40,
+  });
+  const doneBadBytes = mergeStreamingEntry(runBytes, {
+    id: "tr-m",
+    turnId: "t1",
+    kind: "tool_ok",
+    sideEffect: "read_only",
+    title: "grep done",
+    updateSeq: 2,
+    truncated: true,
+    rawBytes: 100,
+    shownBytes: 120,
+  });
+  const mergedTruncRow = projectTimeline([doneBadBytes], { level: "show_all" })[0]!;
+  assert.equal(
+    mergedTruncRow.kind === "entry" ? mergedTruncRow.truncationNotice : "",
+    "Output truncated (original size unknown)"
+  );
 
   // H19: Fail-closed grouping & circuit breakers (writes, unknown sideEffect, errors, turn boundary, pending requests)
   const timeline = [
@@ -1851,6 +1890,29 @@ test("H23-H24: Delivery summary computes net diffs, enforces revision-bound veri
   });
   assert.equal(rerunPassA.scopeStatus, "all_verified");
   assert.equal(rerunPassB.scopeStatus, "all_verified");
+
+  // Mixed sequenced + unsequenced evidence: ALL 6 permutations of [fail(1), fail(unseq), pass(2)] MUST fail-closed!
+  const evA = { checkName: "unit", status: "failed" as const, verifiedRevision: 5, runSeq: 1 };
+  const evB = { checkName: "unit", status: "failed" as const, verifiedRevision: 5 };
+  const evC = { checkName: "unit", status: "passed" as const, verifiedRevision: 5, runSeq: 2 };
+  const allPerms = [
+    [evA, evB, evC],
+    [evA, evC, evB],
+    [evB, evA, evC],
+    [evB, evC, evA],
+    [evC, evA, evB],
+    [evC, evB, evA],
+  ];
+  for (const perm of allPerms) {
+    const res = projectDeliverySummary({
+      currentArtifactRevision: 5,
+      baselineFiles: {},
+      finalFiles: { "a.ts": "x" },
+      expectedChecks: ["unit"],
+      evidence: perm,
+    });
+    assert.equal(res.scopeStatus, "partial_or_failed");
+  }
 
   // Invalid negative verifiedRevision rejected fail-closed
   assert.throws(

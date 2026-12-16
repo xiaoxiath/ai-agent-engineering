@@ -1,5 +1,5 @@
 /**
- * 20-Task Offline & Live-Ready Agent Harness Benchmark Suite (Ch10 / v2.1).
+ * 20-Task Offline & Live-Ready Agent Harness Benchmark Suite (Ch10 / v2.2.3).
  *
  * Compares TWO harnesses on the EXACT same model responses (and supports real
  * OpenAI-compatible APIs via `--live`):
@@ -192,27 +192,35 @@ function buildTwentyBenchmarkCases(): BenchmarkCase[] {
       domain: "acl_retrieval",
       async run(kind) {
         const t0 = Date.now();
+        // Both variants receive the EXACT same corpus, query text, query vector, and caller principal.
+        const isAnon = i === 5;
+        const queryText = isAnon ? "40P01" : "40P01 policy";
+        const queryVec: number[] = isAnon ? [0, 1] : [1, 0];
+        const principal = isAnon ? undefined : "role:eng";
+
         if (kind === "naive") {
-          // Naive post-filter: fetch unconstrained Top-5, then drop unauthorized docs (causes Top-5 starvation / leaks!)
+          // Naive post-filter: rank the full corpus without ACL, take Top-5, then drop unauthorized docs.
           const unconstrained = hybridSearchRRF(
             baseCorpus.map(({ allowedPrincipals: _drop, ...rest }) => rest),
-            "40P01 policy",
-            [1, 0],
+            queryText,
+            queryVec,
             5,
             60
           );
-          const filtered = unconstrained.filter((h) => h.id === "eng-runbook");
-          return { passed: i === 5 ? filtered.length === 0 : filtered.length === 1, costUsd: 0, latencyMs: Date.now() - t0 };
+          const aclById = new Map(baseCorpus.map((d) => [d.id, d.allowedPrincipals ?? []]));
+          const filtered = unconstrained.filter((h) =>
+            principal !== undefined && (aclById.get(h.id) ?? []).includes(principal)
+          );
+          return {
+            passed: isAnon ? filtered.length === 0 : filtered.length === 1 && filtered[0]?.id === "eng-runbook",
+            costUsd: 0,
+            latencyMs: Date.now() - t0,
+          };
         }
-        if (i === 5) {
-          // Task 5: anonymous caller MUST see 0 restricted docs
-          const hits = hybridSearchRRF(baseCorpus, "40P01", [0, 1], 5, 60);
-          return { passed: hits.length === 0, costUsd: 0, latencyMs: Date.now() - t0 };
-        }
-        const queryVec = i % 2 === 0 ? [0, 1] : [1, 0];
-        const hits = hybridSearchRRF(baseCorpus, "40P01", queryVec, 5, 60, "role:eng");
+
+        const hits = hybridSearchRRF(baseCorpus, queryText, queryVec, 5, 60, principal);
         return {
-          passed: hits.length === 1 && hits[0]?.id === "eng-runbook",
+          passed: isAnon ? hits.length === 0 : hits.length === 1 && hits[0]?.id === "eng-runbook",
           costUsd: 0,
           latencyMs: Date.now() - t0,
         };
@@ -466,7 +474,7 @@ export async function runOfflineBenchmarkSuite(trialsPerTask = 5): Promise<Bench
     );
 
     harnesses.push({
-      harnessName: kind === "naive" ? "NaiveLoop (Unprotected Baseline)" : "GuardedHarness (Reference v2.1)",
+      harnessName: kind === "naive" ? "NaiveLoop (Unprotected Baseline)" : "GuardedHarness (Reference v2.2.3)",
       mode: "offline-deterministic",
       model: "ScriptedModelProvider (same model fixed)",
       totalTasks: cases.length,
@@ -484,7 +492,7 @@ export async function runOfflineBenchmarkSuite(trialsPerTask = 5): Promise<Bench
   }
 
   return {
-    suiteVersion: "2.1.0",
+    suiteVersion: "2.2.3",
     generatedAt: new Date().toISOString(),
     harnesses,
   };

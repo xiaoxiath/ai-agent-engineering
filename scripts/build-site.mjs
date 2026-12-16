@@ -1160,7 +1160,7 @@ function renderEnSidebar(activeSlug, base) {
   chunks.push(
     `<div class="nav-part">Resources</div>` +
       `<a class="nav-link" href="${base}en/labs/">Interactive Labs</a>` +
-      `<a class="nav-link" href="${base}">中文原版（16 章完整版）</a>` +
+      `<a class="nav-link" href="${base}">Chinese Full Edition (16 Chapters)</a>` +
       `<div class="sidebar-ext"><a class="btn-icon" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">PDF</a><a class="btn-icon" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a></div>`
   );
   return `<aside id="sidebar" class="sidebar" aria-label="English Preview Navigation">${chunks.join("\n")}</aside>`;

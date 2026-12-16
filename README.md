@@ -61,7 +61,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 - **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 17 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI / `TaskQuotaGuard` 并发配额与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 与执行域三分隔离、只读 Subagent 与 Git Worktree、事件溯源 / 跨会话幂等账本 / 写一次不可变回调、OWASP Agentic Top 10 与致命三要素阻断、原生透传模型网关（含 413 边界与中小团队自托管代理取舍）与 Agent 上云（含 K8s WarmPool 空闲节点整理器）、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及人机交互工程（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、UI 信息架构与防欺骗投影、6 类 Agent 交互方案与并发状态机）。
 - **46 张原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，离线 PDF 纯矢量零位图嵌入。
-- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **25,648 行**零第三方运行时依赖 TypeScript 参考工程、**83 项自动化测试**（含 14 项云端生产守卫与 26 项交互不变量测试）、**12 项 Fail-Closed 合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **25,600+ 行**零第三方运行时依赖 TypeScript 参考工程、**83 项自动化测试**（含 14 项云端生产守卫与 26 项交互不变量测试）、**12 项 Fail-Closed 合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
 

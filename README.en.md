@@ -32,7 +32,7 @@ npm test                  # 83 tests: cloud guards, interaction races, UI projec
 | `NaiveLoop` (minimal baseline) | **20.0%** | 40% | 20% | 20% | 0% |
 | `GuardedHarness` (reference implementation) | **100.0%** | 100% | 100% | 100% | 100% |
 
-> **Scope note:** The baseline deliberately omits selected controls, several cases repeat the same failure pattern, retrieval cases vary queries, and compaction cases do not invoke a model. These numbers characterize the included deterministic fixtures—not live-model accuracy or production failure rates.
+> **Scope note:** Both harnesses receive identical inputs per task, but the baseline deliberately omits selected controls, several cases repeat the same failure pattern, and compaction cases do not invoke a model. These numbers characterize the included deterministic fixtures—not live-model accuracy or production failure rates.
 
 ## Five Concrete Engineering Checks You Can Inspect Right Now
 

@@ -29,7 +29,7 @@ export const EN_PAGES = [
           <tr><td><code>GuardedHarness</code> (reference implementation)</td><td><strong>100.0%</strong></td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
         </tbody>
       </table>
-      <p style="font-size:13.5px;color:var(--text-muted)"><em>Scope note:</em> The baseline deliberately omits selected controls, several cases exercise the same failure class, retrieval cases vary queries, and compaction cases call no model. These scores describe the included deterministic fixtures—not live-model accuracy or production failure rates.</p>
+      <p style="font-size:13.5px;color:var(--text-muted)"><em>Scope note:</em> Both harnesses receive identical inputs per task, but the baseline deliberately omits selected controls, several cases exercise the same failure class, and compaction cases call no model. These scores describe the included deterministic fixtures—not live-model accuracy or production failure rates.</p>
 
       <h2 id="quickstart">Verify in ~30 Seconds (Node.js &gt;= 22, Zero Runtime Dependencies)</h2>
       <pre class="code-block"><code>git clone https://github.com/xiaoxiath/ai-agent-engineering.git
@@ -79,7 +79,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Preview reachable</strong> (staging/live routes verified) ≠</li>
         <li><strong>Production &amp; real users healthy</strong> (telemetry, SLOs &amp; rollback ready).</li>
       </ol>
-      <p>Read the full Chinese chapter: <a href="../../ch01/">第 1 章 完整正文 →</a> · Source: <a href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/src/core/types.ts" target="_blank" rel="noopener noreferrer"><code>src/core/types.ts</code></a></p>
+      <p>Full Chapter 1 (Chinese): <a href="../../ch01/">Chapter 1 →</a> · Source: <a href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/src/core/types.ts" target="_blank" rel="noopener noreferrer"><code>src/core/types.ts</code></a></p>
     `,
   },
   {
@@ -98,7 +98,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Zero-Orphan Pairing on Abort &amp; Doom Loop (INV-02)</strong>: Whether halted by <code>AbortSignal</code> or repeated identical call signatures, every unexecuted <code>tool_call_id</code> receives a synthetic error result so resumed transcripts remain protocol-valid.</li>
         <li><strong>Dual-Queue Mid-Run Steering</strong>: <code>steer()</code> injects user corrections after the active tool batch closes cleanly; <code>followUp()</code> drains only after natural stop and optional <code>onTurnEnd</code> Stop Hook verification.</li>
       </ol>
-      <p>Try it live in the browser: <a href="../labs/#trace">Interactive Trajectory Replayer →</a> · Full chapter: <a href="../../ch02/">第 2 章 →</a></p>
+      <p>Try it live in the browser: <a href="../labs/#trace">Interactive Trajectory Replayer →</a> · Full chapter (Chinese): <a href="../../ch02/">Chapter 2 →</a></p>
     `,
   },
   {
@@ -120,7 +120,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Tier 3 (Frontier + Reasoning Effort)</strong>: Complex planning, debugging, and adversarial review—tuning <code>reasoning_effort</code> per step and pinning one model per KV-cached session (never hot-swap models mid-session).</li>
       </ul>
       <p>Model bills in exact integer picodollars (<code>BigInt</code>) and fail-close whenever upstream omits or emits conflicting usage telemetry (<strong>INV-05</strong>).</p>
-      <p>Experiment now: <a href="../labs/#cost">Interactive KV Cache &amp; Model Cost Simulator →</a> · Full chapters: <a href="../../ch03/">第 3 章</a> · <a href="../../ch11/">第 11 章</a></p>
+      <p>Experiment now: <a href="../labs/#cost">Interactive KV Cache &amp; Model Cost Simulator →</a> · Full chapters (Chinese): <a href="../../ch03/">Chapter 3</a> · <a href="../../ch11/">Chapter 11</a></p>
     `,
   },
   {
@@ -138,7 +138,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Write-Once Immutable Callbacks (<code>src/runtime/immutable-callback.ts</code>)</strong>: Freeze async completion results into CAS storage before push/poll consumers read them, snapshotting caller inputs before the first <code>await</code> and enforcing a strict RFC 8259 JSON profile (fatal UTF-8, no duplicate keys, no unsafe &gt;53-bit integers) so concurrent writers converge on one SHA-256 digest.</li>
         <li><strong>Cluster Scale-Out</strong>: Replace local files with transactional PostgreSQL (<code>code-examples/infra/schema.sql</code> with <code>lease_epoch</code> fencing) or durable execution engines like Temporal or Restate.</li>
       </ul>
-      <p>Full chapter: <a href="../../ch08/">第 8 章 →</a> · Failure case: <a href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/cases/tainted-checkpoint-replay/README.md" target="_blank" rel="noopener noreferrer"><code>cases/tainted-checkpoint-replay</code></a></p>
+      <p>Full chapter (Chinese): <a href="../../ch08/">Chapter 8 →</a> · Failure case: <a href="https://github.com/xiaoxiath/ai-agent-engineering/blob/main/code-examples/cases/tainted-checkpoint-replay/README.md" target="_blank" rel="noopener noreferrer"><code>cases/tainted-checkpoint-replay</code></a></p>
     `,
   },
   {
@@ -156,7 +156,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Action-Bound Single-Use Approvals (INV-07)</strong>: Bind every human approval to <code>(sessionId, callId, toolName, sha256(canonicalArgs))</code> plus <code>expiresAt</code> and <code>expectedStateHash</code>, consuming it atomically on execution (and layering HMAC/asymmetric signatures across untrusted channels).</li>
         <li><strong>MCP Tool Pinning (INV-08)</strong>: Hash every remote tool's description, schema, and side-effect level on first trust (TOFU) to block silent rug-pull mutations.</li>
       </ol>
-      <p>Full chapter: <a href="../../ch09/">第 9 章 →</a> · Try ACL pre-filtering: <a href="../labs/#acl">Hybrid Search &amp; Document Permissions Lab →</a></p>
+      <p>Full chapter (Chinese): <a href="../../ch09/">Chapter 9 →</a> · Try ACL pre-filtering: <a href="../labs/#acl">Hybrid Search &amp; Document Permissions Lab →</a></p>
     `,
   },
   {
@@ -177,7 +177,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
       </ol>
       <p><strong>Reversibility Exchange Law</strong>: Every level you lift an action's reversibility (Worktree, Turn Checkpoint, <code>_to-clean/</code> staging, 5s Undo), synchronous approval friction legally drops one level—trading infrastructure for autonomy and slashing rubber-stamp rates (&lt;2s approvals).</p>
       <p><strong>Deterministic UI Information Architecture (<code>ui-projection.ts</code>)</strong>: Enforces L0–L3 visibility boundaries (L0 pending requests &amp; terminal errors bypass all collapsing/snoozing; L3 secrets &amp; model-only truncation footers are stripped server-side), groups consecutive read-only steps <em>before</em> disclosure filtering so write/approval boundaries never vanish, renders approval cards with head+tail middle truncation and visible BiDi escaping (<code>[U+202E]</code>), and builds revision-bound delivery evidence cards isolated from untrusted model prose.</p>
-      <p>Run the multi-client race &amp; projection demo: <code>cd code-examples &amp;&amp; npm run demo:interaction</code> · Full Chinese chapter: <a href="../../ch14/">第 14 章 →</a></p>
+      <p>Run the multi-client race &amp; projection demo: <code>cd code-examples &amp;&amp; npm run demo:interaction</code> · Full chapter (Chinese): <a href="../../ch14/">Chapter 14 →</a></p>
     `,
   },
   {
@@ -196,7 +196,7 @@ npm run demo:interaction  # Ch. 14 multi-client approvals, browser takeover epoc
         <li><strong>Gateway &amp; Economics</strong>: Native protocol passthrough (preserve thinking signatures &amp; cache breakpoints); bounded wire-byte request limits (local 413 = zero upstream calls; upstream 413 never fails over); HRW cache-affinity routing with strict ZDR filtering; <code>PRE_COMMIT</code> vs <code>COMMITTED</code> SSE boundary; exact integer budget guard + fail-closed missing telemetry.</li>
         <li><strong>Progressive Rollout</strong>: L0 Shadow Mode → L1 Human-Gated Writes → L2 Policy-Scoped Autonomy → L3 Continuous Regression &amp; Kill-Switch.</li>
       </ul>
-      <p>Run the reference harness conformance suite: <code>cd code-examples &amp;&amp; npm run test:conformance</code> · Full Chinese checklist: <a href="../../appendix-c/">附录 C →</a></p>
+      <p>Run the reference harness conformance suite: <code>cd code-examples &amp;&amp; npm run test:conformance</code> · Full checklist (Chinese): <a href="../../appendix-c/">Appendix C →</a></p>
     `,
   },
 ];

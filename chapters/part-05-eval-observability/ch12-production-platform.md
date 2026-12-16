@@ -1,8 +1,8 @@
 # 第 12 章 生产基础设施平台：模型网关、Agent 上云与发布治理
 
-> **踩坑现场（教学合成场景）**：一家二十人的研发团队为了省下月度大模型账单，周一一口气做了两件事：第一，把全员 Coding Agent 切到一个通用的“统一 OpenAI Chat Completions 轮询中转站”，打算把几家账号的额度打通；第二，把后台 PR 自动修复 Agent 搬上了云服务器，为省事让每台容器一直挂着等工程师审批。结果不到三天，三个意外同时爆发：Prompt Cache 命中率从 87% 掉到 3%，月账单不降反涨接近 5 倍；多轮深度思考任务隔三岔五报 `400` 签名校验失败，或者中途 70 秒长思考被负载均衡器 60 秒超时掐断后静默重试，把同一个补丁重复写了两次；更扎心的是，周五下午挂起的 18 台沙箱虚拟机整整空转了一整个周末，周一云账单比 Token 账单还贵。
+> **踩坑现场（教学合成场景）**：一家二十人的研发团队为了省下月度大模型账单，周一一口气做了两件事：第一，把全员 Coding Agent 切到一个通用的“统一 OpenAI Chat Completions 轮询中转站”，打算把几家账号的额度打通；第二，把后台 PR 自动修复 Agent 搬上了云服务器，为省事让每台容器一直挂着等工程师审批。结果不到三天，三个意外同时爆发：Prompt Cache 命中率从 87% 掉到 3%，月账单不降反涨接近 5 倍；多轮深度思考任务隔三岔五报 `400` 签名校验失败，或者中途 70 秒长思考被负载均衡器 60 秒超时掐断后静默重试，把同一个补丁重复写了两次；更糟糕的是，周五下午挂起的 18 台沙箱虚拟机整整空转了一整个周末，周一云账单比 Token 账单还贵。
 
-从第 1 章到第 11 章，我们把单会话 Harness、上下文与工具、沙箱隔离、事件溯源控制面、安全边界、评测与经济学逐块拼齐了。但真要把 Agent 从“个人电脑上的命令行工具”推成“团队天天用、账单扛得住、升级不翻车”的生产基础设施，还会撞上“Harness 之外、业务之下”的三块硬骨头：**模型网关（中转代理）**、**Agent 上云调度**与**Harness 版本化发布治理**。
+从第 1 章到第 11 章，我们把单会话 Harness、上下文与工具、沙箱隔离、事件溯源控制面、安全边界、评测与经济学逐块拼齐了。但真要把 Agent 从“个人电脑上的命令行工具”推成“团队日常依赖、账单可控、升级稳健”的生产基础设施，还会遇到“Harness 之外、业务之下”的三块关键拼图：**模型网关（中转代理）**、**Agent 上云调度**与**Harness 版本化发布治理**。
 
 本章遵循一条务实原则：**先算中小团队的实账，再按规模分阶演进**。大多数团队并不需要第一天就上 Kubernetes 多活集群或分布式账本——先用最薄的正确设计把最容易白花掉的成本大头省下来（工程经验），等真实并发与合规压力长出来，再平滑升级到下一档。
 
@@ -20,7 +20,7 @@
 | **发布与重启** | 滚动更新，30 秒 `SIGTERM` 足够 | 会话里可能跑着 20 分钟的测试或半截副作用，强杀即断链或留孤儿资源 |
 | **账单结构** | 按请求量线性增长 | **Token 账单 + 沙箱 VM 秒数**双账本，哪一头“空转”都会呈平方级（$O(T^2)$，第 11 章）或持续线性失控 |
 
-### 中小团队真正最狠的四个省钱杠杆（先算实账，再谈高可用）
+### 中小团队见效最快的四个降本杠杆（先算实账，再谈高可用）
 
 对于 3–50 人的中小团队和创业公司，省钱、少折腾、防死循环刷爆信用卡，往往比“千级并发多活”重要得多。把账算到**每成功完成一个任务的有效总成本（Cost per Successful Task）**上，在缓存长期失守的团队里，真正能省下大头的只有四个杠杆（工程经验）：
 
@@ -81,11 +81,11 @@
 
 1. **防空闲断连与零缓冲**：关闭下游代理缓冲（`X-Accel-Buffering: no`、`Cache-Control: no-cache, no-transform`）并禁用 gzip；在已提交的静默期间每隔约 15 秒向下游发送一行标准 SSE 注释 `: keepalive\n\n` 保活。
 2. **以「提交点」划清能不能静默切上游**：在向客户端写出第一口语义正文之前（`PRE_COMMIT`），网关先在有界缓冲区（如 64 KiB 上限）里暂存 `message_start` 和 `ping`。只要还没提交、且上游吐出的是可重试错误（`503`/`529`、建连失败或首包前的 `overloaded_error`），网关就能干脆掐掉旧请求、无缝切去健康上游。
-   这里有两条硬例外：① 撞上 `invalid_request_error` 这种参数错，换十家上游也还是错，直接原样透传绝不瞎切；② 首包前的注释/`ping` 堆满 64 KiB 必须提前冲刷防爆内存。**而一旦跨过提交点进入 `COMMITTED` 态，严禁静默重试**——把两个模型的半截回答硬缝在一起，轻则拼出前后矛盾的撕裂文本，重则触发两次 `tool_use` 顺便扣两份钱；此时只能老老实实透传结构化 `event: error`，交给第 8 章的检查点恢复接手。
+   这里有两条硬例外：① 撞上 `invalid_request_error` 这种参数错，换十家上游也还是错，直接原样透传绝不盲目切换；② 首包前的注释/`ping` 堆满 64 KiB 必须提前冲刷防爆内存。**而一旦跨过提交点进入 `COMMITTED` 态，严禁静默重试**——把两个模型的半截回答硬缝在一起，轻则拼出前后矛盾的撕裂文本，重则触发两次 `tool_use` 造成重复计费；此时只能如实透传结构化 `event: error`，交给第 8 章的检查点恢复接手。
 3. **HTTP 状态码会撒谎**：Anthropic 等厂商可能在返回 `HTTP 200` 建立 SSE 后，在流中途推送 `overloaded_error` 事件 [12]；熔断器必须把流中途错误计入失败率，不能只盯 HTTP 状态码。
 4. **客户端断开立即向上游发 `Abort` + 下游背压**：浏览器关闭或用户点击停止时，必须立刻沿 `AbortController` 链切断上游连接止损（Anthropic 计费说明指出中途断连仍可能产生费用 [13]）；下游消费慢时严格遵循 `res.write()` 返回 `false` 后等待 `drain` 的背压纪律，防止单条慢连接把网关内存打爆。
 
-本书配套实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts) 直接把这套状态机落成了零外部依赖的本地 HTTP 网关（含 `StickyAffinityRouter` 与 `NativeModelGateway`）。它顺手封死了几个极易翻车的暗角：`redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别，以及缺失用量时诚实打标 `usageSource: "missing"`（回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）。核心的 `PRE_COMMIT` / `COMMITTED` 分界判断不到 40 行：
+本书配套实现 [model-gateway.ts](../../code-examples/src/gateway/model-gateway.ts) 直接把这套状态机落成了零外部依赖的本地 HTTP 网关（含 `StickyAffinityRouter` 与 `NativeModelGateway`）。它一并封死了几个极易疏漏的边界：`redirect: "manual"` 防 ZDR 重定向逃逸、RFC 9110 逐跳头剥离、异常断流识别，以及缺失用量时诚实打标 `usageSource: "missing"`（回归测试见 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts) 与 [v21-contracts.test.ts](../../code-examples/tests/v21-contracts.test.ts)）。核心的 `PRE_COMMIT` / `COMMITTED` 分界判断不到 40 行：
 
 ```ts
 // code-examples/src/gateway/model-gateway.ts (L811–L846)
@@ -132,7 +132,7 @@
 网关把错误分为可路由故障与不可路由故障（配套分类函数见 [steering-queue.ts](../../code-examples/src/core/steering-queue.ts) `classifyModelError`）：
 - **`400 invalid_request`**：绝不重试；若是签名或 `thought_signature` 报错，立刻告警排查网关自身是否误改了请求体。
 - **`401 / 403 / 404`**：摘除对应 `(Key, 模型)` 组合，不在同一把 Key 上重试。
-- **硬预算/额度耗尽（可能是 HTTP `400` 或 `429`，别光看状态码）**：余额不足或撞上月度消费上限时，有的厂商直接返 `400`（如 Anthropic 文档中的余额类 `invalid_request_error`），有的返不带 `retry-after` 的 `429 enforced_spend_limit_reached` / `insufficient_quota`。网关必须**先读错误体 `code` 和 `message`，再看 `retry-after`**——确认是钱包见底，立刻摘掉这把 Key 直到周期重置，别让 SDK 傻傻地指数退避撞墙；普通的速率型 `429` 才按 `retry-after` 和余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
+- **硬预算/额度耗尽（可能是 HTTP `400` 或 `429`，别光看状态码）**：余额不足或撞上月度消费上限时，有的厂商直接返 `400`（如 Anthropic 文档中的余额类 `invalid_request_error`），有的返不带 `retry-after` 的 `429 enforced_spend_limit_reached` / `insufficient_quota`。网关必须**先读错误体 `code` 和 `message`，再看 `retry-after`**——确认额度已耗尽，立刻摘除这把 Key 直到周期重置，避免 SDK 陷入无效的指数退避重试；普通的速率型 `429` 才按 `retry-after` 和余量头（`anthropic-ratelimit-*-remaining` [10] / `x-ratelimit-remaining-tokens`）动态调度。
 - **模型拒答 / 内容过滤**：属于安全策略结果而非网络故障，**禁止借容灾自动切去别家模型绕过安全边界**。
 - **负载隔离与优先级准入**：将交互主会话（P0）、Subagent（P1）、后台任务（P2）与批量评测（P3）隔离开——尤其是评测流量突发极易触发厂商的 Ramp Limit 限流，绝不能与线上主业务共用同一个 Key 池。
 

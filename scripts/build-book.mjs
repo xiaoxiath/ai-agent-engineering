@@ -3,7 +3,7 @@
  * Zero-dependency publication HTML + vector PDF builder for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Key publishing features:
- *   - 45 inline vector SVGs (in print PDF mode, `<feDropShadow>` SVG filters are stripped so
+ *   - 46 inline vector SVGs (in print PDF mode, `<feDropShadow>` SVG filters are stripped so
  *     Chromium/Skia emits 100% pure vector geometry + selectable text instead of raster bitmaps)
  *   - Offline semantic math & zero-dependency syntax highlighting
  *   - CID-embeddable CJK TrueType font stack for compact PDFs (reduces Type 3 subsets from 1,300+ down to residual symbol/emoji glyphs)

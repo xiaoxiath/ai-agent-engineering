@@ -13,14 +13,14 @@ export const EN_PAGES = [
     bodyHtml: `
       <div class="part-kicker">ENGLISH PREVIEW · v2.2 (2026)</div>
       <h1>AI Agent Engineering: From Model + Harness to Production Control Planes</h1>
-      <p><strong>Full Monograph</strong>: 16 Chapters + 5 Appendices (~160k Chinese characters), 45 bespoke vector SVG diagrams, and a zero-dependency TypeScript reference harness with 64 automated tests, a reusable <strong>12-Invariant Fail-Closed Conformance Suite</strong>, a <strong>20-Task Harness Benchmark</strong>, and an <strong>Interaction Engineering</strong> state-machine reference.</p>
+      <p><strong>Full Monograph</strong>: 16 Chapters + 5 Appendices (~165k Chinese characters), 46 bespoke vector SVG diagrams, and a zero-dependency TypeScript reference harness with 69 automated tests, a reusable <strong>12-Invariant Fail-Closed Conformance Suite</strong>, a <strong>20-Task Harness Benchmark</strong>, and an <strong>Interaction Engineering &amp; UI Projection</strong> state-machine reference.</p>
       <div class="hero-formula" style="margin:18px 0">Production Agent System = Model + Harness + Control Plane</div>
       <p>This English Preview distills the six load-bearing architecture chapters and the production launch checklist so international engineers can evaluate the architecture and run the TypeScript harness in 60 seconds.</p>
 
       <h2>60-Second Quickstart (Zero Runtime Dependencies, Node.js &gt;= 22)</h2>
       <pre class="code-block"><code>git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples &amp;&amp; npm install
-npm test                  # 64 unit, contract, interaction race, HTTP MCP, gateway &amp; e2e tests
+npm test                  # 69 unit, contract, interaction race, UI projection, HTTP MCP, gateway &amp; e2e tests
 npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard
 npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness (100%) vs NaiveLoop (20%)
 npm run demo:interaction  # Multi-client approvals, browser takeover epoch, SecretRef &amp; Canvas conflict</code></pre>
@@ -168,7 +168,8 @@ npm run demo:interaction  # Multi-client approvals, browser takeover epoch, Secr
         <li><strong>Shared Control Lease</strong>: Synchronous <code>draining</code> mutual-exclusion barrier + monotonic <code>epoch</code> + mandatory post-release <code>domRefVersion</code> validation so stale queued agent clicks execute zero times after human takeover.</li>
       </ol>
       <p><strong>Reversibility Exchange Law</strong>: Every level you lift an action's reversibility (Worktree, Turn Checkpoint, <code>_to-clean/</code> staging, 5s Undo), synchronous approval friction legally drops one level—trading infrastructure for autonomy and slashing rubber-stamp rates (&lt;2s approvals).</p>
-      <p>Run the multi-client race demo: <code>cd code-examples &amp;&amp; npm run demo:interaction</code> · Full Chinese chapter: <a href="../../ch14/">第 14 章 →</a></p>
+      <p><strong>Deterministic UI Information Architecture (<code>ui-projection.ts</code>)</strong>: Enforces L0–L3 visibility boundaries (L0 pending requests &amp; terminal errors bypass all collapsing/snoozing; L3 secrets &amp; model-only truncation footers are stripped server-side), groups consecutive read-only steps <em>before</em> disclosure filtering so write/approval boundaries never vanish, renders approval cards with head+tail middle truncation and visible BiDi escaping (<code>[U+202E]</code>), and builds revision-bound delivery evidence cards isolated from untrusted model prose.</p>
+      <p>Run the multi-client race &amp; projection demo: <code>cd code-examples &amp;&amp; npm run demo:interaction</code> · Full Chinese chapter: <a href="../../ch14/">第 14 章 →</a></p>
     `,
   },
   {

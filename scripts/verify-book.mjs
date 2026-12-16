@@ -3,10 +3,10 @@
  * Zero-dependency publication QA verifier for 《AI Agent 工程（第 2 版 / 2026）》.
  *
  * Enforces eight invariants in both local development and GitHub Actions CI:
- * 1. Exactly 31 verbatim TypeScript excerpts (`// ... (Lxx–Lyy)`) match source files byte-for-byte.
+ * 1. Exactly 32 verbatim TypeScript excerpts (`// ... (Lxx–Lyy)`) match source files byte-for-byte.
  * 2. Every relative Markdown link and image link resolves to an existing file on disk.
  * 3. Every inline prose line-range reference (`[file.ts](...) Lxx–Lyy`) stays within file bounds.
- * 4. All 45 bespoke SVG diagrams pass strict XML tag-stack well-formedness & >=10px legibility checks.
+ * 4. All 46 bespoke SVG diagrams pass strict XML tag-stack well-formedness & >=10px legibility checks.
  * 5. Every chapter end-of-chapter reference URL is mirrored 1:1 in Appendix B.
  * 6. Rendered prose across all 20 book sections contains zero stray raw `**` emphasis artifacts.
  * 7. Cross-file test count metrics stay synchronized with live `code-examples/tests/*.test.ts`.
@@ -26,7 +26,7 @@ import {
 } from "./book-core.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXPECTED_EXCERPT_COUNT = 31;
+const EXPECTED_EXCERPT_COUNT = 32;
 
 function walkFiles(dir, predicate, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -207,8 +207,8 @@ for (const mdPath of docFiles) {
 // 4. SVG diagram strict XML well-formedness & legibility floor (all 45 bespoke SVGs)
 const svgDir = path.join(ROOT, "assets/diagrams");
 const svgFiles = walkFiles(svgDir, (p) => p.endsWith(".svg")).sort();
-if (svgFiles.length !== 45) {
-  errors.push(`[SVG] Expected 45 diagrams in assets/diagrams/, found ${svgFiles.length}`);
+if (svgFiles.length !== 46) {
+  errors.push(`[SVG] Expected 46 diagrams in assets/diagrams/, found ${svgFiles.length}`);
 }
 let svgMinFontObserved = Infinity;
 for (const svgPath of svgFiles) {
@@ -330,7 +330,7 @@ console.log(
     `  - Verbatim TS excerpts: ${excerptsPassed}/${excerptsTotal}`,
     `  - Relative links: ${linksChecked} checked (0 broken)`,
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
-    `  - Bespoke SVG diagrams: ${svgFiles.length}/45 valid strict XML (min font-size ${svgMinFontObserved}px >= 10px floor)`,
+    `  - Bespoke SVG diagrams: ${svgFiles.length}/46 valid strict XML (min font-size ${svgMinFontObserved}px >= 10px floor)`,
     `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1 (${appBNums.length} sequential entries)`,
     `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} searchable subsections`,
     `  - Live book metrics synced: ${stats.chapterCount} chapters (${stats.hanziWanLabel}), ${stats.testCount} tests, ${stats.tsLines} TS LOC, ${stats.refCount} refs`,

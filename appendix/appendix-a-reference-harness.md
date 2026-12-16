@@ -1,6 +1,6 @@
 # 附录 A：配套 TypeScript 参考工程指南
 
-本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、65 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
+本书第 2 版在 [code-examples/](../code-examples/README.md) 中配套提供了一套零第三方运行时依赖、可直接编译并全部离线复现的 **渐进式 TypeScript Agent Harness 参考工程**（MIT 许可，见 [code-examples/LICENSE](../code-examples/LICENSE)），涵盖核心主循环、人机交互对象与共驾状态机、可复用的 **12 项 Fail-Closed 合规测试套件（Harness Conformance Suite）**、**20 题对比基准评测集（NaiveLoop vs GuardedHarness）**、**4 个可复现生产失败案例**、69 项自动化测试、5 套端到端实战与一键接入真实模型的 `demo:live`。
 
 你可以把它当作一份最小骨架：先离线跑通全部测试建立直觉，再将 `ScriptedModelProvider` 替换为同目录下的 `OpenAICompatibleProvider`（或任意官方 SDK），接入真实模型与云端沙箱。
 
@@ -31,7 +31,7 @@
 | **第 11 章** | `src/observability/{telemetry,cost-tracker}.ts` | `security-eval-obs-proto.test.ts`, `v21-contracts.test.ts` | `npm run test:conformance` |
 | **第 12 章** | `src/gateway/model-gateway.ts` | `steering-and-gateway.test.ts`, `v21-contracts.test.ts` | `npm test` |
 | **第 13 章** | `src/protocols/{mcp-stateless-http,mcp-http-server,ag-ui-stream}.ts`, `src/examples/mcp-server-cli.ts` | `zero-mock-mcp-lab.test.ts`, `hardening-regression.test.ts` | `npm run mcp:server -- --workspace . --port 3877` |
-| **第 14 章** | `src/interaction/{contracts,interaction-controller,resource-control,ui-intent,attention-and-artifact}.ts`, `src/examples/interaction-agent-demo.ts` | `interaction-engineering.test.ts` | `npm run demo:interaction` |
+| **第 14 章** | `src/interaction/{contracts,interaction-controller,resource-control,ui-intent,attention-and-artifact,ui-projection}.ts`, `src/examples/interaction-agent-demo.ts` | `interaction-engineering.test.ts` | `npm run demo:interaction` |
 | **第 15–16 章** | `src/examples/{coding-agent-demo,enterprise-agent-demo,local-hygiene-mcp-demo,live-agent-demo}.ts` | `end-to-end-cases.test.ts`, `live-demo.test.ts` | `npm run demo:coding && npm run demo:enterprise` |
 | **合规套件与案例** | `src/conformance/harness-conformance.ts`, `cases/` | `conformance-and-bench.test.ts` | `npm run test:conformance && npm run eval:offline` |
 
@@ -110,7 +110,7 @@ code-examples/
 │   ├── docker-compose.yml          # 第 8 章：可选本地回环 PostgreSQL 17 持久执行起步配置（强制外部口令）
 │   ├── schema.sql                  # 第 8 章：Event Sourcing + Checkpoint + 跨会话 `(tenant_id, idempotency_key)` 幂等表 + lease_epoch 租约围栏参考建表
 │   └── 02-init-app-role.sh         # 第 8 章：自动创建非超级用户运行时角色 `agent_app` 并授予最小表权限
-└── tests/                          # 12 个测试文件，共 65 项单元、契约、交互竞态、合规、基准与端到端测试
+└── tests/                          # 12 个测试文件，共 69 项单元、契约、交互竞态、UI 投影、合规、基准与端到端测试
 ```
 
 ---
@@ -124,7 +124,7 @@ npm install
 # 1. 仅做严格类型检查
 npm run typecheck
 
-# 2. 编译并执行全部 65 项自动化测试
+# 2. 编译并执行全部 69 项自动化测试
 npm test
 
 # 3. 运行 12 项 Fail-Closed 合规测试套件与 20 题对比评测集
@@ -146,10 +146,10 @@ OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o-mini" npm run demo:live
 OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.00
 ```
 
-在 Node.js `v24.12.0` 下实测 **65/65 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
+在 Node.js `v24.12.0` 下实测 **69/69 项测试全部通过**、`test:conformance` 得分 **12/12 (100%)**、`eval:offline`（20 题 × 5 轮 = 100 次）对比显示 `GuardedHarness` `pass^5 = 100.0%` vs `NaiveLoop` `20.0%`；五个离线演示分别输出：
 
 - `npm run demo:minimal`：`steps: 2`、`finalOutput: "The payments service is healthy (p50 latency 18 ms)."`（核心函数 44 行直读循环）
-- `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleBrowserClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`
+- `npm run demo:interaction`：`mobileApprovalAccepted: true`、`desktopStaleApprovalReason: "already_answered"`、`irreversibleAlwaysBlocked: true`、`staleEpochAgentClickBlocked: true`、`secretLeakedInEvents: false`、`canvasConflictDetected: true`、`finalApprovalStatus: "executed"`、`timelineExplorationGroups: 1`、`approvalCardTailPreserved: true`、`deliveryScopeStatus: "partial_or_failed"`、`inboxFolderDot: "attention"`
 - `npm run demo:coding`：`passed: true`、`steps: 4`、`spanCount: 9`、`totalCostUsd: 0.011625`、`persistedEvents: 26`、`evalPassPower3: 1`
 - `npm run demo:enterprise`：`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`refundExecutions: 1`、`storedEvents: 24`、`agUiFrames: 17`、`finalCheckpointStatus: "completed"`
 - `npm run demo:mcp-lab`：`discoveredVersion: "2026-07-28"`、`skippedSymlinks: ["outside-link.tmp"]`、`protectedRefused: true`、`firstStopReason: "interrupted_for_approval"`、`secondStopReason: "completed"`、`stagedFileExists: true`、`protectedFileIntact: true`、`replayReturnedStaged: true`、`storedEvents: 24`

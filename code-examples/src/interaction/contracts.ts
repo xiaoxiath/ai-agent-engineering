@@ -3,6 +3,8 @@
  * & Four Logical Channels (Command / Fact Event / Ephemeral Display / Out-of-Band Secret).
  */
 
+import type { ToolDefinition } from "../core/types.js";
+
 export type PresenceLevel = "in_session" | "supervising" | "away" | "unattended";
 export type ConsequenceLevel = "read_only" | "local_reversible" | "external_compensable" | "irreversible";
 
@@ -61,6 +63,10 @@ export interface ApprovalInteractionRequest extends BaseInteractionRequest {
   readonly argsHash: string;
   readonly expectedStateHash: string;
   readonly irreversible: boolean;
+  /** Optional authoritative control-plane policy facts rendered verbatim on approval cards. */
+  readonly targetResource?: string;
+  readonly consequence?: ConsequenceLevel;
+  readonly policyReason?: string;
   readonly grantedScope?: ApprovalScope;
 }
 
@@ -158,9 +164,28 @@ export type DisclosureLevel = "show_all" | "hide_successful" | "hide_all" | "zen
 
 export interface TimelineEntry {
   readonly id: string;
-  readonly kind: "tool_ok" | "tool_error" | "request" | "message" | "status";
+  readonly turnId?: string;
+  readonly kind:
+    | "tool_ok"
+    | "tool_error"
+    | "tool_running"
+    | "request"
+    | "message"
+    | "status"
+    | "thinking";
   readonly title: string;
+  readonly toolName?: string;
+  readonly sideEffect?: ToolDefinition["sideEffect"];
+  readonly status?: "running" | "ok" | "error";
+  /** Monotonic sequence for live streaming updates (prevents stale frames reviving completed calls). */
+  readonly updateSeq?: number;
+  /** Distinguishes terminal/runtime errors (L0, never hidden) from mid-turn self-healed tool errors. */
+  readonly errorScope?: "runtime" | "tool_recovered";
   readonly pending?: boolean;
+  readonly truncated?: boolean;
+  readonly rawBytes?: number;
+  readonly shownBytes?: number;
+  readonly summaryText?: string;
 }
 
 export type InboxBucket = "pinned" | "active" | "working" | "snoozed" | "settled";

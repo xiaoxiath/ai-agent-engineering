@@ -55,7 +55,7 @@ jobs:
           npm run demo:enterprise
           npm run demo:mcp-lab
 
-      - name: Validate all 45 SVGs with xmllint
+      - name: Validate all 46 SVGs with xmllint
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-utils >/dev/null
           xmllint --noout assets/diagrams/*.svg

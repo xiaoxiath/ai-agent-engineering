@@ -34,7 +34,7 @@ import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
-const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.0";
+const RELEASE_URL = "https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.2.2";
 const OG_IMAGE_URL = `${SITE_ORIGIN}/assets/og-cover.png`;
 const BUILD_MARKER = ".aae-site-build";
 
@@ -711,7 +711,7 @@ const SITE_JS = `
     });
   }
 
-  // Click-to-zoom SVG Lightbox for all 45 inline vector diagrams
+  // Click-to-zoom SVG Lightbox for all 46 inline vector diagrams
   var lightbox = null;
   function closeLightbox() {
     if (lightbox) lightbox.classList.remove("open");
@@ -1489,7 +1489,7 @@ ${renderTopbar("./", false)}
     </a>
     <a class="home-feature-card" href="./ch14/">
       <strong>第 14 章：Agent 交互工程 →</strong>
-      <span>在场度 × 后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、6 类形态最佳实践与 <code>demo:interaction</code> 竞态状态机。</span>
+      <span>在场度 × 后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、UI 信息架构与聚合漏斗、6 类形态工程设计与 <code>demo:interaction</code> 状态机。</span>
     </a>
   </section>
 

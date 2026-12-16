@@ -10,6 +10,7 @@ import type {
   ApprovalScope,
   BlockedKind,
   CommandReceipt,
+  ConsequenceLevel,
   InteractionFactEvent,
   InteractionRequest,
   QuestionInteractionRequest,
@@ -483,6 +484,9 @@ export class InteractionRequestStore {
     readonly arguments: Record<string, unknown>;
     readonly expectedStateHash: string;
     readonly irreversible: boolean;
+    readonly targetResource?: string;
+    readonly consequence?: ConsequenceLevel;
+    readonly policyReason?: string;
     readonly responseCapability: ResponseCapability;
     readonly now: number;
     readonly ttlMs: number;
@@ -502,6 +506,9 @@ export class InteractionRequestStore {
       argsHash,
       expectedStateHash: params.expectedStateHash,
       irreversible: params.irreversible,
+      targetResource: params.targetResource ?? null,
+      consequence: params.consequence ?? null,
+      policyReason: params.policyReason ?? null,
       responseCapability: params.responseCapability,
       ttlMs: params.ttlMs,
     });
@@ -520,6 +527,9 @@ export class InteractionRequestStore {
       argsHash,
       expectedStateHash: params.expectedStateHash,
       irreversible: params.irreversible,
+      targetResource: params.targetResource,
+      consequence: params.consequence,
+      policyReason: params.policyReason,
       status: "pending",
       responseCapability: params.responseCapability,
       createdAt: params.now,

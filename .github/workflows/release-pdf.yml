@@ -26,6 +26,7 @@ jobs:
 
       - name: Install Noto CJK fonts, poppler-utils & libxml2-utils (reuse preinstalled Chrome if available)
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources 2>/dev/null || true
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-cjk poppler-utils libxml2-utils >/dev/null
           if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then

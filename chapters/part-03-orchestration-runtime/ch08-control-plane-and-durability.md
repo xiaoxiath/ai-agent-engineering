@@ -1,6 +1,6 @@
 # 第 8 章 Control Plane、事件溯源与持久执行
 
-周五下午五点，企业级售后退款 Agent 接到一笔 180 美元的破损赔付工单。它老老实实查完订单、通过财务规则校验、调通支付网关打出了退款，正准备给客户发一封确认邮件时，所在 Kubernetes Pod 触发内存上限被 OOMKill 杀掉。三十秒后，消息队列把同一条未确认消费的工单重新投递到新启动的 Pod——新进程对刚才发生的一切毫无记忆，从头把对话重跑了一遍：不仅把之前十几轮上下文重新烧了一遍 Token，还向支付网关又发了一次 180 美元的退款请求。周一早上，财务拿着重复打款对账单直接推开了研发办公室的门。
+周五下午五点，企业级售后退款 Agent 接到一笔 180 美元的破损赔付工单。它按流程查完订单、通过财务规则校验、调通支付网关打出了退款，正准备给客户发一封确认邮件时，所在 Kubernetes Pod 触发内存上限被 OOMKill 终止。三十秒后，消息队列把同一条未确认消费的工单重新投递到新启动的 Pod——新进程对刚才发生的一切毫无记忆，从头把对话重跑了一遍：不仅把之前十几轮上下文重新烧了一遍 Token，还向支付网关又发了一次 180 美元的退款请求。周一早上，财务拿着重复打款对账单直接推开了研发办公室的门。
 
 这起事故里，大模型没有产生幻觉，提示词也没有写错。出错的是架构假设：**把一个必须跨越故障、超时和人工审批的长程分布式事务，硬塞进了一个易逝的内存 `while` 循环里。** 单次循环（Harness）只负责跑完内存里的一轮推理与工具调用；当 Agent 需要跨几小时甚至几天执行、扛住宿主机重启并保证资金与数据操作绝不重放时，你真正需要的是**控制面（Control Plane）与持久执行（Durable Execution）**。
 
@@ -254,7 +254,7 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
    - 在单会话 Harness（Pi，commit `cb45898`）里，整段会话被存成只追加、不原地修改的 **DAG 树形 JSONL**（每条记录带 `id` 与 `parentId`）：用户分叉重试、做上下文压缩、甚至隐藏出错的一轮，都只需向文件尾追加新节点，发给模型前再按当前叶节点动态投影出干净消息流 [13]。
    - 在多会话 Control Plane（T3 Code，commit `42444929`）里，核心采用经典的 **SQLite Event Sourcing + Transactional Outbox** 劈开“记账”与“干脏活”：纯内存决策器完成裁决后，在单个 SQLite 事务内原子写入幂等回执、事件、投影与 Outbox 任务；同时将副作用清晰分为两类——崩溃后即失效的**进程绑定副作用**（如活跃子进程流）与崩溃后可安全重排的**可重放副作用**，避免重启时产生幽灵操作 [14]。
 2. **回滚铁律：Provider-First（先回滚对话记忆，再还原磁盘快照）**
-   - 如果用户要把一次跑歪的 Coding Agent 会话回退到 3 步之前，顺序千万不能反。先还原磁盘文件再回滚 Agent 会话时，一旦第二步失败，就会酿成“磁盘已经退回旧代码、模型脑子里还记着新修改”的时空错乱。T3 Code（`apps/server/src/vcs/GitVcsDriver.ts`）采用 **Provider-First 回滚顺序**——先回滚 Provider 线程记忆，再恢复隐藏 Git Ref 检查点快照（通过隔离 `GIT_INDEX_FILE` 依次执行 `write-tree` + `commit-tree` + `update-ref` 写入隐藏 Ref，完全不污染用户暂存区与提交历史），并配合路径包含级读写锁防止重叠工作区并发踩踏 [14]。
+   - 如果用户要把一次跑偏的 Coding Agent 会话回退到 3 步之前，顺序千万不能反。先还原磁盘文件再回滚 Agent 会话时，一旦第二步失败，就会酿成“磁盘已经退回旧代码、模型上下文里仍保留新修改”的状态撕裂。T3 Code（`apps/server/src/vcs/GitVcsDriver.ts`）采用 **Provider-First 回滚顺序**——先回滚 Provider 线程记忆，再恢复隐藏 Git Ref 检查点快照（通过隔离 `GIT_INDEX_FILE` 依次执行 `write-tree` + `commit-tree` + `update-ref` 写入隐藏 Ref，完全不污染用户暂存区与提交历史），并配合路径包含级读写锁防止重叠工作区并发踩踏 [14]。
 3. **高频流式输出与远程控制的工程底线**
    - **子进程 JSONL 分帧避坑**：控制面通过 stdio 管道驱动 Harness 子进程时，切忌直接套用 Node 原生 `readline`——它默认把合法的 Unicode 行分隔符 `U+2028` / `U+2029` 当成换行切碎一条完整 JSON 帧；Pi（参见 `packages/coding-agent/test/rpc-jsonl.test.ts` 的专项分帧测试）与 T3 Code 均刻意实现严格按 `\n` 切分的 LF-JSONL 分帧器 [13][14]。
    - **旁路数据库 + 背压熔断**：当多个并发 Agent 疯狂吐出构建日志与 Markdown Token 时，实时终端输出流应**彻底旁路关系型数据库**，在内存里做短窗口合并（Coalescing）并对慢客户端设置硬字节上限熔断，防止单个卡顿的前端把整个控制面拖到 OOM [14]。
@@ -272,7 +272,7 @@ Temporal（`temporalio/temporal` 及 `temporalio/sdk-typescript` 等多语言 SD
 > 真正考验 Control Plane 功力的，不是白天盯着终端跑 Demo，而是你敢不敢把一项自动变更任务排在凌晨 3 点定时执行、然后关灯去睡觉。踩过几次半夜告警后，我给自己立了五条死规矩，全是不靠模型“自觉”的确定性保险：
 >
 > 1. **切开“接单”“跑完”与“真生效”**：异步接口回一个 HTTP `202` 只代表队列接单了，不代表落盘成功，更不代表线上流量切过去了。控制面必须把内部任务状态（`accepted / running / succeeded / failed / blocked`）与外部业务 `live` 状态彻底劈开——执行器喊一句“成功”不算数，只有独立健康探针回读线上路由真生效，才允许推进到 `live`。
-> 2. **用单调 `lease_epoch` 租约围栏挡死僵尸 Worker**：分布式定时任务最阴险的故障不是进程挂了，而是老 Worker 卡死（GC 停顿或网络抖动）导致租约超时、新 Worker 接管重跑之后，老进程突然缓过气来继续往库里盖终态。解决办法很硬核也很朴素——在检查点表里挂一个单调递增的 **`lease_epoch`**，每次抢占租约原子加一，Worker 每次落盘检查点或写终态都必须在 `WHERE session_id = $1 AND lease_epoch = $expected_epoch` 里做 CAS 校验，影响行数为 `0` 就立刻自杀退出。配套生产参考建表脚本可直接参考 [schema.sql](../../code-examples/infra/schema.sql) 与环回启动配置 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)。
+> 2. **用单调 `lease_epoch` 租约围栏挡住僵尸 Worker**：分布式定时任务最隐蔽的故障不是进程崩溃，而是老 Worker 卡死（GC 停顿或网络抖动）导致租约超时、新 Worker 接管重跑之后，老进程突然恢复运行并继续往库里覆盖终态。解法直接而可靠——在检查点表里挂一个单调递增的 **`lease_epoch`**，每次抢占租约原子加一，Worker 每次落盘检查点或写终态都必须在 `WHERE session_id = $1 AND lease_epoch = $expected_epoch` 里做 CAS 校验，影响行数为 `0` 就立即中止退出。配套生产参考建表脚本可直接参考 [schema.sql](../../code-examples/infra/schema.sql) 与环回启动配置 [docker-compose.yml](../../code-examples/infra/docker-compose.yml)。
 > 3. **宿主超时绝不等于远端动作撤回**：Node.js 里 `AbortController` 触发超时，只是把宿主这边的等待句柄剪断了，已经发出去的底层指令（比如无头浏览器的 CDP 点击提交，或已经落到网关的写请求）并不会跟着时光倒流。超时分支必须显式确认底层资源释放、先查远端状态再决定是否幂等补偿，绝不能当无事发生。
 > 4. **给半夜自动切流上齐前置保险**：切流前先打一份加密冷备快照（留好一键回退路）；所有关联子进程收口进单一进程组，清理时整组回收不留孤儿；任何高风险自动动作默认 **`fail-closed`**——拿不准、探针超时或前置校验缺数据，宁可挂在 `blocked` 等天亮人来点确认，绝不硬着头皮切流。
 > 5. **崩溃副作用先分类再重排**：这一点和上文 `pingdotgg/t3code@42444929` 在 Transactional Outbox 里做的崩溃分类不谋而合——像活跃子进程流、浏览器会话句柄这类 **`PROCESS_BOUND`** 副作用，宿主机一旦崩掉就直接作废丢弃；只有严格满足幂等契约的 **`REPLAY_SAFE`** 任务，才在进程重启后重新入队投递 [14]。把这两类切干净，重启时才不会冒出一堆没人认领的幽灵操作。

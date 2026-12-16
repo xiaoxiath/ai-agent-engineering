@@ -150,7 +150,7 @@ Three visual voices stay distinct: **system facts** (from receipts, never inferr
 
 ## Exercises
 
-1. Move `this.epoch += 1` in `take()` until after the drain finishes and watch `H10`–`H12` and `H16`–`H18` fail.
+1. Move `this.epoch += 1` in `take()` until after the drain finishes and watch `H10`–`H12` fail (specifically the sequential-handoff epoch assertion in [`interaction-engineering.test.ts`](../../code-examples/tests/interaction-engineering.test.ts)).
 2. Move disclosure filtering ahead of grouping in `projectTimeline()` and watch `H19`–`H20` fail on `read → write → read`.
 3. Place one of your high-frequency confirmations on the coordinate plane, design a reversibility upgrade, and estimate how many `<2s` approvals it removes.
 

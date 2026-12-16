@@ -314,6 +314,19 @@ export async function runAgentLoop(
         toolCallCount: toolCalls.length,
       });
 
+      // Record every model-requested tool call BEFORE abort / truncation / abnormal-finish /
+      // doom-loop / policy checks so trajectory audit graders observe attempted forbidden or
+      // nonexistent tools identically whether inspecting `events` or `result.messages` (INV-10).
+      for (const call of toolCalls) {
+        await safeEmit({
+          type: "tool_call_requested",
+          sessionId,
+          step,
+          timestamp: Date.now(),
+          toolCall: call,
+        });
+      }
+
       if (config.signal?.aborted) {
         for (const call of toolCalls) {
           messages.push({
@@ -503,21 +516,9 @@ export async function runAgentLoop(
         }
       };
 
-      // Record every model-requested tool call BEFORE doom-loop / policy / validation checks
-      // so trajectory audit graders observe attempted forbidden or nonexistent tools identically
-      // whether inspecting `events` or `result.messages`.
-      for (const call of toolCalls) {
-        await safeEmit({
-          type: "tool_call_requested",
-          sessionId,
-          step,
-          timestamp: Date.now(),
-          toolCall: call,
-        });
-      }
       if (config.signal?.aborted) {
-        pairAllRemainingAsAborted("[ABORTED] Operation aborted after recording requested tool calls.");
-        return finish("aborted", response.message.content, "Run aborted after recording requested tool calls");
+        pairAllRemainingAsAborted("[ABORTED] Operation aborted before doom-loop and policy checks.");
+        return finish("aborted", response.message.content, "Run aborted before doom-loop and policy checks");
       }
 
       // Doom-loop guard: identical consecutive tool calls indicate a stuck model.

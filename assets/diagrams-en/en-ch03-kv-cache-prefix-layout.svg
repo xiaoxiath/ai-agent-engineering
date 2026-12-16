@@ -57,10 +57,10 @@
   <text x="580" y="310" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="800" fill="#1E3A8A">Two-Tier Context Compaction</text>
   <text x="1078" y="310" text-anchor="end" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#1E3A8A">compactor.ts</text>
   <rect x="584" y="326" width="236" height="154" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
-  <text x="596" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Tier 1: Reversible Offload</text>
-  <text x="596" y="369" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Write huge tool output to disk</text>
-  <text x="596" y="387.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Keep short preview + path</text>
-  <text x="596" y="406.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Zero semantic loss on re-read</text>
+  <text x="596" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Tier 1: Micro-Compaction</text>
+  <text x="596" y="369" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Trim old large tool outputs</text>
+  <text x="596" y="387.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Keep offloadedPath if present</text>
+  <text x="596" y="406.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Mark lossy=true if not on disk</text>
   <text x="596" y="424.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Preserves recent turns intact</text>
   <rect x="834" y="326" width="240" height="154" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
   <text x="846" y="349" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D4ED8">Tier 2: Structured Handoff</text>

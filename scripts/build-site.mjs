@@ -1655,13 +1655,13 @@ ${renderSearchModal(true)}
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Moved to Appendix C: Production Go-Live Checklist — AI Agent Engineering</title>
+<title>Moved to Appendix C: Production Launch Security and Reliability Checklist — AI Agent Engineering</title>
 <meta name="robots" content="noindex, follow" />
 <link rel="canonical" href="${SITE_ORIGIN}/en/appendix-c/" />
 <meta http-equiv="refresh" content="0; url=../appendix-c/" />
 </head>
 <body style="font-family:system-ui,-apple-system,sans-serif;padding:48px 24px;text-align:center;">
-  <p>The Production Go-Live Checklist has moved to <a href="../appendix-c/">Appendix C: Production Go-Live Checklist</a>.</p>
+  <p>The Production Launch Security and Reliability Checklist has moved to <a href="../appendix-c/">Appendix C: Production Launch Security and Reliability Checklist</a>.</p>
 </body>
 </html>
 `;
@@ -1729,7 +1729,7 @@ ${renderTopbar("../", false, { lang: "en", switchHref: "../" })}
       </div>
       <div class="home-feature-card">
         <strong>② Every Guardrail Backed by Code &amp; Tests</strong>
-        <span><code>npm test</code> → ${stats.testCount} passing tests (including 14 cloud production guards and 26 interaction invariants); <code>npm run test:conformance</code> → 12/12 PASS (<code>INV-01</code>..<code>INV-12</code>).</span>
+        <span><code>npm test</code> → ${stats.testCount} passing tests (including 14 cloud production guard tests and 26 interaction invariants <code>H01</code>–<code>H26</code> across 13 tests); <code>npm run test:conformance</code> → 12/12 PASS (<code>INV-01</code>..<code>INV-12</code>).</span>
       </div>
       <a class="home-feature-card" href="./labs/">
         <strong>③ Try Directly in Your Browser (/en/labs/) →</strong>
@@ -1740,7 +1740,7 @@ ${renderTopbar("../", false, { lang: "en", switchHref: "../" })}
 cd ai-agent-engineering/code-examples &amp;&amp; npm ci
 npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
     <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
-      <strong>End-to-end verifiability contract:</strong> Every referenced class, invariant, and metric is verified in CI against <code>code-examples/</code>; all ${stats.refCount} primary sources are indexed in <a href="../appendix-b/">Appendix B</a>; every metric on this page is computed live at build time; and illustrative scenarios or heuristic thresholds are explicitly labeled as non-measured.
+      <strong>End-to-end verifiability contract:</strong> 30 verbatim code excerpts, relative links, and line anchors are verified in CI against <code>code-examples/</code>; all ${stats.refCount} primary sources are matched 1:1 with <a href="../appendix-b/">Appendix B</a>; headline metrics on this page are computed live from the repository at build time; and illustrative scenarios or heuristic thresholds are explicitly labeled as non-measured.
     </p>
   </section>
 
@@ -1759,7 +1759,7 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.refCount}<span>Sources</span></div>
-      <div class="metric-desc">Primary papers, protocol specs &amp; open-source repos verified in CI</div>
+      <div class="metric-desc">Primary papers, protocol specs &amp; open-source repos indexed 1:1</div>
     </div>
   </section>
 
@@ -1773,8 +1773,8 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
       <span>${escapeHtml(stats.tsLinesLabel)} lines of zero-dependency TypeScript, ${stats.testCount} tests, 12 Fail-Closed conformance invariants, and 5 runnable end-to-end demos.</span>
     </a>
     <a class="home-feature-card" href="./appendix-c/">
-      <strong>Production Go-Live Checklist (/en/appendix-c/) →</strong>
-      <span>A concrete pre-production verification matrix spanning context budgets, zero-credential sandboxes, idempotency, security, evals, and UI projections.</span>
+      <strong>Production Launch Security &amp; Reliability Checklist (/en/appendix-c/) →</strong>
+      <span>A concrete pre-production verification matrix separating conformance checks, unit tests, and operational deployment controls across context, sandboxes, durability, security, evals, and UI projections.</span>
     </a>
   </section>
 
@@ -1862,7 +1862,7 @@ ${renderTopbar("./", false)}
       </div>
       <div class="home-feature-card">
         <strong>② 每条防线都有代码与测试兜底</strong>
-        <span><code>npm test</code> → ${stats.testCount} 项通过（含 14 项云端生产守卫与 26 项交互不变量）；<code>npm run test:conformance</code> → 12/12 PASS（<code>INV-01</code>..<code>INV-12</code>）。</span>
+        <span><code>npm test</code> → ${stats.testCount} 项通过（含 14 项云端生产守卫测试与 13 项交互测试，覆盖 <code>H01</code>–<code>H26</code> 共 26 项不变量）；<code>npm run test:conformance</code> → 12/12 PASS（<code>INV-01</code>..<code>INV-12</code>）。</span>
       </div>
       <a class="home-feature-card" href="./labs/">
         <strong>③ 浏览器直接试 (/labs/) →</strong>
@@ -1997,7 +1997,7 @@ ${renderSearchModal()}
     }
     if (backupDir) rmSync(backupDir, { recursive: true, force: true });
     console.log(
-      `Built multi-page online reading site (${sections.length} zh pages + ${enSections.length + 1} en pages + 2 labs, ${searchChunks.length} zh / ${enSearchChunks.length} en searchable subsections, ${totalSvgs} zh + ${enTotalSvgs} en inline SVGs, ${stats.hanziWanLabel} / ${enStats.enWordsLabel}): ${resolvedOutDir}`
+      `Built multi-page online reading site (${sections.length} zh pages + ${enSections.length + 1} en pages + 2 labs, ${searchChunks.length} zh / ${enSearchChunks.length - 3} en doc + 3 labs = ${enSearchChunks.length} en searchable entries, ${totalSvgs} zh + ${enTotalSvgs} en inline SVGs, ${stats.hanziWanLabel} / ${enStats.enWordsLabel}): ${resolvedOutDir}`
     );
   } catch (err) {
     rmSync(stageDir, { recursive: true, force: true });

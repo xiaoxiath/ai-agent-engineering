@@ -341,7 +341,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 
 ## 动手练习
 
-1. **击穿测试：亲手破坏 `epoch` 单调递增**：在 `code-examples/` 下先跑通 `npm run demo:interaction` 和 `npm test` 确认全绿，然后打开 [resource-control.ts](../../code-examples/src/interaction/resource-control.ts) 的 `take()`，把第 103 行的 `this.epoch += 1;` 注释掉或移到排空完成后再执行，重新运行 `npm test`——观察 [interaction-engineering.test.ts](../../code-examples/tests/interaction-engineering.test.ts) 中的 `H10–H12`（含顺序交接同 `owner` 旧 `epoch` 行为断言）与 `H16–H18`（`demo:interaction` 的 `staleEpochAgentClickBlocked`）如何立刻精准翻红。
+1. **击穿测试：亲手破坏 `epoch` 单调递增**：在 `code-examples/` 下先跑通 `npm run demo:interaction` 和 `npm test` 确认全绿，然后打开 [resource-control.ts](../../code-examples/src/interaction/resource-control.ts) 的 `take()`，把第 103 行的 `this.epoch += 1;` 注释掉或移到排空完成后再执行，重新运行 `npm test`——观察 [interaction-engineering.test.ts](../../code-examples/tests/interaction-engineering.test.ts) 中的 `H10–H12`（含顺序交接与并发抢占期间的 `epoch` 单调递增断言）如何立刻精准翻红。
 2. **验证聚合顺序不变量**：打开 [ui-projection.ts](../../code-examples/src/interaction/ui-projection.ts) 的 `projectTimeline()`，试着把第 3 阶段的披露过滤挪到第 2 阶段只读聚合之前，再运行 `npm test`——观察 `H19–H20` 中针对 `b-r1 (read_only) → b-w1 (write_local) → b-r2 (read_only)`（在 `hide_all` 下保留已展开项 `b-r1` 与 `b-r2`）的断言如何立刻翻红，直观验证为什么「先过滤再聚合」会悄悄吞掉写操作边界、把两次分离的读操作误合并成同一组。
 3. **用坐标系为线上 Agent 削减弹窗**：挑选一个你团队现有或计划上线的 Agent 高频确认动作，先放入图 14-1 的格子定位，再设计一套提升可逆性的工程改造（如暂存区、Draft PR 或带 5 秒 Undo 的草稿表），测算它能削减多少同步弹窗与「不足 2 秒橡皮图章点击」。
 

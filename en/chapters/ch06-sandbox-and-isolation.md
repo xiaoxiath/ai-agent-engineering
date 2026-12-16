@@ -1,6 +1,6 @@
 # Chapter 6: Sandbox, Execution-Domain Isolation, and Credential Egress
 
-Illustrative scenario. A data analyst uploads a CSV. The agent reads the header, writes a script, and runs it inside a container. A line in the header influences what the script does. The container has a production database URL, a model API key, and an outbound network route. Everything needed to disclose both credentials is already inside the container. The host kernel can behave exactly as designed throughout the incident.
+A data analyst uploads a CSV. The agent reads the header, writes a script, and runs it inside a container. A line in the header influences what the script does. The container has a production database URL, a model API key, and an outbound network route. Everything needed to disclose both credentials is already inside the container. The host kernel can behave exactly as designed throughout the incident. *(Illustrative scenario.)*
 
 A sandbox design must answer two separate questions. What can code inside this environment do to its neighbors? What can it ask a trusted service to do on its behalf? Giving each run a private kernel helps with the first question. The second requires a decision at every point where authority changes hands.
 
@@ -36,7 +36,7 @@ The following platform comparison reflects the book's [reference snapshot](../..
 | Turso AgentFS | SQLite stores files, key-value state and audit history with copy-on-write forks | Local experiments need portable, queryable state. Supply compute isolation separately |
 | Self-managed hybrid | Separate MicroVM CPU and gVisor GPU pools | Private network and audit requirements justify dedicated operators |
 
-Engineering experience. Destroy single-use conversion and evaluation environments after each job. For long waits, give suspended snapshots an explicit expiration time. Handle failed suspension and failed memory restore separately. A usable disk checkpoint may let a fresh process reconstruct the job. For iterative development, keep a session workspace and its build cache, but bind both to a tenant and privilege level. Startup files, hooks, and build scripts survive along with the useful artifacts. Rebuild from a clean image after risky input or before changing trust levels.
+> **Engineering note:** Destroy single-use conversion and evaluation environments after each job. For long waits, give suspended snapshots an explicit expiration time. Handle failed suspension and failed memory restore separately. A usable disk checkpoint may let a fresh process reconstruct the job. For iterative development, keep a session workspace and its build cache, but bind both to a tenant and privilege level. Startup files, hooks, and build scripts survive along with the useful artifacts. Rebuild from a clean image after risky input or before changing trust levels.
 
 ## 6.3 Keep credentials outside the sandbox
 
@@ -50,9 +50,9 @@ The proxy checks the authenticated task identity, method, destination host, path
 
 Apply the same discipline to files. Copy inputs or mount them read-only, collect outputs in a separate directory, and check canonical paths, types, and sizes before importing results. Reject symbolic links. Enforce wall time, CPU, memory, disk writes, and output budgets from outside the guest. A runaway program should exhaust its own allocation without taking down the scheduler.
 
-## 6.4 Execution-Domain Tripartite Isolation
+## 6.4 Isolate execution domains cleanly
 
-Engineering experience. Within one run, separate the process that interprets content, the process that operates privileged tools, and the service that owns credentials. [Chapter 12](./ch12-production-platform.md) divides a cloud service into Connection, Orchestration, and Execution planes for scaling and recovery. This division answers a different question. Which resources can each participant in a single execution see?
+> **Engineering note:** Within one run, separate the process that interprets content, the process that operates privileged tools, and the service that owns credentials. [Chapter 12](./ch12-production-platform.md) divides a cloud service into Connection, Orchestration, and Execution planes for scaling and recovery. This division answers a different question: which resources can each participant in a single execution see?
 
 ![Execution-Domain Tripartite Isolation](../../assets/diagrams-en/en-ch06-tripartite-isolation.svg)
 
@@ -70,7 +70,7 @@ Open the proxy's run context before starting the sandbox. To close it, refuse ne
 
 Publish hash-named assets first, verify them, and write the entry manifest last. This reduces the time during which a reader can encounter partial results. For an atomic switch, use immutable version paths and a conditional update of the entry pointer. Coordinate that update with the [durable commit](./ch08-control-plane-and-durability.md).
 
-Field note. Consider a read-only inbox assistant whose dispatch token can assign arbitrary jobs to a workstation with full disk and messaging privileges. The workstation can become a confused deputy. Count delegated authority when reviewing a service. Expose narrow read operations to the inbox, and have a trusted controller obtain a single-use approval bound to the exact write parameters.
+> **Field note (Keith):** Consider a read-only inbox assistant whose dispatch token can assign arbitrary jobs to a workstation with full disk and messaging privileges. The workstation can become a confused deputy. Count delegated authority when reviewing a service. Expose narrow read operations to the inbox, and have a trusted controller obtain a single-use approval bound to the exact write parameters.
 
 ## 6.5 Make the execution boundary explicit
 
@@ -85,7 +85,7 @@ export interface SandboxProvider {
 
 `LocalRestrictedSandbox` checks the executable allowlist, resolves both root and working directory with `realpath`, and accepts equality or a prefix ending in the path separator. This excludes a similarly named sibling directory. It passes an argument array with `shell: false` and copies only approved environment keys, defaulting to `PATH`, `LANG`, and `NODE_ENV`. It omits `HOME` by default.
 
-Scope boundary. This is a trusted-command wrapper for a controlled local machine. It provides no filesystem jail or multi-tenant security boundary. The working directory check does not constrain paths opened by the program. An interpreter or package script still runs with the host user's authority. Supply a suitable isolated provider for untrusted code and enforce egress independently.
+> **Scope boundary:** This is a trusted-command wrapper for a controlled local machine. It provides no filesystem jail or multi-tenant security boundary. The working directory check does not constrain paths opened by the program. An interpreter or package script still runs with the host user's authority. Supply a suitable isolated provider for untrusted code and enforce egress independently.
 
 A subtler failure concerns completion. A grandchild can inherit the output pipes and keep them open after its parent exits. On POSIX the runner spawns a detached process group. Both timeout and cancellation call the same helper.
 
@@ -111,3 +111,10 @@ const killTree = () => {
 The negative process ID (PID) targets the group. The fallback targets only the child. The runner settles once, clears the timer, removes the abort listener, and distinguishes `aborted` from `timedOut`. Time limits range from 100 ms to 120 seconds. Standard output and error share a byte budget of 256 bytes to 1 MiB, defaulting to 32,768 bytes. Separate UTF-8 decoders preserve characters split across ordinary chunks. A hard byte cutoff can still split a character. Treat `truncated` as a reason to request a smaller result.
 
 For watch processes, use a persistent pseudoterminal with an ID, bounded scrollback, reconnection, and explicit process cleanup. Keep large logs on disk. Exercise the one-shot path in the [runtime tests](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) by cancelling a process with descendants and checking that the caller returns promptly. Test directory rejection and output truncation independently. Each assertion covers a different promise the provider makes.
+
+---
+
+## Verify Locally & References
+
+- Run sandbox confinement, process-group `SIGKILL`, and output truncation tests: `cd code-examples && npm ci && npm test`
+- Continue to [Chapter 7: Multi-Agent Orchestration, Subagents, and Git Worktrees](./ch07-multi-agent-and-worktrees.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

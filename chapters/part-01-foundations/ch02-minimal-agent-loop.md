@@ -58,10 +58,10 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 | **`finishReason === "length"`**（触及 `maxTokens` 截断） | 流式 JSON 兜底解析器可能自动补全闭合括号——语法与 Schema 都合法，但参数写了一半，拿去写文件或发命令直接损坏数据 | 整批零执行，回填配对 `[TRUNCATED_TOOL_CALL]` 错误结果，引导模型重新输出完整参数（复现见 [cases/truncated-write-tool/](../../code-examples/cases/truncated-write-tool/README.md)） |
 | **`finishReason === "content_filter"` 或 `"error"`** | 兼容网关可能原样返回缓冲里的半成品 `tool_calls`，朴素循环会继续执行已过审核红线的调用 | 整批零执行，回填配对 `[ABNORMAL_MODEL_FINISH]` 保持历史结构合法，并立即以 `"error"` 熔断 |
 
-[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；下面摘录 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L359–L381`）中不可恢复异常终态的 23 行核心守卫（完整的 `length` 分支见同文件 `L331–L357`）：
+[mock-provider.ts](../../code-examples/src/core/mock-provider.ts) 中的 `OpenAICompatibleProvider` 严禁在存在 `tool_calls` 时篡改异常 `finish_reason`；下面摘录 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L372–L394`）中不可恢复异常终态的 23 行核心守卫（完整的 `length` 分支见同文件 `L344–L370`）：
 
 ```ts
-// code-examples/src/core/agent-loop.ts (L359-L381)
+// code-examples/src/core/agent-loop.ts (L372-L394)
       // Abnormal non-recoverable finish guard (Ch01/Ch02): NEVER execute tool calls
       // emitted alongside `content_filter` or `error`. Append paired error tool results
       // so the message transcript remains structurally valid, then fail closed.
@@ -313,7 +313,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 以下练习均可在 `code-examples/` 目录下零 API 费用离线完成，每完成一项请运行 `npm test` 核对验收结果：
 
 1. **编写并挂载脱敏 `postToolUse` 钩子**：查阅 [hooks.ts](../../code-examples/src/core/hooks.ts)（`L46–L104`）与 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L563–L574`、`L695–L724`），理解为何被 `preToolUse` 拒绝的调用会直接跳过 `postToolUse`。利用 `composeHooks` 编写一个自定义 `postToolUse` 钩子，将工具输出中匹配 `sk-[A-Za-z0-9]+` 或 `SSN=[0-9-]+` 的敏感片段替换为 `[REDACTED]`；在 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts) 中新增测试，分别验证：（a）工具正常返回敏感字符串时，落入 `messages` 的最终 `tool` 消息已完成脱敏；（b）工具调用在 Phase A 被 `preToolUse` 拒绝时，该 `postToolUse` 钩子的调用计数严格为 `0`。**验收目标**：执行 `npm test` 全绿。
-2. **验证截断/异常终态工具拒执行、双队列引导与 Stop Hook**：打开 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 与 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts)，对照 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L331–L381`），运行 `npm test` 亲自观察核心不变量：（a）`finishReason` 为 `"length"`、`"content_filter"` 或异常错误且带 `tool_calls` 时，工具执行次数严格为 `0` 且配对回填错误消息；（b）工具批次执行中入队的 `steer()` 在同批 `tool_a` / `tool_b` 全部闭合后才注入；（c）`onTurnEnd` 借助 `stopHookActive` 只触发一轮自检；（d）批中触发 `AbortSignal` 或 `doom_loop` 时剩余调用自动补齐错误工具消息零孤儿。
+2. **验证截断/异常终态工具拒执行、双队列引导与 Stop Hook**：打开 [steering-and-gateway.test.ts](../../code-examples/tests/steering-and-gateway.test.ts) 与 [hardening-regression.test.ts](../../code-examples/tests/hardening-regression.test.ts)，对照 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L344–L394`），运行 `npm test` 亲自观察核心不变量：（a）`finishReason` 为 `"length"`、`"content_filter"` 或异常错误且带 `tool_calls` 时，工具执行次数严格为 `0` 且配对回填错误消息；（b）工具批次执行中入队的 `steer()` 在同批 `tool_a` / `tool_b` 全部闭合后才注入；（c）`onTurnEnd` 借助 `stopHookActive` 只触发一轮自检；（d）批中触发 `AbortSignal` 或 `doom_loop` 时剩余调用自动补齐错误工具消息零孤儿。
 3. **追踪两阶段批处理预鉴权（`phase: "precheck"` vs `"execute"`）**：阅读 [agent-loop.ts](../../code-examples/src/core/agent-loop.ts)（`L476–L625`）与 [core-and-context.test.ts](../../code-examples/tests/core-and-context.test.ts)（`L132–L240`）。在测试中写一个包裹 `createPolicyHook` 的侦听型 `preToolUse` 钩子，把每次调用的 `(toolCall.name, phase)` 记入数组，并分别跑通两类 2-call 批次：（a）`[local_write, refund]` 触发挂起审批，断言 `stopReason === "interrupted_for_approval"`、`writeCount === 0`，且整个记录数组里从未出现过 `"execute"` 阶段（证明一次性审批凭证绝不会在预检阶段被白白消耗）；（b）在带 `untrusted_external` 来源的消息后运行 `[read_crm, http_post]`，断言 `http_post` 在 Phase B 的 `phase === "execute"` 实时复检中被阻断，外部请求执行计数为 `0`。**验收目标**：执行 `npm test` 全绿。
 
 ---

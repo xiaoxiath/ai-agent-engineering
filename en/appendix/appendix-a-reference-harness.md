@@ -1,6 +1,6 @@
 # Appendix A: Reference TypeScript Harness Index
 
-The companion [`code-examples/`](../../code-examples/README.md) repository is a progressive, **zero-third-party-runtime-dependency** TypeScript reference implementation (requiring only Node.js `>= 22`, plus `typescript` and `@types/node` at development time). It ships **25,600+ lines of TypeScript**, **83 automated tests** across 13 test files, a **12-invariant Fail-Closed Conformance Scorecard**, a **20-task offline comparison benchmark**, **4 standalone failure repros**, **5 offline end-to-end demos**, an optional live-API demo (`demo:live`), a zero-code local-first assistant template, and a PostgreSQL 17 durable-execution schema.
+The companion [`code-examples/`](../../code-examples/README.md) repository is a progressive, **zero-third-party-runtime-dependency** TypeScript reference implementation (requiring only Node.js `>= 22`, plus `typescript` and `@types/node` at development time). It ships **~25,800 lines of TypeScript** (`25,000+` LOC), **85 automated tests** across 13 test files, a **12-invariant Fail-Closed Conformance Scorecard**, a **20-task offline comparison benchmark**, **4 standalone failure repros**, **5 offline end-to-end demos**, an optional live-API demo (`demo:live`), a zero-code local-first assistant template, and a PostgreSQL 17 durable-execution schema.
 
 ---
 
@@ -11,7 +11,7 @@ git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples
 npm ci
 npm run typecheck         # Strict TypeScript check (strict + noUncheckedIndexedAccess)
-npm test                  # Build and run all 83 automated tests
+npm test                  # Build and run all 85 automated tests
 npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard (INV-01..INV-12)
 npm run eval:offline      # 20-task x 5-trial comparison: GuardedHarness 100/100 vs NaiveLoop 20/100
 npm run demo:minimal      # Ch. 2: 44-line zero-abstraction starter loop
@@ -21,11 +21,13 @@ npm run demo:enterprise   # Ch. 16: Enterprise refund HITL checkpoint reload + c
 npm run demo:mcp-lab      # Ch. 13/16: Zero-mock loopback HTTP MCP server restart + _to-clean/ staging
 ```
 
-Optional live OpenAI-compatible run (set custom rates if not using default `gpt-4o-mini` reference pricing):
+Optional live OpenAI-compatible runs (both `demo:live` and `eval:live` honor `OPENAI_INPUT_USD_PER_M`, `OPENAI_OUTPUT_USD_PER_M`, `OPENAI_CACHE_READ_MULT`, and `MAX_BUDGET_USD`; set custom rates if not using default `gpt-4o-mini` reference pricing):
 
 ```bash
 OPENAI_API_KEY="sk-..." npm run demo:live
-OPENAI_API_KEY="sk-..." npm run eval:live
+OPENAI_API_KEY="sk-..." OPENAI_MODEL="custom-model" \
+  OPENAI_INPUT_USD_PER_M="1.00" OPENAI_OUTPUT_USD_PER_M="4.00" \
+  npm run eval:live -- --trials 3 --max-budget 1.50
 ```
 
 ---
@@ -55,6 +57,6 @@ OPENAI_API_KEY="sk-..." npm run eval:live
 
 ## Scope Boundaries
 
-- Default tests (83), conformance checks (12), offline benchmark (20 tasks), and 5 offline demos use deterministic providers against **real local filesystems, subprocesses, `git worktree`, cross-process file locks, `node:http` gateways, OS process restarts, and loopback `127.0.0.1` HTTP MCP servers**.
+- Default tests (85), conformance checks (12), offline benchmark (20 tasks), and 5 offline demos use deterministic providers against **real local filesystems, subprocesses, `git worktree`, cross-process file locks, `node:http` gateways, OS process restarts, and loopback `127.0.0.1` HTTP MCP servers**.
 - `LocalRestrictedSandbox` is intended for trusted repositories, **not** multi-tenant untrusted code execution; replace with Firecracker, E2B, or gVisor in multi-tenant production.
 - Full 148 canonical primary-source references live in [Appendix B](../../appendix/appendix-b-references.md); multi-model adversarial review logs and ecosystem snapshots live in [Appendix E](../../appendix/appendix-e-snapshots-and-triad.md).

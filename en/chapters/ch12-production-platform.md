@@ -1,12 +1,12 @@
 # Chapter 12: Native Passthrough Gateways and Cloud Agent Operations
 
-Illustrative scenario. A team rotates each model request across two accounts and leaves cloud workspaces running while pull requests await approval. The gateway looks healthy. Its median response time is low, and every idle machine reports spare CPU. Yet the team pays to rebuild cached prefixes and to keep eighteen machines waiting through a weekend.
+A team rotates each model request across two accounts and leaves cloud workspaces running while pull requests await approval. The gateway looks healthy. Its median response time is low, and every idle machine reports spare CPU. Yet the team pays to rebuild cached prefixes and to keep eighteen machines waiting through a weekend. *(Illustrative scenario.)*
 
 Start with cost per successful task. Include failed attempts, token charges, and sandbox seconds. Repeatedly reading a growing history at full price can produce quadratic input cost over `T` turns. Idle compute accumulates linearly with time. The two bills call for different controls.
 
 ## 12.1 Choose a gateway by the work it must do
 
-Engineering experience. Stabilize the system prefix and tool order first. Change models at task boundaries, assigning inexpensive searches and summaries to separate workers. Consider batch pricing for offline evaluation. Cap individual budgets, preinstall dependencies, and release compute at turn boundaries.
+> **Engineering note:** Stabilize the system prefix and tool order first. Change models at task boundaries, assigning inexpensive searches and summaries to separate workers. Consider batch pricing for offline evaluation. Cap individual budgets, preinstall dependencies, and release compute at turn boundaries.
 
 | Deployment | Candidate | Operating decision |
 |---|---|---|
@@ -89,9 +89,9 @@ The sample proxy passes through nonretryable HTTP responses. For a larger deploy
 
 Read error codes and messages before retry headers. A 400 or 429 can signal exhausted spend. Disable that allocation until reset. For rate pressure, compare a short wait against a cold route. Isolate invalid key/model combinations on 401, 403, or 404. Treat broad 529 overload at provider scope. Never route around a policy refusal. Separate interactive, subagent, background, and evaluation traffic in decreasing priority.
 
-Reserve before dispatch, meter alongside the stream, settle after completion, and reconcile daily. Cumulative counts of 15 and 42 mean 42 tokens. Price five-minute and one-hour cache writes separately at 1.25 and 2 times base in this example. Request usage explicitly where supported. Record interrupted streams as `estimated_truncated` and complete streams without valid telemetry as `missing`. Visible text omits billable hidden reasoning.
+Reserve before dispatch, meter alongside the stream, settle after completion, and reconcile daily. If successive usage events report 15 and then 42, the total is 42, not 57. Price five-minute and one-hour cache writes separately at 1.25 and 2 times base in this example. Request usage explicitly where supported. Record interrupted streams as `estimated_truncated` and complete streams without valid telemetry as `missing`. Visible text omits billable hidden reasoning.
 
-## 12.3 Cloud Three Planes
+## 12.3 Separate cloud operations into three planes
 
 | Plane | Durable responsibility |
 |---|---|
@@ -119,7 +119,7 @@ For shared workers, feed queued plus running jobs to KEDA. CPU utilization misse
 
 Here `R` counts successful claims per second, `L` is the refill window, and `H` smooths demand using a recent high-water mark. From planned capacity `C` subtract unreleased reservations `A` and additional occupied pods `T`, deduplicated by UID. When `C - A - T < W_min`, the minimum wins. Enforce a hard limit through admission or clamp capacity last. Watch queue depth and claim latency because saturation suppresses observed arrivals. Scrape individual controller pods via EndpointSlice, check freshness, and avoid summing replicated gauges or turning missing samples into zeros.
 
-Engineering experience. Ten idle pods spread over nine nodes can keep all nine billable under `WhenEmpty`. A WarmPool Idle Node Compactor selects only nodes containing system daemons and unclaimed instances. Verify replacement capacity against CPU, memory, temporary disk, pod limits, taints, and affinity. Conditionally cordon and record ownership. Claim and reclaim must compete through a conditional update on one authoritative object. Acquire reclamation rights before deletion. Stop on conflict and undo only your own cordon. Wait for replacements and an empty node before infrastructure removal.
+> **Engineering note:** Ten idle pods spread over nine nodes can keep all nine billable under `WhenEmpty`. A WarmPool Idle Node Compactor selects only nodes containing system daemons and unclaimed instances. Verify replacement capacity against CPU, memory, temporary disk, pod limits, taints, and affinity. Conditionally cordon and record ownership. Claim and reclaim must compete through a conditional update on one authoritative object. Acquire reclamation rights before deletion. Stop on conflict and undo only your own cordon. Wait for replacements and an empty node before infrastructure removal.
 
 ### Survive an unconditional kill
 
@@ -137,3 +137,10 @@ Disconnect the browser, kill the worker, and redeliver the webhook in two accept
 The [Claude Code postmortem indexed in Appendix B](../../appendix/appendix-b-references.md) describes changed reasoning effort, premature thinking resets, and a terse-response instruction degrading quality without a model weight change. Version the prompt hash, ordered schemas, skills, model, effort, compaction settings, and image together. Require offline `pass^k` and individual ablations.
 
 Canary new sessions at 1%, 10%, then 100%. Pin active sessions. Store `schemaVersion` and `bundleId`, upgrade older checkpoints on read, and add optional fields before retiring old ones. Expire stalled sessions explicitly. Watch cache hits, stop reasons, median tokens and VM seconds, tool errors, and approval rejections. Roll back the default pointer on regression. Emergency security revocations must override every pin.
+
+---
+
+## Verify Locally & References
+
+- Run conformance check `INV-11` and gateway/413 tests (`model-gateway.ts`, `bounded-request-body.ts`): `cd code-examples && npm ci && npm run test:conformance && npm test`
+- Continue to [Chapter 13: The Open Protocol Stack — MCP, A2A, ACP, AG-UI, and A2UI](./ch13-open-protocol-stack.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

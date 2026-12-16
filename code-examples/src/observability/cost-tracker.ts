@@ -305,3 +305,55 @@ export class SessionCostTracker {
     };
   }
 }
+
+export const DEFAULT_REFERENCE_PRICING: ModelPricingPerMillion = {
+  inputUsd: 0.15,
+  outputUsd: 0.6,
+  cacheReadMultiplier: 0.5,
+};
+
+export function parseStrictPositiveNumber(raw: string, label: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid ${label} "${raw}": expected a finite positive decimal number (e.g., 0.25)`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`Invalid ${label} "${raw}": must be > 0`);
+  }
+  return value;
+}
+
+export function parseStrictNonNegNumber(raw: string, label: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid ${label} "${raw}": expected a finite non-negative decimal number`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`Invalid ${label} "${raw}": must be >= 0`);
+  }
+  return value;
+}
+
+export function resolvePricingFromEnv(env: NodeJS.ProcessEnv): {
+  readonly pricing: ModelPricingPerMillion;
+  readonly customPricingSet: boolean;
+} {
+  const hasInput = env.OPENAI_INPUT_USD_PER_M !== undefined && env.OPENAI_INPUT_USD_PER_M.trim() !== "";
+  const hasOutput = env.OPENAI_OUTPUT_USD_PER_M !== undefined && env.OPENAI_OUTPUT_USD_PER_M.trim() !== "";
+  const hasCache = env.OPENAI_CACHE_READ_MULT !== undefined && env.OPENAI_CACHE_READ_MULT.trim() !== "";
+  const inputUsd = hasInput
+    ? parseStrictNonNegNumber(env.OPENAI_INPUT_USD_PER_M!, "OPENAI_INPUT_USD_PER_M")
+    : DEFAULT_REFERENCE_PRICING.inputUsd;
+  const outputUsd = hasOutput
+    ? parseStrictNonNegNumber(env.OPENAI_OUTPUT_USD_PER_M!, "OPENAI_OUTPUT_USD_PER_M")
+    : DEFAULT_REFERENCE_PRICING.outputUsd;
+  const cacheReadMultiplier = hasCache
+    ? parseStrictNonNegNumber(env.OPENAI_CACHE_READ_MULT!, "OPENAI_CACHE_READ_MULT")
+    : (DEFAULT_REFERENCE_PRICING.cacheReadMultiplier ?? 0.5);
+  return {
+    pricing: { inputUsd, outputUsd, cacheReadMultiplier },
+    customPricingSet: hasInput || hasOutput || hasCache,
+  };
+}

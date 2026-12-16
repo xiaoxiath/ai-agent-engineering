@@ -1,6 +1,6 @@
 # Chapter 13: The Open Protocol Stack — MCP, A2A, ACP, AG-UI, and A2UI
 
-Illustrative scenario. A tool service rolls out new pods. Every replacement can reach the database, yet active jobs fail because their session IDs point into the memory of the previous process. Meanwhile, the editor team maintains three command-line adapters and the web team has invented its own approval messages. Each integration has coupled a caller to a different implementation detail.
+A tool service rolls out new pods. Every replacement can reach the database, yet active jobs fail because their session IDs point into the memory of the previous process. Meanwhile, the editor team maintains three command-line adapters and the web team has invented its own approval messages. Each integration has coupled a caller to a different implementation detail. *(Illustrative scenario.)*
 
 Start with the two parties to each conversation. A tool accepts arguments. A peer accepts responsibility for work. An editor owns buffers and terminals. A user interface needs a consistent view of a changing run. Those differences determine what belongs on the wire.
 
@@ -79,9 +79,9 @@ The [standalone CLI](../../code-examples/src/examples/mcp-server-cli.ts) exposes
 
 OAuth 2.1 is optional in this protocol profile. For a remote enterprise service, verify the authorization response issuer against server metadata (RFC 9207), bind the token to its intended resource (RFC 8707), and prefer Client ID Metadata Documents over deprecated dynamic registration where supported.
 
-Anonymized engineering experience. Five ordering rules matter in an authorization service. Read the clock again after acquiring a contested row lock. Verify redirect and proof-key bindings before consuming a code atomically. Confirm client and proof-key identity before family revocation. Commit a necessary revocation independently before returning an error that rolls back another transaction. Finally, bind consent to the identity displayed on the page and recheck it on submission, since another tab may have changed accounts.
+> **Engineering note:** Five ordering rules matter in an authorization service. Read the clock again after acquiring a contested row lock. Verify redirect and proof-key bindings before consuming a code atomically. Confirm client and proof-key identity before family revocation. Commit a necessary revocation independently before returning an error that rolls back another transaction. Finally, bind consent to the identity displayed on the page and recheck it on submission, since another tab may have changed accounts.
 
-Scope boundary. The loopback example demonstrates transport and local policy. Production remote deployments need a complete transport and authorization implementation. Negotiate extensions explicitly. Elicitation can request a host-rendered form or direct sensitive input to a controlled external page, with accept, decline, or cancel outcomes. `io.modelcontextprotocol/tasks` provides asynchronous handles for long jobs. `io.modelcontextprotocol/ui` provides isolated tool interfaces.
+> **Scope boundary:** The loopback example demonstrates transport and local policy. Production remote deployments need a complete transport and authorization implementation. Negotiate extensions explicitly. Elicitation can request a host-rendered form or direct sensitive input to a controlled external page, with accept, decline, or cancel outcomes. `io.modelcontextprotocol/tasks` provides asynchronous handles for long jobs. `io.modelcontextprotocol/ui` provides isolated tool interfaces.
 
 ## 13.3 Delegate work and connect editors
 
@@ -124,3 +124,10 @@ A fresh client after eviction starts at the first remaining snapshot. If none re
 A2UI v1.0 describes surfaces through `createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface`. Resolve `@path` bindings through an agreed `catalogId`. Validate component properties and URLs locally and never execute generated scripts. The harness's [UiIntentPort](../../code-examples/src/interaction/ui-intent.ts) illustrates a smaller semantic interface for confirmations and selections. It implements no A2UI renderer.
 
 The same choice applies to tool placement. A hosted backend can expose a shared MCP service, and WebMCP can expose structured operations within a browser page. For an internal calculation, call a function. For unattended work, record events and traces. For provider traffic, preserve [native model protocols](./ch12-production-platform.md). Add a protocol when another participant needs a stable contract.
+
+---
+
+## Verify Locally & References
+
+- Run conformance check `INV-12` and the zero-mock loopback HTTP MCP lab: `cd code-examples && npm ci && npm run test:conformance && npm run demo:mcp-lab`
+- Continue to [Chapter 14: Agent Interaction Engineering](./ch14-agent-interaction-engineering.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

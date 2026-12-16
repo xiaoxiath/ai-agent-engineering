@@ -53,7 +53,7 @@
   <text x="850" y="205.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Blocks unless explicit flag</text>
   <rect x="586" y="240" width="488" height="84" rx="10" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.5"/>
   <text x="598" y="263" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#065F46">Gate 4: Action-Bound Single-Use ApprovalGrant (INV-07)</text>
-  <text x="598" y="283" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Binds (sessionId, callId, toolName, sha256(args), expiresAt, stateHash)</text>
+  <text x="598" y="283" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" fill="#334155">Binds sessionId, callId, fingerprintToolInvocation(), expiresAt, expectedStateHash</text>
   <text x="598" y="301.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Consumed atomically on execution (phase !== &apos;precheck&apos;); replays denied</text>
   <rect x="28" y="362" width="1064" height="134" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
   <text x="42" y="386" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="800" fill="#1E3A8A">SUPPLY-CHAIN &amp; RUNTIME HARDENING (INV-08 + L3 Leak Hygiene)</text>

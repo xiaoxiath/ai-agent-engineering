@@ -18,14 +18,14 @@
 | # | 验什么 | 怎么验 | 你应该看到 |
 |---|---|---|---|
 | ① | 同样 20 道回归题，裸循环 vs 确定性 Harness 差多少 | `npm run eval:offline` | `NaiveLoop` **20.0%** vs `GuardedHarness` **100.0%**（`pass^5`，20 题 × 5 次） |
-| ② | 书里写的每条防线，是否真有代码和对抗测试兜底 | `npm test` · `npm run test:conformance` | **83 项**测试全绿；Fail-Closed 合规评分卡 **12/12 PASS**（`INV-01`..`INV-12`） |
+| ② | 书里写的每条防线，是否真有代码和对抗测试兜底 | `npm test` · `npm run test:conformance` | **85 项**测试全绿；Fail-Closed 合规评分卡 **12/12 PASS**（`INV-01`..`INV-12`） |
 | ③ | 不装任何东西，能不能直接摸到关键机制 | 打开 **[/labs/](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**（[EN](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)） | 零后端浏览器实验：KV Cache 成本曲线、ACL 前置 / 后置过滤对比、`pass@k` vs `pass^k` 与轨迹回放 |
 
 ```bash
 git clone https://github.com/xiaoxiath/ai-agent-engineering.git
 cd ai-agent-engineering/code-examples && npm ci   # 零第三方运行时依赖，仅 typescript 与 @types/node 两个开发依赖
 npm run eval:offline       # ① 20 题 × 5 次离线 Harness 对照基准（无需 API Key）
-npm test                   # ② 83 项测试：云端生产守卫、交互竞态、UI 投影、ACL、安全加固、SSE 网关、HTTP MCP 与端到端
+npm test                   # ② 85 项测试：云端生产守卫、交互竞态、UI 投影、ACL、安全加固、SSE 网关、HTTP MCP 与端到端
 npm run test:conformance   # ② 12 项 Fail-Closed 合规不变量（INV-01..INV-12）
 npm run demo:interaction   # 第 14 章多端并发审批、浏览器接管 epoch、SecretRef 旁路与 Canvas 冲突演示
 ```
@@ -42,7 +42,7 @@ npm run demo:interaction   # 第 14 章多端并发审批、浏览器接管 epoc
 - **正文里的代码就是仓库里的代码**：30 段源码摘录由 `scripts/verify-book.mjs` 逐字节比对源文件和行号，只改代码不改书 CI 就会失败。
 - **每条事实能追到出处**：各章末引用与[附录 B](appendix/appendix-b-references.md) 的 **148 篇**一手论文、协议规范和开源源码链接一一对应并由脚本校验；434 条相对链接和 71 处行号范围逐条核验。
 - **每个数字由脚本算出**：章数、字数、SVG 数、TS 行数、测试数由 `computeBookStats()` 从仓库实时计算后写入在线站。
-- **每次提交跑全链路门禁**：CI 依次执行 `typecheck` → 83 项测试 → 12 项合规 → 20 题基准 → 全书校验（含 46 张中文 SVG + 12 张英文 SVG 的严格 XML 合法性与 ≥10px 字号检查，以及中/英文全站与离线 HTML 构建）。
+- **每次提交跑全链路门禁**：CI 依次执行 `typecheck` → 85 项测试 → 12 项合规 → 20 题基准 → 全书校验（含 46 张中文 SVG + 12 张英文 SVG 的严格 XML 合法性与 ≥10px 字号检查，以及中/英文全站与离线 HTML 构建）。
 - **推断与实测分开标注**：凡标明“工程经验”“架构推断”“教学合成场景”的段落均明示非实测内容；生态快照与多模型对抗评审记录公开收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
 
 | 在线阅读 | 浏览器互动实验（中 / 英） | 离线与国际入口 |
@@ -61,7 +61,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 - **系统化的三层工程体系**：**6 大部分 16 章 + 5 篇附录**（约 17 万汉字），覆盖单会话 Harness 与运行中双队列引导、KV Cache 与模型选型经济学（*Cost per Solved Task*）、ACI / `TaskQuotaGuard` 并发配额与 `SKILL.md`、文件优先记忆与文档级 ACL 预过滤、MicroVM 与执行域三分隔离、只读 Subagent 与 Git Worktree、事件溯源 / 跨会话幂等账本 / 写一次不可变回调、OWASP Agentic Top 10 与致命三要素阻断、原生透传模型网关（含 413 边界与中小团队自托管代理取舍）与 Agent 上云（含 K8s WarmPool 空闲节点整理器）、MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 开放协议栈，以及人机交互工程（在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型 IOM、UI 信息架构与防欺骗投影、6 类 Agent 交互方案与并发状态机）。
 - **46 张中文 + 12 张英文原生矢量 SVG 架构图**：静态存放于 `assets/diagrams/` 与 `assets/diagrams-en/`，亮/暗主题均清晰可读；在线阅读站支持点击任意架构图全屏放大，中/英文离线 PDF 均纯矢量零位图嵌入。
-- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **25,600+ 行**零第三方运行时依赖 TypeScript 参考工程、**83 项自动化测试**（含 14 项云端生产守卫与 26 项交互不变量测试）、**12 项 Fail-Closed 合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
+- **配套开源工程与模板**：[code-examples/](code-examples/README.md) 包含 **25,000+ 行**零第三方运行时依赖 TypeScript 参考工程、**85 项自动化测试**（含 14 项云端生产守卫测试与 13 项交互测试，覆盖 `H01`–`H26` 共 26 项不变量）、**12 项 Fail-Closed 合规测试套件**、**4 个独立失败案例**、**5 套离线端到端实战**（含 44 行核心入门循环与多端交互竞态/视图投影演示）、一键接入真实兼容 API 的 `demo:live`、`local-first-assistant/` 个人助理模板，以及可选的 PostgreSQL 17 持久执行建表脚本。
 
 ---
 

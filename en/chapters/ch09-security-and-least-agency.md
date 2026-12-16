@@ -83,7 +83,7 @@ export interface ApprovalGrant {
   readonly sessionId: string;
   readonly callId: string;
   readonly toolName: string;
-  readonly argsHash: string;            // sha256(toolName + canonicalJsonStringify(args))
+  readonly argsHash: string;            // fingerprintToolInvocation(toolName, args)
   readonly approvedBy: string;
   readonly allowTaintedOutbound?: boolean;
   readonly expiresAt?: number;          // expired grants are denied fail-closed
@@ -91,7 +91,7 @@ export interface ApprovalGrant {
 }
 ```
 
-`createApprovalGrant` binds a human decision to `(sessionId, callId, toolName, argsHash)` using the same canonical serializer, so changing a nested `"__proto__"` key or the last character of a 5,000-character script invalidates the grant. `expiresAt` makes approvals expire fail-closed. `expectedStateHash` combined with `getStateHash` rejects execution if the order's state or amount changed after approval.
+`createApprovalGrant` computes `argsHash` with `fingerprintToolInvocation(toolName, args)`—the SHA-256 hex digest of the canonical JSON object `{"args":<canonicalJsonStringify(args)>,"toolName":<JSON.stringify(toolName)>}` (fixed test vector: `fingerprintToolInvocation("foo", { a: 1 })` = `9bb9553540a798a9fdc11267e9c693f6bb527c71388a186cfd2d86433511a82e`)—and binds the human decision to `(sessionId, callId, toolName, argsHash)`. Changing a nested `"__proto__"` key or the last character of a 5,000-character script invalidates the grant. `expiresAt` makes approvals expire fail-closed. `expectedStateHash` combined with `getStateHash` rejects execution if the order's state or amount changed after approval.
 
 **Terminology:** a SHA-256 digest held in trusted control-plane memory gives *parameter integrity binding and single-use consumption*. It is **not** a digital signature or an HMAC. Anyone holding the plaintext arguments can recompute it. Once grants cross untrusted networks, browsers, or worker nodes, add HMAC or asymmetric signatures with managed keys.
 

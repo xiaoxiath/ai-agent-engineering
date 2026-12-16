@@ -965,10 +965,11 @@ export function computeBookStats() {
   const tsFiles = collectFilesRecursive(path.join(ROOT, "code-examples"), (p) =>
     p.endsWith(".ts")
   );
-  const tsLines = tsFiles.reduce(
-    (sum, f) => sum + readFileSync(f, "utf8").split("\n").length,
-    0
-  );
+  const tsLines = tsFiles.reduce((sum, f) => {
+    const content = readFileSync(f, "utf8");
+    if (!content) return sum;
+    return sum + content.replace(/\r?\n$/, "").split("\n").length;
+  }, 0);
   const testFiles = collectFilesRecursive(path.join(ROOT, "code-examples", "tests"), (p) =>
     p.endsWith(".test.ts")
   );

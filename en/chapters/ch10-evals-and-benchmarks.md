@@ -58,7 +58,7 @@ export function stateAssertionGrader(
 }
 ```
 
-**`INV-10`, grader parity.** The conformance suite runs a trajectory containing a forbidden call and requires `trajectoryPolicyGrader` to fail it whether it reads messages or events. Grading must never depend on which view of history you happened to pass in.
+**`INV-10`, grader parity.** The conformance suite runs trajectories containing a forbidden call—both a normal `finishReason: "tool_calls"` turn and a truncated `finishReason: "length"` turn (where zero tools execute)—and requires `trajectoryPolicyGrader` to fail both identically whether it reads `result.messages` or `events`. Because `runAgentLoop` emits `tool_call_requested` before abort, truncation, and abnormal-finish guards, grading never depends on which view of history you happened to pass in.
 
 **Failure boundary:** the trajectory grader covers tool names and step counts only. Argument-level violations, such as editing the test directory or reading secret environment variables, need custom graders over `ev.toolCall.arguments` in uncompacted events plus a workspace diff.
 
@@ -107,7 +107,7 @@ Computing binomials directly overflows to `Infinity / Infinity = NaN` at sizes l
 
 `npm run eval:offline` runs [benchmark-suite.ts](../../code-examples/src/eval/benchmark-suite.ts): **20 hand-written tasks across four domains** (coding, ACL retrieval, enterprise HITL, long-context compaction and steering), **5 trials each, 100 runs per harness**. `NaiveLoop`, a bare prompt-and-tool loop with no ACL pre-filter, truncated-tool guard, taint enforcement, approval binding, or structured handoff, passes **20/100** (overall `pass^5` = 20%: coding 40%, ACL 20%, HITL 20%, long context 0%). `GuardedHarness` passes **100/100**.
 
-Read the scope honestly. **Both harnesses receive identical inputs per task.** The model responses are the same scripted fixtures. But the baseline deliberately omits selected controls, several cases repeat the same failure pattern, and compaction cases call no model. These numbers describe the **deterministic regression fixtures**. They are not live-model accuracy or production failure rates. To probe a real model, `OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.50` runs the live path against any OpenAI-compatible endpoint.
+Read the scope honestly. **Both harnesses receive identical inputs per task.** The model responses are the same scripted fixtures. But the baseline deliberately omits selected controls, several cases repeat the same failure pattern, and compaction cases call no model. These numbers describe the **deterministic regression fixtures**. They are not live-model accuracy or production failure rates. To probe a real model, `OPENAI_API_KEY="sk-..." npm run eval:live -- --trials 3 --max-budget 1.50` runs the live path against any OpenAI-compatible endpoint (set `OPENAI_INPUT_USD_PER_M`, `OPENAI_OUTPUT_USD_PER_M`, and `OPENAI_CACHE_READ_MULT` when using a custom model so cost accounting and budget enforcement use your model's actual rates instead of the `gpt-4o-mini` reference defaults).
 
 ## 10.4 Public Benchmarks and Saturation
 

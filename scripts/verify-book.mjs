@@ -381,8 +381,6 @@ for (const mdPath of enDocPaths) {
     if (/^(https?:\/\/|mailto:|#)/.test(rawHref)) continue;
     const filePart = rawHref.split("#")[0];
     if (!filePart) continue;
-    // Allow online-site relative lab links like ../labs/#acl from en/chapters/*.md
-    if (rawHref.startsWith("../labs/")) continue;
     enLinksChecked++;
     const resolved = path.resolve(path.dirname(mdPath), filePart);
     if (!existsSync(resolved)) {
@@ -425,7 +423,7 @@ console.log(
     `  - Inline line anchors: ${lineRefsChecked} checked (0 out-of-bounds)`,
     `  - Bespoke SVG diagrams: ${svgFiles.length}/46 zh (min ${svgMinFontObserved}px) + ${enSvgFiles.length}/12 en (min ${enSvgMinFont}px) valid strict XML`,
     `  - Chapter -> Appendix B reference parity: ${chapterRefsChecked} URLs matched 1:1 (${appBNums.length} sequential entries)`,
-    `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} zh + ${enSearchChunkCount} en searchable subsections`,
+    `  - Rendered prose emphasis & search index: 0 stray '**', ${allSearchChunks.length} zh + ${enSearchChunkCount} en doc subsections (+ 3 labs in site index)`,
     `  - Live book metrics synced: ${stats.chapterCount} chapters (${stats.hanziWanLabel} zh / ${enStats.enWordsLabel} en), ${stats.testCount} tests, ${stats.tsLines} TS LOC, ${stats.refCount} refs`,
   ].join("\n")
 );

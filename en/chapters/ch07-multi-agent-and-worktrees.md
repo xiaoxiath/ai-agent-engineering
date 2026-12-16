@@ -1,6 +1,6 @@
 # Chapter 7: Multi-Agent Orchestration, Subagents, and Git Worktrees
 
-Illustrative scenario. Three workers implement an order export. The server worker renames `createdAt` to `created_at`. The client worker keeps reading the original field. The test worker replaces a partially edited route and loses an authorization check. Putting each worker on a separate branch would have saved the route edit. The field mismatch could still have merged cleanly.
+Three workers implement an order export. The server worker renames `createdAt` to `created_at`. The client worker keeps reading the original field. The test worker replaces a partially edited route and loses an authorization check. Putting each worker on a separate branch would have saved the route edit. The field mismatch could still have merged cleanly. *(Illustrative scenario.)*
 
 There are two failures here. Concurrent writers can overwrite each other's files. Independent decision makers can also invent incompatible contracts. Separate working directories solve the first problem. Assign one owner to the shared contract before work begins to solve the second.
 
@@ -47,7 +47,7 @@ Follow a brief through `runReadOnlySubagents`.
 5. The dispatcher bounds the summary with `truncateToolOutput`, using a default limit of 4,000 characters. A report includes usage and stop reason. Check both before interpreting a short answer as a complete investigation.
 6. If `parentTainted` is set, the initial task inherits `untrusted_external`. A completed report carries that provenance if the parent was tainted or the child saw untrusted messages. Summarizing external content must never upgrade its authority.
 
-Engineering experience. Start with one level of delegation and three to six concurrent workers. These are operating limits for a coordinator to enforce. The sample pool bounds concurrency within one dispatch. For hundreds of items, use a batch job with explicit progress and retry rules. A lower-cost model may handle retrieval while a stronger model resolves conflicting evidence. Measure the total cost of an accepted result, including verification.
+> **Engineering note:** Start with one level of delegation and three to six concurrent workers. These are operating limits for a coordinator to enforce. The sample pool bounds concurrency within one dispatch. For hundreds of items, use a batch job with explicit progress and retry rules. A lower-cost model may handle retrieval while a stronger model resolves conflicting evidence. Measure the total cost of an accepted result, including verification.
 
 ## 7.3 Give each writer a fixed base
 
@@ -71,7 +71,7 @@ if (!untrackedRaw) return trackedDiff;
 
 The first command compares the current tracked contents to the original commit. It captures the net effect of committed, staged, and unstaged edits even after the worker moves its own `HEAD`. The second lists nonignored untracked paths. The rest of `diff(handle)` adds a `+++ untracked:` line for each. Those lines contain filenames only. Read the files and include their contents in the reviewed candidate before testing, archiving, or merging it.
 
-Scope boundary. Worktrees isolate concurrent edits. The common repository still holds configuration, hooks, refs, and objects. Protect that metadata and run untrusted builds inside a [sandbox](./ch06-sandbox-and-isolation.md), or use isolated clones within the execution boundary. Sharing a database, port, or writable dependency cache can also reintroduce interference outside the checkout.
+> **Scope boundary:** Worktrees isolate concurrent edits. The common repository still holds configuration, hooks, refs, and objects. Protect that metadata and run untrusted builds inside a [sandbox](./ch06-sandbox-and-isolation.md), or use isolated clones within the execution boundary. Sharing a database, port, or writable dependency cache can also reintroduce interference outside the checkout.
 
 ### Finish the lifecycle
 
@@ -111,6 +111,11 @@ These trade-offs describe the edition's framework snapshot. Choose by the state 
 | Google ADK | Code-first coordination and A2A integration | Integration overhead for small local jobs |
 | Pydantic AI | Typed Python contracts and dependency injection | Graph persistence may need separate components |
 
-Field note. Independent read-only reviews by different model families found edge cases that repeated self-review missed. Several personas on one model often shared a blind spot. In another project, three writers independently chose different field names and error codes. Integration took longer than sequential implementation. Freeze shared types, package manifests, and migrations under one owner. Give writers explicit file ownership and a common exclusion list. Run a single acceptance suite against the integrated result.
+> **Field note (Keith):** Independent read-only reviews by different model families found edge cases that repeated self-review missed. Several personas on one model often shared a blind spot. In another project, three writers independently chose different field names and error codes. Integration took longer than sequential implementation. Freeze shared types, package manifests, and migrations under one owner. Give writers explicit file ownership and a common exclusion list. Run a single acceptance suite against the integrated result.
 
-Exercise the [runtime tests](../../code-examples/tests/sandbox-multiagent-runtime.test.ts) with a cancelled dispatch, a failing sibling, and a committed patch plus an untracked test. Then ask what survives if the coordinator disappears between review and integration. That is the recovery problem in [Chapter 8](./ch08-control-plane-and-durability.md).
+---
+
+## Verify Locally & References
+
+- Exercise read-only subagent concurrency, fault isolation, and real `git worktree` diffs in [`sandbox-multiagent-runtime.test.ts`](../../code-examples/tests/sandbox-multiagent-runtime.test.ts): `cd code-examples && npm ci && npm test`
+- Continue to [Chapter 8: Control Plane, Event Sourcing, and Durable Execution](./ch08-control-plane-and-durability.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

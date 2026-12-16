@@ -27,7 +27,7 @@ The model is the probabilistic core, the harness the deterministic single-sessio
 1. **Heavy outside, light inside.** Frontier models need fewer step-by-step SOPs and rigid state machines every year. The crutches that once helped weak models walk now cage strong ones. Production still cannot be bare: people need clear diff review, Git worktree isolation, zero-trust approvals, and a cross-device control plane. Put complexity in the human interaction layer and keep the model kernel simple ([Chapter 1](./chapters/ch01-model-plus-harness.md), [Chapter 14](./chapters/ch14-agent-interaction-engineering.md)).
 2. **Respect the Six-Level Evidence Ladder.** `Edited locally ≠ committed ≠ CI green ≠ build succeeded ≠ preview loads ≠ works for real users on real devices.` A warning that doesn't block is not a gate, and averages hide the P80/P95 tail. Every chapter replaces "the model says it's fixed" with verification of the final state.
 3. **Onboard an agent like a new colleague, not a wishing well.** What raises the ceiling is not a clever orchestration framework. It is clear rules, calibration against real history, and an explicit presence × risk boundary for authority ([Chapter 9](./chapters/ch09-security-and-least-agency.md), [Chapter 10](./chapters/ch10-evals-and-benchmarks.md)).
-4. **Use heterogeneous adversarial review, not one model.** Self-review tends to agree with what came before. Every chapter and every line of companion code went through blind, read-only reviews by different model families, each citing an exact `file:line` with a reproducible counterexample; confirmed edge cases became regression tests.
+4. **Use heterogeneous adversarial review, not one model.** Self-review tends to agree with what came before. Core architecture chapters, security/runtime/interaction modules, and the full English edition went through blind, read-only reviews by different model families, each citing an exact `file:line` with a reproducible counterexample; confirmed edge cases became regression tests (process recorded in [Appendix E](../appendix/appendix-e-snapshots-and-triad.md)).
 
 ## What This English Concise Edition Covers
 
@@ -35,7 +35,7 @@ This edition covers all **16 chapters** concisely, written natively in English. 
 
 Every chapter is tied to the **MIT-licensed, zero-dependency TypeScript reference harness** in [`code-examples/`](../code-examples/src/core/agent-loop.ts):
 
-- **83 offline tests** against real local filesystems, HTTP servers, Git worktrees, and subprocesses (`npm test`).
+- **85 offline tests** against real local filesystems, HTTP servers, Git worktrees, and subprocesses (`npm test`).
 - **12 fail-closed conformance invariants**, `INV-01` through `INV-12` (`npm run test:conformance`), covering truncated-finish tool guards, orphan-free pairing, prefix stability, ACL retrieval, budget ledgers, lethal-trifecta egress, single-use approvals, MCP pinning, durability, grader parity, gateway failover, and protocol framing.
 - **A 20-task offline benchmark** (`npm run eval:offline`) that compares a bare `NaiveLoop` with the `GuardedHarness` on identical inputs per task across four domains. It is a deterministic regression fixture, not a measure of live-model accuracy. Use `npm run eval:live` for that.
 - **English browser labs** at `/en/labs/` for exploring cache economics, ACL pre-filtering, and `pass@k` vs. `pass^k` interactively.

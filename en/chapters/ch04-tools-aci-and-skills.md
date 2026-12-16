@@ -1,6 +1,6 @@
 # Chapter 4: Tools, ACI, Code Mode, and Agent Skills
 
-A SaaS engineering team once spent a weekend wiring an internal operations agent by auto-generating 180 function-calling schemas straight from their OpenAPI spec. On Monday morning, the system collapsed under three simultaneous failures: the static tool list consumed a massive share of the context window before the user typed a word, the model repeatedly guessed wrong among overlapping endpoints (`get_user`, `fetch_user_profile`, `list_account_members`), and a single bad relative path returned a bare `500 Internal Server Error` that trapped the loop in blind retries.
+A SaaS engineering team once spent a weekend wiring an internal operations agent by auto-generating 180 function-calling schemas straight from their OpenAPI spec. On Monday morning, the system collapsed under three simultaneous failures: the static tool list consumed a massive share of the context window before the user typed a word, the model repeatedly guessed wrong among overlapping endpoints (`get_user`, `fetch_user_profile`, `list_account_members`), and a single bad relative path returned a bare `500 Internal Server Error` that trapped the loop in blind retries. *(Illustrative scenario.)*
 
 The model was not the culprit. The team handed an API designed for deterministic callers directly to a probabilistic reasoning engine. **Tools are not thin JSON wrappers around REST endpoints; they are an Agent-Computer Interface (ACI).** At scale, production harnesses combine four practices: narrow Poka-Yoke tool contracts, deferred discovery, programmatic tool calling (Code Mode / PTC), and progressive disclosure through `SKILL.md` and `AGENTS.md`.
 
@@ -26,8 +26,8 @@ In the companion harness, [`workspace-tools.ts`](../../code-examples/src/tools/w
 - **Path confinement with dangling-symlink blocking (`resolveSafeWorkspacePath`)**: Resolves `fs.realpath` on the workspace root, blocks lexical `../` traversal, resolves `realpath` on existing targets, and—when a write target does not exist yet (`ENOENT`)—runs `lstat` to reject dangling symlinks before verifying the parent directory's `realpath`. **Explicit security boundary:** user-space `realpath`/`lstat` checks do not eliminate OS-level TOCTOU directory-swap races against concurrent untrusted writers. Untrusted code execution or multi-tenant workloads require mount namespaces, containers, or MicroVMs ([Chapter 6](./ch06-sandbox-and-isolation.md)).
 - **Bounded coordinate slicing (`read_file`)**: Caps each read to 200 lines by default, prefixes output with `lines start-end of total`, returns explicit `[READ_OUT_OF_RANGE]` or `[INVALID_RANGE]` errors instead of silent empty strings, and applies `truncateToolOutput(..., 8000)`.
 - **Fail-closed unique replacement (`edit_file`)**: Rejects empty `oldText` (preventing `indexOf("") === 0` header corruption), fails cleanly on zero matches or ambiguous multiple matches without touching disk, and directs the caller back to `read_file`.
-- **ReDoS-free linear search (`grep_files`)**: Uses literal substring matching (`line.includes(pattern)`) rather than exposing synchronous JavaScript `RegExp` on the Node.js event loop, skips symlinks and `.git`/`node_modules`/`dist`, ignores files above 256 KB, honors `AbortSignal`, and caps hits at 30 lines.
-- **Unified argument validation and head+tail truncation (`registry.ts`)**: `validateToolArgs` rejects unknown keys (catching typos instead of silently ignoring them), rejects `NaN`/`Infinity`, and ensures object parameters are plain non-array objects. `truncateToolOutput` accounts for the truncation banner inside `maxChars` and keeps 70% head + 30% tail when budget allows (because stack traces and test summaries sit at the end). Both direct calls in [`agent-loop.ts`](../../code-examples/src/core/agent-loop.ts) and deferred calls share the same validation and truncation floor.
+- **ReDoS-free linear search (`grep_files`)**: Uses literal substring matching (`line.includes(pattern)`) rather than exposing synchronous JavaScript `RegExp` on the Node.js event loop, skips symlinks and `.git`/`node_modules`/`dist`, ignores files above 256,000 bytes, honors `AbortSignal`, and caps hits at 30 lines.
+- **Unified argument validation and head+tail truncation (`registry.ts`)**: `validateToolArgs` rejects unknown keys (catching typos instead of silently ignoring them), rejects `NaN`/`Infinity`, and requires `object` parameters to be non-null, non-array objects (`typeof val === "object" && val !== null && !Array.isArray(val)`). `truncateToolOutput` accounts for the truncation banner inside `maxChars` and keeps 70% head + 30% tail when budget allows (because stack traces and test summaries sit at the end). Direct calls in [`agent-loop.ts`](../../code-examples/src/core/agent-loop.ts) default to `8,000` characters, while deferred `tool_invoke` calls default to `6,000` characters (`DeferredMetaToolOptions.maxOutputChars`).
 
 ```ts
 // Core contract from code-examples/src/tools/workspace-tools.ts
@@ -56,12 +56,12 @@ While unique substring matching establishes a safe baseline, production coding a
 
 When exposing existing internal systems to an agent, avoid building a sprawling platform before validating a single loop. Answer five questions first: what capability is needed, who owns it, how the agent consumes it (thin CLI, MCP, or narrow API), what implicit context (tenant, auth, working directory) must be bound, and what the smallest safe change is.
 
-For destructive local hygiene tasks (such as reclaiming disk space across old repositories and caches), safety belongs in the tool contract rather than in prompt admonitions. A four-gate pipeline prevents accidental deletion:
-
-1. **Read-only physical block audit first** (for example, macOS APFS copy-on-write can make a 60 GB logical build tree yield only 6.4 GB of actual freed blocks).
-2. **Git dirty-state triage**: automatically protect repositories with uncommitted edits while queuing clean directories for review.
-3. **Static reference scanning**: mark logs, caches, or assets referenced by scripts and configs as `protected`.
-4. **Never expose `rm` directly**: stage approved targets into an isolated `_to-clean/` directory via atomic `rename` (`link` + `unlink` in [`local-hygiene-mcp-demo.ts`](../../code-examples/src/examples/local-hygiene-mcp-demo.ts), runnable via `npm run demo:mcp-lab`) for human confirmation before permanent deletion.
+> **Field note (Keith): reversible cleanup gates.** For destructive local hygiene tasks (such as reclaiming disk space across old repositories and caches), safety belongs in the tool contract rather than in prompt admonitions. A four-gate pipeline prevents accidental deletion:
+>
+> 1. **Read-only physical block audit first** (in my own macOS APFS measurement, copy-on-write cloning made a 60 GB logical build tree yield only 6.4 GB of actual freed physical blocks).
+> 2. **Git dirty-state triage**: automatically protect repositories with uncommitted edits while queuing clean directories for review.
+> 3. **Static reference scanning**: mark logs, caches, or assets referenced by scripts and configs as `protected`.
+> 4. **Never expose `rm` directly**: stage approved targets into an isolated `_to-clean/` directory via atomic `rename` (`link` + `unlink` in [`local-hygiene-mcp-demo.ts`](../../code-examples/src/examples/local-hygiene-mcp-demo.ts), runnable via `npm run demo:mcp-lab`) for human confirmation before permanent deletion.
 
 ---
 
@@ -77,7 +77,7 @@ Keep only high-frequency core tools plus a minimal meta-tool pair (`tool_search`
 
 In [`registry.ts`](../../code-examples/src/tools/registry.ts), `getActiveTools()` sorts non-deferred tools by locale-independent UTF-16 code-point order (`compareCodePoint`) to guarantee prefix stability.
 
-**Critical P0 security hazard:** to the outer loop, every deferred invocation looks like `tool_invoke` (`sideEffect: "write_local"`). Without inner unpacking authorization, a model could invoke an irreversible billing or egress tool through `tool_invoke` and bypass `preToolUse` approval or Lethal Trifecta checks. `DeferredMetaToolOptions` therefore makes `authorizeTarget` mandatory at compile time and fail-closed at runtime:
+**Security hazard:** to the outer loop, every deferred invocation looks like `tool_invoke` (`sideEffect: "write_local"`). Without inner unpacking authorization, a model could invoke an irreversible billing or egress tool through `tool_invoke` and bypass `preToolUse` approval or Lethal Trifecta checks. `DeferredMetaToolOptions` therefore makes `authorizeTarget` mandatory at compile time and fail-closed at runtime:
 
 ```ts
 // Fail-closed inner authorization inside tool_invoke (code-examples/src/tools/registry.ts)

@@ -23,11 +23,17 @@ import { composeHooks } from "../core/hooks.js";
 import { OpenAICompatibleProvider } from "../core/mock-provider.js";
 import type { AgentRunResult, RegisteredTool } from "../core/types.js";
 import {
+  DEFAULT_REFERENCE_PRICING,
+  parseStrictNonNegNumber,
+  parseStrictPositiveNumber,
+  resolvePricingFromEnv,
   SessionCostTracker,
   type CostSummary,
   type ModelPricingPerMillion,
 } from "../observability/cost-tracker.js";
 import { createPolicyHook } from "../security/policy-engine.js";
+
+export { parseStrictNonNegNumber, parseStrictPositiveNumber };
 
 export interface LiveDemoOptions {
   readonly apiKey: string;
@@ -48,36 +54,6 @@ export interface LiveDemoReport {
   readonly result: AgentRunResult;
   readonly cost: CostSummary;
   readonly toolCallsObserved: readonly string[];
-}
-
-const DEFAULT_REFERENCE_PRICING: ModelPricingPerMillion = {
-  inputUsd: 0.15,
-  outputUsd: 0.6,
-  cacheReadMultiplier: 0.5,
-};
-
-export function parseStrictPositiveNumber(raw: string, label: string): number {
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    throw new RangeError(`Invalid ${label} "${raw}": expected a finite positive decimal number (e.g., 0.25)`);
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`Invalid ${label} "${raw}": must be > 0`);
-  }
-  return value;
-}
-
-export function parseStrictNonNegNumber(raw: string, label: string): number {
-  const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    throw new RangeError(`Invalid ${label} "${raw}": expected a finite non-negative decimal number`);
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0) {
-    throw new RangeError(`Invalid ${label} "${raw}": must be >= 0`);
-  }
-  return value;
 }
 
 function defaultRepoRoot(): string {
@@ -243,28 +219,6 @@ export async function runLiveAgentDemo(options: LiveDemoOptions): Promise<LiveDe
   }
 }
 
-function resolveCliPricing(env: NodeJS.ProcessEnv): {
-  readonly pricing: ModelPricingPerMillion;
-  readonly customPricingSet: boolean;
-} {
-  const hasInput = env.OPENAI_INPUT_USD_PER_M !== undefined && env.OPENAI_INPUT_USD_PER_M.trim() !== "";
-  const hasOutput = env.OPENAI_OUTPUT_USD_PER_M !== undefined && env.OPENAI_OUTPUT_USD_PER_M.trim() !== "";
-  const hasCache = env.OPENAI_CACHE_READ_MULT !== undefined && env.OPENAI_CACHE_READ_MULT.trim() !== "";
-  const inputUsd = hasInput
-    ? parseStrictNonNegNumber(env.OPENAI_INPUT_USD_PER_M!, "OPENAI_INPUT_USD_PER_M")
-    : DEFAULT_REFERENCE_PRICING.inputUsd;
-  const outputUsd = hasOutput
-    ? parseStrictNonNegNumber(env.OPENAI_OUTPUT_USD_PER_M!, "OPENAI_OUTPUT_USD_PER_M")
-    : DEFAULT_REFERENCE_PRICING.outputUsd;
-  const cacheReadMultiplier = hasCache
-    ? parseStrictNonNegNumber(env.OPENAI_CACHE_READ_MULT!, "OPENAI_CACHE_READ_MULT")
-    : (DEFAULT_REFERENCE_PRICING.cacheReadMultiplier ?? 0.5);
-  return {
-    pricing: { inputUsd, outputUsd, cacheReadMultiplier },
-    customPricingSet: hasInput || hasOutput || hasCache,
-  };
-}
-
 const isDirectEntry =
   process.argv[1] !== undefined &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
@@ -279,7 +233,7 @@ if (isDirectEntry) {
         process.env.MAX_BUDGET_USD !== undefined && process.env.MAX_BUDGET_USD.trim() !== ""
           ? parseStrictPositiveNumber(process.env.MAX_BUDGET_USD, "MAX_BUDGET_USD")
           : 0.25;
-      const resolved = resolveCliPricing(process.env);
+      const resolved = resolvePricingFromEnv(process.env);
       cliCustomPricingSet = resolved.customPricingSet;
       return runLiveAgentDemo({
         apiKey,

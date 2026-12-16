@@ -1,6 +1,6 @@
 # Chapter 11: Observability, Integer Billing, and Agent Economics
 
-At 9:00 AM on Monday, every traditional microservice dashboard is green: HTTP 200 rate is 99.9%, P99 latency sits comfortably inside SLO. At 10:00 AM, finance drops a cloud invoice in chat—the code-review agent shipped Friday burned an entire month's token budget over the weekend while approving a dozen PRs with missed null-pointer bugs.
+At 9:00 AM on Monday, every traditional microservice dashboard is green: HTTP 200 rate is 99.9%, P99 latency sits comfortably inside SLO. At 10:00 AM, finance drops a cloud invoice in chat—the code-review agent shipped Friday burned an entire month's token budget over the weekend while approving a dozen PRs with missed null-pointer bugs. *(Illustrative scenario.)*
 
 Traditional APM assumes "200 OK + fast latency = healthy." Production agents violate that assumption completely: an agent can return HTTP 200 while spinning through 15 wasted tool retries and invalidating its KV Cache on every turn because someone put a per-second timestamp in the system prompt. Operating agents in production requires fusing two disciplines: **vendor-neutral observability under OpenTelemetry GenAI Semantic Conventions**, and **deterministic agent economics anchored on KV Cache hit rate, Cost per Solved Task, and fail-closed budget guards**.
 
@@ -22,9 +22,9 @@ Keeping the core loop thin and emitting append-only facts onto a unidirectional 
 
 Avoid locking instrumentation to proprietary tracing SDKs. OpenTelemetry GenAI Semantic Conventions (`semantic-conventions-genai`) map every agent run into a three-level, **low-cardinality** trace tree ingestible by any OTLP backend (Jaeger, Langfuse, Arize Phoenix, Datadog):
 
-1. **Root session span (`invoke_agent`, `gen_ai.operation.name = "invoke_agent"`)**: Keeps span names low-cardinality while pushing `sessionId` into `agent.session.id`. Emits `gen_ai.agent.invocation.root = true` **only on root invocations** (never `false` on nested subagents; development-stability attribute added Dec 2026) so multi-agent rollups never double-count top-level success rates.
-2. **Model inference span (`chat <model>`, `gen_ai.operation.name = "chat"`)**: Records `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, and `gen_ai.response.finish_reasons` (strictly `string[]`). On upstream failures (`model_call_failed`), captures `http.response.status_code`, `error.type`, and `agent.channel` to isolate single-channel `429` or `5xx` outages.
-3. **Tool execution span (`execute_tool <name>`, `gen_ai.operation.name = "execute_tool"`)**: Records `gen_ai.tool.name`, `gen_ai.tool.call.id`, and harness extensions (`agent.tool.duration_ms`, `agent.step`, `agent.stop_reason`) strictly under `agent.*` rather than polluting reserved `gen_ai.*` keys.
+1. **Root session span (`invoke_agent`, `gen_ai.operation.name = "invoke_agent"`)**: Keeps span names low-cardinality while pushing `sessionId` into `agent.session.id` and recording terminal `agent.stop_reason` on completion. Emits `gen_ai.agent.invocation.root = true` **only on root invocations** (never `false` on nested subagents; development-stability attribute added Dec 2026) so multi-agent rollups never double-count top-level success rates.
+2. **Model inference span (`chat <model>`, `gen_ai.operation.name = "chat"`)**: Records `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `gen_ai.response.finish_reasons` (strictly `string[]`), and the harness turn index `agent.step`. On upstream failures (`model_call_failed`), captures `http.response.status_code`, `error.type`, and `agent.channel` to isolate single-channel `429` or `5xx` outages.
+3. **Tool execution span (`execute_tool <name>`, `gen_ai.operation.name = "execute_tool"`)**: Records `gen_ai.tool.name`, `gen_ai.tool.call.id`, and the harness extension `agent.tool.duration_ms` strictly under `agent.*` rather than polluting reserved `gen_ai.*` keys.
 
 Key aggregate histograms pair with traces: `gen_ai.client.token.usage` (token distribution drift) and `gen_ai.client.operation.duration` (full-turn latency—track streaming TTFT separately via `gen_ai.server.time_to_first_token`).
 
@@ -42,7 +42,7 @@ Because LLM inference APIs are stateless, every turn re-sends the system prompt,
 
 $$\text{TotalInput}(T) = \sum_{t=1}^{T} \bigl(S + (t - 1)\Delta\bigr) = T \cdot S + \frac{T(T - 1)}{2}\Delta = O(T^2)$$
 
-Plug in $S = 10{,}000$ and $\Delta = 2{,}000$: 10 turns consume **190,000** input tokens, while 50 turns consume **2,950,000**—**5× the steps produces 15.5× the input volume**. Multi-agent fan-out amplifies this further: Anthropic reported its multi-agent research system consumed roughly **15×** the tokens of standard single-turn chat.
+Plug in $S = 10{,}000$ and $\Delta = 2{,}000$: 10 turns consume **190,000** input tokens, while 50 turns consume **2,950,000**—**5× the steps produces 15.5× the input volume**. Multi-agent fan-out amplifies this further: Anthropic reported its multi-agent research system consumed roughly **15×** the tokens of an ordinary chat interaction.
 
 ### KV Cache Hit Rate: Primary Cost Lever
 
@@ -112,7 +112,7 @@ When agents call image, video, audio, or embedding SDKs directly inside tools, t
 
 Monitor five signals beyond HTTP 200: **non-normal stop rate** (`doom_loop` / `max_steps` / `budget_exceeded`), **KV Cache hit ratio** (split first-turn cold write vs subsequent reads, tracking P75/P80/P95 instead of flat averages), **effective cost per solved task** (tokens + idle VM seconds), **model vs tool duration ratio**, and **policy-block spikes**.
 
-**Operational triage order:** When failure rates or costs spike, **check queues, single-channel `429` rate limits, and routing fallbacks first—touch the global system prompt last.** Replace 5-minute idle polling heartbeats with deterministic zero-token pre-filters and event-driven fresh sessions that stay silent when healthy.
+> **Field note (Keith): triage queues and 429s before touching the prompt.** When failure rates or costs spike, **check queues, single-channel `429` rate limits, and routing fallbacks first—touch the global system prompt last.** Replace 5-minute idle polling heartbeats (8,640 idle calls a month) with deterministic zero-token pre-filters and event-driven fresh sessions that stay silent when healthy.
 
 Four anonymized cloud incident patterns worth encoding straight into CI regression tests:
 
@@ -127,7 +127,7 @@ Four anonymized cloud incident patterns worth encoding straight into CI regressi
 
 ## Verify Locally & References
 
-- Experiment with $O(T^2)$ vs Prefix Caching and 3-profile Cost per Solved Task live: [Cache Costs & Model Selection Lab (`/en/labs/#cost`)](../labs/#cost)
+- Experiment with $O(T^2)$ vs Prefix Caching and 3-profile Cost per Solved Task live: [Cache Costs & Model Selection Lab (`/en/labs/#cost`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/#cost)
 - Inspect the TTL underbilling repro: [`code-examples/cases/cache-ttl-underbilling/README.md`](../../code-examples/cases/cache-ttl-underbilling/README.md)
 - Run conformance check `INV-05`: `cd code-examples && npm ci && npm run test:conformance`
 - Continue to [Chapter 12: Native Passthrough Gateways and Cloud Agent Operations](./ch12-production-platform.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

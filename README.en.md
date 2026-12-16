@@ -9,9 +9,9 @@
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 [![Book License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 
-A zero-dependency TypeScript reference harness and open-source production engineering monograph (**full 16-chapter English concise edition + 2 appendices, ~36k words, 12 bespoke English vector SVGs, and free pure-vector PDF**) for testing tool execution, document permissions, human approvals, cloud guards, and crash recovery.
+A zero-dependency TypeScript reference harness and open-source production engineering monograph (**full 16-chapter English concise edition + 2 appendices, ~37k words, 12 bespoke English vector SVGs, and free pure-vector PDF**) for testing tool execution, document permissions, human approvals, cloud guards, and crash recovery.
 
-**`GuardedHarness 100%` vs. `NaiveLoop 20%`** on the included deterministic offline regression suite · **83 passing tests** · **12-invariant fail-closed conformance suite** · **Zero third-party runtime dependencies**
+**`GuardedHarness 100%` vs. `NaiveLoop 20%`** on the included deterministic offline regression suite · **85 passing tests** · **12-invariant fail-closed conformance suite** · **Zero third-party runtime dependencies**
 
 ## Verify in ~30 Seconds (Node.js `>= 22`, No API Key Required)
 
@@ -21,7 +21,7 @@ cd ai-agent-engineering/code-examples
 npm ci
 npm run eval:offline      # GuardedHarness 100/100 vs NaiveLoop 20/100
 npm run test:conformance  # 12/12 Fail-Closed Harness Conformance Scorecard
-npm test                  # 83 tests: cloud guards, interaction races, UI projection, HTTP MCP, gateway & e2e
+npm test                  # 85 tests: cloud guards, interaction races, UI projection, HTTP MCP, gateway & e2e
 ```
 
 ### Offline Harness Comparison (`npm run eval:offline`)
@@ -37,11 +37,11 @@ npm test                  # 83 tests: cloud guards, interaction races, UI projec
 
 ## Five Concrete Engineering Checks You Can Inspect Right Now
 
-1. **Truncated write & orphan-ID guards (`INV-01`, `INV-02`)**: Syntactically valid `edit_file` tool calls returned under `finishReason: "length"` execute **zero** tools and still append a paired error tool result ([`harness-conformance.ts`](code-examples/src/conformance/harness-conformance.ts)).
+1. **Truncated write & orphan-ID guards (`INV-01`, `INV-02`)**: Syntactically valid `delete_file` tool calls returned under `finishReason: "length"` execute **zero** tools and still append a paired error tool result ([`harness-conformance.ts`](code-examples/src/conformance/harness-conformance.ts)).
 2. **ACL pre-filter BM25 IDF isolation (`INV-04`)**: Compares an authorized document's BM25 score with and without restricted documents present in the corpus ([`hybrid-search.ts`](code-examples/src/memory/hybrid-search.ts)) — or toggle pre-filter vs post-filter live in the [English Browser Lab (`/en/labs/#acl`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/#acl).
 3. **20 concurrent callers racing for 1 quota slot (`TaskQuotaGuard`)**: Synchronous reservation before the first `await` yields 1 provider call and 19 non-retryable soft rejections on a shared in-process guard, keeping uncertain outcomes reserved pending reconciliation ([`task-quota-guard.ts`](code-examples/src/tools/task-quota-guard.ts), [`cloud-production-guards.test.ts`](code-examples/tests/cloud-production-guards.test.ts)).
-4. **Byte-exact HTTP gateway boundary (`BoundedRequestBody`)**: Local HTTP server tests verify 256-byte acceptance vs 257-byte local `413` (zero upstream calls), chunked upload termination, and zero backup failover on upstream `413` ([`bounded-request-body.ts`](code-examples/src/gateway/bounded-request-body.ts)).
-5. **Write-once immutable callbacks (`ImmutableCallbackFreeze`)**: Defensive input snapshotting before `await` plus a strict RFC 8259 JSON profile (fatal UTF-8, duplicate-key rejection, safe integer bounds) ensures concurrent writers converge on one persisted object and identical SHA-256 digests ([`immutable-callback.ts`](code-examples/src/runtime/immutable-callback.ts)).
+4. **Byte-exact HTTP gateway boundary (`readBoundedRequestBody`)**: Local HTTP server tests verify 256-byte acceptance vs 257-byte local `413` (zero upstream calls), chunked upload termination, and zero backup failover on upstream `413` ([`bounded-request-body.ts`](code-examples/src/gateway/bounded-request-body.ts)).
+5. **Write-once immutable callbacks (`freezeCallback`)**: Defensive input snapshotting before `await` plus a strict RFC 8259 JSON profile (fatal UTF-8, duplicate-key rejection, safe integer bounds) ensures concurrent writers converge on one persisted object and identical SHA-256 digests ([`immutable-callback.ts`](code-examples/src/runtime/immutable-callback.ts)).
 
 Every core failure mode also has a standalone runnable repro under [`code-examples/cases/`](code-examples/cases/README.md):
 - `acl-double-filter` — ACL post-filtering top-5 starvation & BM25 corpus distortion
@@ -55,7 +55,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 ![Three-Layer Production Agent Architecture](assets/diagrams-en/en-ch01-three-layer-architecture.svg)
 
-The **English Concise Edition (`v2.3.0`)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~36k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`), subsection-level full-text search, and a **free pure-vector English PDF** (`ai-agent-engineering-v2-en.pdf`). The complete Chinese monograph (**~170k characters, 46 vector SVGs, 148 primary-source references**) remains the archival reference edition in parallel.
+The **English Concise Edition (`v2.3.0`)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~37k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`), subsection-level full-text search, and a **free pure-vector English PDF** (`ai-agent-engineering-v2-en.pdf`). The complete Chinese monograph (**~170k characters, 46 vector SVGs, 148 primary-source references**) remains the archival reference edition in parallel.
 
 ### Read Online, Offline PDF, or Directly in GitHub
 
@@ -76,7 +76,7 @@ Start with the [Preface](en/preface.md), or jump directly to any part:
 | **Part 4: Security & Least Agency** | [Ch. 9](en/chapters/ch09-security-and-least-agency.md) | OWASP Agentic Top 10 (2026), Lethal Trifecta taint blocking, single-use bound `ApprovalGrant`, and MCP SHA-256 tool pinning |
 | **Part 5: Evals, Economics & Platforms** | [Ch. 10](en/chapters/ch10-evals-and-benchmarks.md) · [Ch. 11](en/chapters/ch11-observability-and-economics.md) · [Ch. 12](en/chapters/ch12-production-platform.md) | Outcome graders, `pass@k` vs `pass^k`, 20-task benchmark; OTel GenAI, picodollar ledgers & 4-tier model routing; pass-through SSE gateway, byte-exact `413` & cloud WarmPools |
 | **Part 6: Protocols, Interaction & Cases** | [Ch. 13](en/chapters/ch13-open-protocol-stack.md) · [Ch. 14](en/chapters/ch14-agent-interaction-engineering.md) · [Ch. 15](en/chapters/ch15-case-coding-agent.md) · [Ch. 16](en/chapters/ch16-case-browser-and-enterprise.md) | MCP `2026-07-28`, A2A, ACP, AG-UI & A2UI; Presence × Consequence interaction engineering, IOM & anti-spoofing UI projections; Coding, Browser & Enterprise case studies |
-| **Appendices** | [Appendix A](en/appendix/appendix-a-reference-harness.md) · [Appendix C](en/appendix/appendix-c-production-checklist.md) · [Appendix B (148 Sources)](appendix/appendix-b-references.md) | Chapter-to-source-to-test map, production go-live checklist, and canonical 148-source bibliography |
+| **Appendices** | [Appendix A](en/appendix/appendix-a-reference-harness.md) · [Appendix C](en/appendix/appendix-c-production-checklist.md) · [Appendix B (148 Sources)](appendix/appendix-b-references.md) | Chapter-to-source-to-test map, Production Launch Security and Reliability Checklist, and canonical 148-source bibliography |
 
 ## More Demos & Scope Boundaries
 
@@ -89,7 +89,7 @@ npm run demo:enterprise   # Ch. 16 durable HITL refund + cross-instance idempote
 npm run demo:mcp-lab      # Zero-mock loopback HTTP MCP server restart + staging approval
 ```
 
-The default 83 tests, 12 conformance checks, and 20-task benchmark use deterministic providers against real local filesystems, HTTP servers, Git worktrees, and OS subprocesses (run `OPENAI_API_KEY="sk-..." npm run demo:live` to hit a live OpenAI-compatible API). The built-in `LocalRestrictedSandbox` is intended for trusted repositories, not untrusted multi-tenant isolation.
+The default 85 tests, 12 conformance checks, and 20-task benchmark use deterministic providers against real local filesystems, HTTP servers, Git worktrees, and OS subprocesses (run `OPENAI_API_KEY="sk-..." npm run demo:live` or `npm run eval:live` to hit a live OpenAI-compatible API). The built-in `LocalRestrictedSandbox` is intended for trusted repositories, not untrusted multi-tenant isolation.
 
 ## Licenses
 

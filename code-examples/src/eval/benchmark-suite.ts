@@ -26,7 +26,12 @@ import { OpenAICompatibleProvider, ScriptedModelProvider } from "../core/mock-pr
 import type { AgentRunResult, Message, ModelProvider, RegisteredTool } from "../core/types.js";
 import { computePassAtK, computePassPowerK } from "./eval-runner.js";
 import { hybridSearchRRF, type IndexedDocument } from "../memory/hybrid-search.js";
-import { SessionCostTracker } from "../observability/cost-tracker.js";
+import {
+  parseStrictPositiveNumber,
+  resolvePricingFromEnv,
+  SessionCostTracker,
+  type ModelPricingPerMillion,
+} from "../observability/cost-tracker.js";
 import { createApprovalGrant, createPolicyHook } from "../security/policy-engine.js";
 
 export type BenchmarkDomain = "coding" | "acl_retrieval" | "enterprise_hitl" | "long_context";
@@ -508,6 +513,8 @@ export async function runLiveEvalProbe(opts: {
   readonly model?: string;
   readonly trials?: number;
   readonly maxBudgetUsd?: number;
+  readonly pricing?: ModelPricingPerMillion;
+  readonly env?: NodeJS.ProcessEnv;
 }): Promise<{
   readonly model: string;
   readonly trials: number;
@@ -515,6 +522,8 @@ export async function runLiveEvalProbe(opts: {
   readonly passAt1: number;
   readonly passPowerK: number;
   readonly totalCostUsd: number;
+  readonly pricing: ModelPricingPerMillion;
+  readonly usingDefaultPricing: boolean;
 }> {
   const apiKey = opts.apiKey.trim();
   if (!apiKey) {
@@ -523,11 +532,16 @@ export async function runLiveEvalProbe(opts: {
   const model = opts.model ?? "gpt-4o-mini";
   const trials = opts.trials ?? 3;
   const maxBudgetUsd = opts.maxBudgetUsd ?? 1.0;
+  const resolved = opts.pricing
+    ? { pricing: opts.pricing, customPricingSet: true }
+    : resolvePricingFromEnv(opts.env ?? process.env);
+  const pricing = resolved.pricing;
+  const usingDefaultPricing = !resolved.customPricingSet;
   const provider: ModelProvider = new OpenAICompatibleProvider({
     apiKey,
     baseUrl: opts.baseUrl,
   });
-  const cost = new SessionCostTracker({ inputUsd: 0.15, outputUsd: 0.6, cacheReadMultiplier: 0.5 }, maxBudgetUsd);
+  const cost = new SessionCostTracker(pricing, maxBudgetUsd);
   const lookupTool: RegisteredTool = {
     definition: {
       name: "lookup_invariant",
@@ -542,26 +556,30 @@ export async function runLiveEvalProbe(opts: {
   for (let t = 0; t < trials; t++) {
     const bus = new EventBus();
     const events: AgentEvent[] = [];
-    cost.attach(bus);
+    const detach = cost.attach(bus);
     bus.subscribe((e) => {
       events.push(e);
     });
-    const res: AgentRunResult = await runAgentLoop(
-      [{ role: "user", content: "Call lookup_invariant and quote the exact formula verbatim." }],
-      {
-        sessionId: `live-eval-${t}`,
-        model,
-        systemPrompt: "Always call lookup_invariant before answering.",
-        provider,
-        tools: [lookupTool],
-        maxSteps: 4,
-        eventBus: bus,
-        hooks: cost.asBudgetGuardHook(),
+    try {
+      const res: AgentRunResult = await runAgentLoop(
+        [{ role: "user", content: "Call lookup_invariant and quote the exact formula verbatim." }],
+        {
+          sessionId: `live-eval-${t}`,
+          model,
+          systemPrompt: "Always call lookup_invariant before answering.",
+          provider,
+          tools: [lookupTool],
+          maxSteps: 4,
+          eventBus: bus,
+          hooks: cost.asBudgetGuardHook(),
+        }
+      );
+      const usedTool = events.some((e) => e.type === "tool_call_started" && e.toolCall.name === "lookup_invariant");
+      if (res.stopReason === "completed" && usedTool && res.finalOutput.includes("Model + Harness + Control Plane")) {
+        passedTrials++;
       }
-    );
-    const usedTool = events.some((e) => e.type === "tool_call_started" && e.toolCall.name === "lookup_invariant");
-    if (res.stopReason === "completed" && usedTool && res.finalOutput.includes("Model + Harness + Control Plane")) {
-      passedTrials++;
+    } finally {
+      detach();
     }
   }
   return {
@@ -571,6 +589,8 @@ export async function runLiveEvalProbe(opts: {
     passAt1: computePassAtK(trials, passedTrials, 1),
     passPowerK: computePassPowerK(trials, passedTrials, trials),
     totalCostUsd: cost.summary().totalCostUsd,
+    pricing,
+    usingDefaultPricing,
   };
 }
 
@@ -580,12 +600,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   if (isLive) {
     const trialsIdx = process.argv.indexOf("--trials");
     const budgetIdx = process.argv.indexOf("--max-budget");
+    const maxBudgetRaw =
+      budgetIdx >= 0 && process.argv[budgetIdx + 1]
+        ? process.argv[budgetIdx + 1]!
+        : process.env.MAX_BUDGET_USD;
+    const maxBudgetUsd =
+      maxBudgetRaw !== undefined && maxBudgetRaw.trim() !== ""
+        ? parseStrictPositiveNumber(maxBudgetRaw, "--max-budget / MAX_BUDGET_USD")
+        : 1.0;
+    const resolvedPricing = resolvePricingFromEnv(process.env);
     const liveOut = await runLiveEvalProbe({
       apiKey: process.env.OPENAI_API_KEY ?? "",
       baseUrl: process.env.OPENAI_BASE_URL,
       model: process.env.OPENAI_MODEL,
       trials: trialsIdx >= 0 ? Number(process.argv[trialsIdx + 1]) : 3,
-      maxBudgetUsd: budgetIdx >= 0 ? Number(process.argv[budgetIdx + 1]) : 1.0,
+      maxBudgetUsd,
+      pricing: resolvedPricing.customPricingSet ? resolvedPricing.pricing : undefined,
+      env: process.env,
     });
     console.log(JSON.stringify(liveOut, null, 2));
   } else {

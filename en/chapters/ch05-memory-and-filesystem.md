@@ -1,6 +1,6 @@
 # Chapter 5: Memory, File-First Architecture, and ACL Hybrid Retrieval
 
-During its first week in production, an engineering operations agent backed by an "automatic vector memory store" suffered two classic failures. First, when an on-call engineer asked it to trace error code `E_OAUTH_ISS_MISMATCH`, semantic search returned general OAuth design docs and missed the middleware file defining that exact constant. Second, a three-day-old ticket stating "freeze releases this week" had already been lifted, yet the memory store kept retrieving the undated snippet and blocking deploys—and worse, a scraped external web page injected a malicious instruction into long-term memory that reloaded into every subsequent session.
+During its first week in production, an engineering operations agent backed by an "automatic vector memory store" suffered two classic failures. First, when an on-call engineer asked it to trace error code `E_OAUTH_ISS_MISMATCH`, semantic search returned general OAuth design docs and missed the middleware file defining that exact constant. Second, a three-day-old ticket stating "freeze releases this week" had already been lifted, yet the memory store kept retrieving the undated snippet and blocking deploys—and worse, a scraped external web page injected a malicious instruction into long-term memory that reloaded into every subsequent session. *(Illustrative scenario.)*
 
 Both incidents stem from the same 2024 habit: chunking every artifact into embeddings and dumping them into a single vector database. Production harnesses converge on **tiering memory by data shape**: use the filesystem, exact search (`grep`/`rg`), and human-auditable text files as the default foundation for code, task state, and preferences; upgrade to **Contextual Hybrid Retrieval (BM25 + Dense Vectors + RRF/Rerank)** with strict document-level ACL pre-filtering for large cross-document corpora; and adopt temporal or incremental memory engines only when multi-session state evolution demands them.
 
@@ -28,14 +28,12 @@ Most coding and operational agents only need three file categories on disk:
 2. **Offloaded large outputs**: Persist multi-kilobyte build logs, SQL dumps, or API payloads on disk and feed bounded previews + paths back to the model.
 3. **Auditable long-term memory (Markdown / JSONL)**: Human-readable, diffable records of durable decisions and user preferences.
 
-### Local-First Personal Assistant Discipline (Zero Framework Code)
-
-A reliable local-first assistant needs zero custom framework code—just a private Git-initialized folder with clear Markdown conventions (see the runnable template at [`code-examples/templates/local-first-assistant/AGENTS.md`](../../code-examples/templates/local-first-assistant/AGENTS.md)). Four operational rules separate durable utility from clutter:
-
-1. **Store judgments, never live streams or derived countdowns.** Fetch calendars, tickets, and emails on demand via read-only tools. Never write "3 days until deadline" (stale by tomorrow); record raw dates, preferences, and decision rationales.
-2. **Tag facts `[explicit·YYYY-MM]` vs `[inferred·YYYY-MM]`.** Separate user-stated preferences from model guesses so bad inferences are trivial to spot and prune during review.
-3. **Isolate sensitive files and forbid public `git remote` bindings.** Keep private notes in dedicated restricted files that never propagate to unrelated subagents or external notifications, and never store plaintext API keys on disk.
-4. **Append one-line corrections to `AGENTS.md` and bridge tools via `@AGENTS.md`.** Whenever an agent repeats a mistake, condense the fix into one rule at the end of `AGENTS.md` rather than building heavyweight orchestration hooks; link other agent entry files (`CLAUDE.md`) with a single `@AGENTS.md` reference.
+> **Field note (Keith): local-first personal assistant discipline (zero framework code).** A reliable local-first assistant needs zero custom framework code—just a private Git-initialized folder with clear Markdown conventions (see the runnable template at [`code-examples/templates/local-first-assistant/AGENTS.md`](../../code-examples/templates/local-first-assistant/AGENTS.md)). Four operational rules separate durable utility from clutter:
+>
+> 1. **Store judgments, never live streams or derived countdowns.** Fetch calendars, tickets, and emails on demand via read-only tools. Never write "3 days until deadline" (stale by tomorrow); record raw dates, preferences, and decision rationales.
+> 2. **Tag facts `[explicit·YYYY-MM]` vs `[inferred·YYYY-MM]`.** Separate user-stated preferences from model guesses so bad inferences are trivial to spot and prune during review.
+> 3. **Isolate sensitive files and forbid public `git remote` bindings.** Keep private notes in dedicated restricted files that never propagate to unrelated subagents or external notifications, and never store plaintext API keys on disk.
+> 4. **Append one-line corrections to `AGENTS.md` and bridge tools via `@AGENTS.md`.** Whenever an agent repeats a mistake, condense the fix into one rule at the end of `AGENTS.md` rather than building heavyweight orchestration hooks; link other agent entry files (`CLAUDE.md`) with a single `@AGENTS.md` reference.
 
 Two emerging file-first extensions target distinct gaps: **ingest-time compiled wikis** (maintaining cross-linked Markdown topic pages on ingest—trading extra ingest tokens and requiring cascade invalidation when sources change) and **versioned task-graph stores** (such as `Beads`, backed by versioned SQL via Dolt to persist multi-day dependency graphs across fresh sessions).
 
@@ -144,7 +142,7 @@ Start every new system at **Tier L1**; promote to **L2** or **L3** only when fai
 
 ## Verify Locally & References
 
-- Toggle ACL pre-filter vs post-filter live in your browser (zero backend): [Hybrid Search & Document Permissions Lab (`/en/labs/#acl`)](../labs/#acl)
+- Toggle ACL pre-filter vs post-filter live in your browser (zero backend): [Hybrid Search & Document Permissions Lab (`/en/labs/#acl`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/#acl)
 - Inspect the standalone failure repro: [`code-examples/cases/acl-double-filter/README.md`](../../code-examples/cases/acl-double-filter/README.md)
 - Run conformance check `INV-04`: `cd code-examples && npm ci && npm run test:conformance`
 - Continue to [Chapter 6: Sandbox, Execution-Domain Isolation, and Credential Egress](./ch06-sandbox-and-isolation.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)

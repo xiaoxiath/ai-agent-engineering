@@ -569,7 +569,8 @@ function buildHtmlDocument({ lang = "zh", pageNumbers = null, preferPrintCidFont
     word-break: normal;
   }
   td:first-child { min-width: 22mm; }
-  td code { font-size: 7.7pt; overflow-wrap: anywhere; }
+  td code { font-size: 7.6pt; overflow-wrap: break-word; }
+  td:first-child code { white-space: nowrap; }
   td a { overflow-wrap: break-word; word-break: normal; }
   tbody tr:nth-child(even) { background: #fafafa; }
 

@@ -25,19 +25,19 @@
   <text x="40" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Budget cap check (INV-05)</text>
   <text x="40" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">PrefixStabilityGuard</text>
   <text x="40" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Compaction trigger</text>
-  <text x="40" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Inject pending steer()</text>
+  <text x="40" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Check AbortSignal</text>
   <line x1="242" y1="168" x2="274" y2="168" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
   <rect x="278" y="104" width="224" height="128" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
   <text x="290" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#5B21B6">2. provider.generate()</text>
   <text x="290" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Emit model_call_started</text>
   <text x="290" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Explicit finishReason</text>
-  <text x="290" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Classify Layer-1.5 errors</text>
-  <text x="290" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">(HTTP 413 vs 429 vs OOM)</text>
+  <text x="290" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Throw -&gt; stopReason: error</text>
+  <text x="290" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Outer ctrl classifies 413/429</text>
   <line x1="502" y1="168" x2="534" y2="168" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
   <rect x="538" y="104" width="254" height="128" rx="10" fill="#FFF1F2" stroke="#E11D48" stroke-width="1.5"/>
   <text x="550" y="127" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">3. Abnormal Finish Gate</text>
-  <text x="550" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">finishReason != tool_calls?</text>
-  <text x="550" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">(length / content_filter / err)</text>
+  <text x="550" y="147" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">finishReason in {length,</text>
+  <text x="550" y="165.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">content_filter, error}?</text>
   <text x="550" y="184.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">INV-01: Execute ZERO tools</text>
   <text x="550" y="202.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Append paired error results</text>
   <line x1="792" y1="168" x2="824" y2="168" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
@@ -75,9 +75,10 @@
   <text x="596" y="424.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Settle usage telemetry first</text>
   <text x="596" y="442.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#334155">Pair EVERY unexecuted ID</text>
   <rect x="836" y="344" width="238" height="138" rx="10" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.5"/>
-  <text x="848" y="367" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Explicit StopReason Union</text>
-  <text x="848" y="387" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#334155">completed | max_steps</text>
-  <text x="848" y="405.5" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#334155">doom_loop | aborted</text>
-  <text x="848" y="424.0" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#334155">interrupted_for_approval</text>
-  <text x="848" y="442.5" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#334155">budget_exceeded | error</text>
+  <text x="848" y="367" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#9F1239">Explicit StopReason (All 9)</text>
+  <text x="848" y="386" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#334155">completed | max_steps</text>
+  <text x="848" y="403" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#334155">budget_exceeded | error</text>
+  <text x="848" y="420" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#334155">interrupted_for_approval</text>
+  <text x="848" y="437" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#334155">doom_loop | truncated</text>
+  <text x="848" y="454" font-family="'JetBrains Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#334155">aborted | hook_aborted</text>
 </svg>

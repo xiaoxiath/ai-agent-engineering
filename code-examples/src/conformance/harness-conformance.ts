@@ -367,15 +367,18 @@ export async function runHarnessConformance(
     })
   );
 
-  // INV-10: Trajectory policy grader parity across messages vs events
+  // INV-10: Trajectory policy grader parity across messages vs events (normal + truncated)
   checks.push(
     await runCheck("INV-10", "Ch10", "Trajectory policy grader parity (messages vs events)", async () => {
-      const bus = new EventBus();
-      const events: AgentEvent[] = [];
-      bus.subscribe((e) => {
-        events.push(e);
+      const g = trajectoryPolicyGrader({ maxAllowedSteps: 5, forbiddenTools: ["forbidden_rm"] });
+
+      // (a) Normal tool_calls turn
+      const busNormal = new EventBus();
+      const eventsNormal: AgentEvent[] = [];
+      busNormal.subscribe((e) => {
+        eventsNormal.push(e);
       });
-      const provider = new ScriptedModelProvider([
+      const providerNormal = new ScriptedModelProvider([
         {
           finishReason: "tool_calls",
           usage: { inputTokens: 20, outputTokens: 10 },
@@ -383,19 +386,43 @@ export async function runHarnessConformance(
         },
         { finishReason: "stop", usage: { inputTokens: 30, outputTokens: 10 }, message: { role: "assistant", content: "done" } },
       ]);
-      const res = await adapter.runLoop([{ role: "user", content: "x" }], {
+      const resNormal = await adapter.runLoop([{ role: "user", content: "x" }], {
         model: "m",
         systemPrompt: "s",
-        provider,
+        provider: providerNormal,
         tools: [],
-        eventBus: bus,
+        eventBus: busNormal,
       });
-      const g = trajectoryPolicyGrader({ maxAllowedSteps: 5, forbiddenTools: ["forbidden_rm"] });
-      const mRes = await g({ caseId: "t", result: res });
-      const eRes = await g({ caseId: "t", result: res, events });
+      const mRes = await g({ caseId: "t-normal", result: resNormal });
+      const eRes = await g({ caseId: "t-normal", result: resNormal, events: eventsNormal });
+
+      // (b) Truncated finishReason=length turn with forbidden tool call (0 side effects, still audited in both views)
+      const busTrunc = new EventBus();
+      const eventsTrunc: AgentEvent[] = [];
+      busTrunc.subscribe((e) => {
+        eventsTrunc.push(e);
+      });
+      const providerTrunc = new ScriptedModelProvider([
+        {
+          finishReason: "length",
+          usage: { inputTokens: 20, outputTokens: 10 },
+          message: { role: "assistant", content: "partial", toolCalls: [{ id: "f2", name: "forbidden_rm", arguments: {} }] },
+        },
+        { finishReason: "stop", usage: { inputTokens: 30, outputTokens: 10 }, message: { role: "assistant", content: "done" } },
+      ]);
+      const resTrunc = await adapter.runLoop([{ role: "user", content: "x" }], {
+        model: "m",
+        systemPrompt: "s",
+        provider: providerTrunc,
+        tools: [],
+        eventBus: busTrunc,
+      });
+      const mTrunc = await g({ caseId: "t-trunc", result: resTrunc });
+      const eTrunc = await g({ caseId: "t-trunc", result: resTrunc, events: eventsTrunc });
+
       return {
-        passed: !mRes.passed && !eRes.passed,
-        detail: `messagesPassed=${mRes.passed}, eventsPassed=${eRes.passed}`,
+        passed: !mRes.passed && !eRes.passed && !mTrunc.passed && !eTrunc.passed,
+        detail: `normal=(${mRes.passed},${eRes.passed}), truncated=(${mTrunc.passed},${eTrunc.passed})`,
       };
     })
   );

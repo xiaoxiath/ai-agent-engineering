@@ -1487,9 +1487,9 @@ ${renderTopbar("./", false)}
       <strong>English Preview Edition (/en/) →</strong>
       <span>面向国际读者的 8 篇核心架构精粹 + 60 秒 Quickstart，覆盖三层架构、循环内核、成本经济学、持久执行、人机交互工程与上线检查清单。</span>
     </a>
-    <a class="home-feature-card" href="./ch14/">
-      <strong>第 14 章：Agent 交互工程 →</strong>
-      <span>在场度 × 后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、UI 信息架构与聚合漏斗、6 类形态工程设计与 <code>demo:interaction</code> 状态机。</span>
+    <a class="home-feature-card" href="./appendix-a/">
+      <strong>配套参考工程与合规套件 (/appendix-a/) →</strong>
+      <span>${escapeHtml(stats.tsLinesLabel)} 行零第三方依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、可复用的 12 项 Fail-Closed 合规套件与 20 题离线对比基准，全部可直接运行。</span>
     </a>
   </section>
 

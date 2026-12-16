@@ -42,7 +42,7 @@ Every failure mode is isolated as a standalone runnable repro under [`code-examp
 
 ## What You Can Try Right Now
 
-1. **[Curated English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)**: 8 concise engineering guides covering Three-Layer Architecture, Minimal 44-Line Loop & Steering, KV Cache & *Cost per Solved Task* Model Tiering, Control Plane Durability, Lethal Trifecta Security, **Agent Interaction Engineering (Ch14)**, and the Production Launch Checklist.
+1. **[Curated English Preview (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)**: 8 concise engineering guides covering Three-Layer Architecture, Minimal 44-Line Loop & Steering, KV Cache & *Cost per Solved Task* Model Tiering, Control Plane Durability, Lethal Trifecta Security, Agent Interaction Engineering, and the Production Launch Checklist.
 2. **[3 Zero-Backend Interactive Labs (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**:
    - **KV Cache & Model Selection Simulator**: Compare *Cost per Solved Task* across four model tiers and see how prefix breaks trigger $O(T^2)$ bills.
    - **Hybrid RRF + Document ACL Lab**: Toggle pre-filter vs post-filter and inspect BM25 IDF leakage live.

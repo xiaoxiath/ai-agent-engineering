@@ -8,7 +8,7 @@
 
 - [ ] **已确认确实需要 Agent**：任务无法用确定性代码或固定多步 Workflow 更稳定地完成。
 - [ ] **循环有硬边界与异常终态防护**：主循环同时配置了 `maxSteps` 上限、连续重复工具调用（Doom-Loop）熔断、`AbortSignal` 取消配对，以及对 `finishReason === "length" / "content_filter" / "error"` 所伴随工具调用的整批拦截（绝不执行半残或被审核截断的调用）。
-- [ ] **运行中引导、规划门禁与命令型 Stop Hook 契约**：若支持运行中插话（`steer`/`followUp`）或 Plan Mode，严禁在工具批次中途插话破坏 `tool_call ↔ tool_result` 配对；Plan Mode 由 `preToolUse` Hook 与只读沙箱硬兜底，绝不因进出模式改写前缀工具定义；`onTurnEnd`（Stop Hook）须带防重入/重试上限与超时封顶，外部命令型 Stop Hook 将失败显式转为约定的阻止退出码（如 `exit 2` + `stderr` 与非空 `stdout`）且仅在隔离环境运行测试，不把本地非沙箱 Hook 暴露给宿主机凭证。
+- [ ] **运行中引导、规划门禁与命令型 Stop Hook 契约**：若支持运行中插话（`steer`/`followUp`）或 Plan Mode，严禁在工具批次中途插话破坏 `tool_call ↔ tool_result` 配对；Plan Mode 由 `preToolUse` Hook 与只读沙箱硬兜底，绝不因进出模式改写前缀工具定义；`onTurnEnd`（Stop Hook）须带防重入/重试上限与超时管理，外部命令型 Stop Hook 将失败显式转为约定的阻止退出码（如 `exit 2` + `stderr` 与非空 `stdout`，避开 `exit 1` 报错通知后直接结束会话的陷阱），按团队建议配脚本重试预算（如 `-gt 3` 最多阻止 3 次、第 4 次放行）并留意宿主默认超时取消（如 10 分钟后放行停止，可配置 `timeout` 或将慢检查移至 CI，详见第 2.5 节），且仅在隔离环境运行测试，不把本地非沙箱 Hook 暴露给宿主机凭证。
 - [ ] **KV Cache 前缀稳定与模型升级提示词衰减审计**：System Prompt、仓库契约（`AGENTS.md` / `CLAUDE.md`）与排序后的工具定义中不含时间戳、随机 UUID 或逐轮波动内容，易变信息仅放在最新消息尾部；每次升级底层模型时审计并剔除过时的全大写强调语、手工目录树、保姆 SOP 与可交由 Linter/Hook 检查的规则（Prompt Decay 治理），仅保留代码库不可推断的硬约束与命令。
 - [ ] **上下文有压缩预算**：长会话配置了工具输出截断/落盘卸载与低频触发的结构化压缩策略，避免在长程任务中因 Context Rot 失忆或撑爆上下文窗口。
 
@@ -61,5 +61,5 @@
 - [ ] **浏览器 Agent 隔离登录态与网络出口**：不在员工主浏览器会话中运行自主浏览器 Agent，强制经由沙箱 Egress Proxy 实施域名/私网段白名单隔离，遇登录认证、验证码与不可逆提交/支付环节交还人类操作。
 - [ ] **人机交互对象与并发边界（第 14 章）**：四类阻塞请求（`question` / `approval` / `secret` / `takeover`）彻底隔离，回答业务问题绝不签发 `ApprovalGrant`；不可逆动作禁止 `always` 授权；审批严格区分 `answered → delivered → executed` 与 `delivery_failed`；共享浏览器/桌面接管带单调 `epoch` + `draining` 排空与 `domRefVersion` 失效；密码/Token 走独立 `SecretRef` 旁路且不入聊天日志；无头 CI 环境 `confirm()` 默认返回 `false`（Fail-Closed）；监控橡皮图章率（$< 2$ 秒批准占比）并保证旧代次误执行次数 `=== 0`。
 - [ ] **UI 信息架构与防欺骗视图投影（第 14 章 §14.6）**：出站投影严格执行 L0–L3 四级可见性（L0 待处理请求/终局错误绕过一切折叠与 Snooze，L3 密钥与模型专用注脚在服务端物理剥离）；时间线先做 Fail-Closed 只读聚合再做披露过滤，防止跨写操作/审批边界误合并；审批卡主按钮仅留 `Decline / Approve`、显式转义 BiDi 控制符（如 `[U+202E]`）、超长参数采用头尾双保中间截断，并隔离清洗后的 `untrustedNote`；交付证据卡仅承认当前 `artifactRevision` 绑定的验证结果并如实暴露未跑/过时/失败缺口。
-- [ ] **有界自动化 PR Review 回路（第 7、15 章）**：采用「干净上下文独立审码 + 编码 Agent 修复 + 预先合入主干的确定性 CI/`CODEOWNERS`/分支保护裁决合并」三权分立；用 `REVIEW.md` 约定严重度口径、强制 `file:line` 证据、跳过 CI 已覆盖项并在示例指令中限制 **Nit ≤ 5**（注意核对审查器的 `REVIEW.md` 加载条件与默认分支保护前提），由编排逻辑强制执行增量 Diff 复审与硬轮次上限（防单夜数十轮循环）；高风险路径严分三层机制——`CODEOWNERS` 绑定责任归属、分支保护/Rulesets 或独立必需检查强制最低审批人数（如 2 人），跨模型家族异构盲审作为独立审查与验收机制接入。
+- [ ] **有界自动化 PR Review 回路（第 7、15 章）**：采用「干净上下文独立审码 + 编码 Agent 修复 + 预先合入主干的确定性 CI/`CODEOWNERS`/分支保护裁决合并」三权分立；用 `REVIEW.md` 约定严重度口径、强制 `file:line` 证据、跳过 CI 已覆盖项并在示例指令中限制 **Nit ≤ 5**（注意 Claude Code Review / `/code-review` 自动读取已合入仓库的 `REVIEW.md` 而普通 GitHub Action 不会自动读取，且放宽严格度指令要求默认分支保护前提，详见第 15.6 节），由编排逻辑强制执行增量 Diff 复审与硬轮次上限（防单夜数十轮循环）；高风险路径严分三层机制——`CODEOWNERS` 绑定责任归属（同一路径列多名 Owner 时单人批准即可满足）、分支保护/Rulesets 或独立必需检查强制最低审批人数（如 2 人），跨模型家族异构盲审作为独立审查与验收机制接入。
 - [ ] **遵循渐进自主上线（四阶段）**：新业务 Agent 依次经历 **L0 Shadow Mode（只读比对）→ L1 Human-Gated（人工逐笔审批写操作）→ L2 Policy-Scoped Autonomy（低风险限额放行 + 异常升级）→ L3 持续回归观测与一键降级**（与第 16 章 §16.4 对齐），并保留按工具粒度的配置级回滚开关。

@@ -130,4 +130,4 @@ Four anonymized cloud incident patterns worth encoding straight into CI regressi
 - Experiment with $O(T^2)$ vs Prefix Caching and 3-profile Cost per Solved Task live: [Cache Costs & Model Selection Lab (`/en/labs/#cost`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/#cost)
 - Inspect the TTL underbilling repro: [`code-examples/cases/cache-ttl-underbilling/README.md`](../../code-examples/cases/cache-ttl-underbilling/README.md)
 - Run conformance check `INV-05`: `cd code-examples && npm ci && npm run test:conformance`
-- Continue to [Chapter 12: Native Passthrough Gateways and Cloud Agent Operations](./ch12-production-platform.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 12: Native Passthrough Gateways and Cloud Agent Operations](./ch12-production-platform.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

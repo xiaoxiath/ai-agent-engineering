@@ -123,8 +123,9 @@ Section 3.2 said never to rewrite history, and both tiers rewrite it. Every comp
 2. **Long TTLs for one- or two-turn requests.** Cache writes carry a premium, and the payoff comes from repeated reuse.
 3. **Noisy exploration in the main thread.** Delegate read-only search to isolated subagents and return only conclusions ([Chapter 7](./ch07-multi-agent-and-worktrees.md)).
 4. **Confusing working context with long-term memory.** Cross-session facts belong in a persistent memory and retrieval layer ([Chapter 5](./ch05-memory-and-filesystem.md)).
+5. **Letting stale patches accumulate in the static prefix (prompt decay).** Stability is not append-only hoarding. Hand-written folder trees, all-caps `IMPORTANT`/`MUST` directives, `"Think hard"` reminders, step-by-step micro-SOPs, workarounds for older models, and linter-checkable rules tax every turn and cause newer models to over-apply heuristics (Anthropic Dec 2026 practice, Appendix B). Keep only facts undiscoverable from code plus exact test commands, and audit instructions whenever the model changes (e.g., `/doctor prompt-audit`).
 
-> **2026 ecosystem snapshot.** Enduring: high signal-to-noise, static-first/volatile-last layout, code-point tool ordering, append-only history with hysteresis compaction, reversible offloading, pairing alignment, and monotonic taint. Time-bound: cache multipliers, the `tools → system → messages` hierarchy, the 1,024-token threshold, and 200K–1M windows. See [Appendix B](../../appendix/appendix-b-references.md).
+> **2026 ecosystem snapshot.** Enduring: high signal-to-noise, static-first/volatile-last layout, prompt-decay pruning on model upgrades, code-point tool ordering, append-only history with hysteresis compaction, reversible offloading, pairing alignment, and monotonic taint. Time-bound: cache multipliers, the `tools → system → messages` hierarchy, the 1,024-token threshold, Claude Code's `/doctor prompt-audit`, and 200K–1M windows. See [Appendix B](../../appendix/appendix-b-references.md).
 
 ## Exercises
 

@@ -102,6 +102,8 @@ The direction is **heavy outside, light inside**: invest in assets that gain val
 | Minimal contracts and context hygiene | Appreciates; drives cache hits | Invest heavily (Chapters [3](./ch03-context-and-kv-cache.md), [4](./ch04-tools-aci-and-skills.md)) |
 | Deterministic security and audit | Never obsolete | Hold the line (Chapters [8](./ch08-control-plane-and-durability.md), [9](./ch09-security-and-least-agency.md), [11](./ch11-observability-and-economics.md)) |
 
+The same law applies to repository instruction files themselves—a failure mode called **prompt decay**. In its December 2026 retrospective on long-running autonomous sessions (Appendix B), Anthropic noted that legacy rules written for earlier models—all-caps `IMPORTANT`/`MUST` directives, hand-maintained folder trees, `"Think hard"` reminders, step-by-step SOPs, workarounds for months-old bugs, and formatting rules better handled by linters—cause frontier models to over-apply heuristics and drift off-task. Keep only repository-undiscoverable invariants and exact verification commands in `AGENTS.md`/`CLAUDE.md`, move deterministic checks to linters, hooks, and CI, and audit stale instructions on every model upgrade (for example, Claude Code's `/doctor prompt-audit` snapshot command).
+
 Thin never means unguarded. Simon Willison's **lethal trifecta** (private data, untrusted content, an outbound channel) enables silent exfiltration via indirect injection, and OWASP's Agentic Top 10 (2026) runs from goal hijack (ASI01) to rogue agents (ASI10). Permission checks, taint policy, and sandboxing must stay in deterministic code.
 
 > **Field note (Keith): the Six-Level Evidence Ladder.**
@@ -138,7 +140,7 @@ Three other contract decisions matter later on:
 
 The rest of the book grows from these contracts: the kernel (Chapter 2, `src/core/`), context and tools (3–4), memory and sandboxes (5–6), the multi-session control plane (7–8), security, evals, and observability (9–11), the production platform (12), and protocols, interaction, and case studies (13–16).
 
-> **2026 ecosystem snapshot.** Enduring: the workflow/agent boundary, three-layer decoupling, guides plus sensors, heavy-outside/light-inside, deterministic trifecta blocking, and the evidence ladder. Time-bound: *Freehand* figures, cache pricing multipliers, the `pi` and `t3code` commit pins, MCP `2026-07-28`, and OWASP Agentic Top 10 (2026). See [Appendix B](../../appendix/appendix-b-references.md) and [Appendix E](../../appendix/appendix-e-snapshots-and-triad.md).
+> **2026 ecosystem snapshot.** Enduring: the workflow/agent boundary, three-layer decoupling, guides plus sensors, heavy-outside/light-inside, prompt-decay audits on model upgrades, deterministic trifecta blocking, and the evidence ladder. Time-bound: *Freehand* figures, Claude Code's Dec 2026 `/doctor prompt-audit` command, cache pricing multipliers, the `pi` and `t3code` commit pins, MCP `2026-07-28`, and OWASP Agentic Top 10 (2026). See [Appendix B](../../appendix/appendix-b-references.md) and [Appendix E](../../appendix/appendix-e-snapshots-and-triad.md).
 
 ## Exercises
 

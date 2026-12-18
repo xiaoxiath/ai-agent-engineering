@@ -9,7 +9,7 @@
 [![Code License: MIT](https://img.shields.io/badge/Code_License-MIT-green.svg)](code-examples/LICENSE)
 [![Book License: CC BY-NC-SA 4.0](https://img.shields.io/badge/Book_License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 
-A zero-dependency TypeScript reference harness and open-source production engineering monograph (**full 16-chapter English concise edition + 2 appendices, ~37k words, 12 bespoke English vector SVGs, and free pure-vector PDF**) for testing tool execution, document permissions, human approvals, cloud guards, and crash recovery.
+A zero-dependency TypeScript reference harness and open-source production engineering monograph (**full 16-chapter English concise edition + 2 appendices, ~39k words, 12 bespoke English vector SVGs, and free pure-vector PDF**) for testing tool execution, document permissions, human approvals, cloud guards, and crash recovery.
 
 **`GuardedHarness 100%` vs. `NaiveLoop 20%`** on the included deterministic offline regression suite · **85 passing tests** · **12-invariant fail-closed conformance suite** · **Zero third-party runtime dependencies**
 
@@ -55,7 +55,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 ![Three-Layer Production Agent Architecture](assets/diagrams-en/en-ch01-three-layer-architecture.svg)
 
-The **English Concise Edition (`v2.3.0`)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~37k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`), subsection-level full-text search, and a **free pure-vector English PDF** (`ai-agent-engineering-v2-en.pdf`). The complete Chinese monograph (**~170k characters, 46 vector SVGs, 148 primary-source references**) remains the archival reference edition in parallel.
+The **English Concise Edition (`v2.3.0`)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~39k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`), subsection-level full-text search, and a **free pure-vector English PDF** (`ai-agent-engineering-v2-en.pdf`). The complete Chinese monograph (**~170k characters, 46 vector SVGs, 150 primary-source references**) remains the archival reference edition in parallel.
 
 ### Read Online, Offline PDF, or Directly in GitHub
 
@@ -76,7 +76,7 @@ Start with the [Preface](en/preface.md), or jump directly to any part:
 | **Part 4: Security & Least Agency** | [Ch. 9](en/chapters/ch09-security-and-least-agency.md) | OWASP Agentic Top 10 (2026), Lethal Trifecta taint blocking, single-use bound `ApprovalGrant`, and MCP SHA-256 tool pinning |
 | **Part 5: Evals, Economics & Platforms** | [Ch. 10](en/chapters/ch10-evals-and-benchmarks.md) · [Ch. 11](en/chapters/ch11-observability-and-economics.md) · [Ch. 12](en/chapters/ch12-production-platform.md) | Outcome graders, `pass@k` vs `pass^k`, 20-task benchmark; OTel GenAI, picodollar ledgers & 4-tier model routing; pass-through SSE gateway, byte-exact `413` & cloud WarmPools |
 | **Part 6: Protocols, Interaction & Cases** | [Ch. 13](en/chapters/ch13-open-protocol-stack.md) · [Ch. 14](en/chapters/ch14-agent-interaction-engineering.md) · [Ch. 15](en/chapters/ch15-case-coding-agent.md) · [Ch. 16](en/chapters/ch16-case-browser-and-enterprise.md) | MCP `2026-07-28`, A2A, ACP, AG-UI & A2UI; Presence × Consequence interaction engineering, IOM & anti-spoofing UI projections; Coding, Browser & Enterprise case studies |
-| **Appendices** | [Appendix A](en/appendix/appendix-a-reference-harness.md) · [Appendix C](en/appendix/appendix-c-production-checklist.md) · [Appendix B (148 Sources)](appendix/appendix-b-references.md) | Chapter-to-source-to-test map, Production Launch Security and Reliability Checklist, and canonical 148-source bibliography |
+| **Appendices** | [Appendix A](en/appendix/appendix-a-reference-harness.md) · [Appendix C](en/appendix/appendix-c-production-checklist.md) · [Appendix B (150 Sources)](appendix/appendix-b-references.md) | Chapter-to-source-to-test map, Production Launch Security and Reliability Checklist, and canonical 150-source bibliography |
 
 ## More Demos & Scope Boundaries
 

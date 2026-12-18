@@ -177,11 +177,18 @@ function canonicalJsonStringify(value: unknown): string {
 4. **不可逆与未分类副作用中断（L213–L228）**：命中 `requireApprovalTools`、`sideEffect === "irreversible"` 或 `sideEffect === undefined` 的动作，在缺乏匹配且未过期、未漂移的 `ApprovalGrant` 时一律返回 `ask_human`，借第 8 章的检查点持久化挂起，由人工核对精确参数后再签发凭证恢复。
 5. **两阶段批次预检与执行期实时复核（`phase: "precheck" | "execute"`，L139–L141、L201、L221）**：当模型在同一轮返回多个工具调用时，第 2 章 `runAgentLoop`（[agent-loop.ts](../../code-examples/src/core/agent-loop.ts)，L476–L625）会先在 Phase A 以 `phase: "precheck"` 对整批调用做无副作用预授权——此时 `consumeGrant` 为 `false`，`createPolicyHook` 只校验策略与参数摘要而**不提前消耗**单次 `ApprovalGrant`，防止同批次后续调用触发 `ask_human` 挂起时白白烧掉前序审批凭证；随后进入 Phase B，在每个工具真正执行前以 `phase: "execute"` 传入**实时更新后的 `messages`** 重新求值，从而精准拦截**同批次内新形成的致命三要素**（例如同一轮里先执行 `read_crm` 读取私密客户数据、紧接着在同一轮里调用 `http_post` 外发），并仅在最终跨越执行边界的瞬间执行 `remainingGrants.delete(grantKey)` 完成单次原子核销。
 
-### 警惕审批疲劳：别把 HITL 变成橡皮图章
+### 警惕审批疲劳：2026 受控实验实证与分类器的边界
 
 很多团队刚上线策略引擎时，出于稳妥把所有带写操作甚至读文件操作都设成 `ask_human`。结果不到三天，工程师每天面对几十次重复弹窗，看都不看参数就下意识猛点“批准”——这种**审批疲劳（Approval Fatigue）**恰好喂饱了 **OWASP ASI09（Human-Agent Trust Exploitation）**[1]。当人类失去审视耐心时，人机协同就退化成了一场走过场的心理安慰。
 
-正如 OpenAI 在《A Practical Guide to Building Agents》中强调的，人机介入（Human-in-the-Loop）应当只对准**高影响、不可逆或超出风控阈值**的动作，而不是把低风险日常动作都扔给人类[10]。结合 `ToolDefinition.sideEffect` 分类，一套经得起日常高频使用的分级策略如下（工程经验）：
+这一判断不再只是经验直觉，已被 2026 年大规模受控实验直接量化。Anthropic 在 2026 年 8 月公布 Claude Code `Auto mode` 成为默认模式的研究数据 [15]：
+- **常态习惯性放行**：线上生产遥测显示，Claude Code 用户平均批准了 **97%** 的手动权限弹窗 [15]；
+- **1,053 人受控盲测差距**：研究团队通过第三方机构招募 **1,053 名付费专业测试者**参与真实编码会话，在中途暗中把某一次权限弹窗替换成明显危险的命令——结果人类审阅者仅识别并拦截了 **13.6%（143 / 1,053）**，而自动模式分类器拦截了 **89%（937 / 1,053）**；正面交锋中，分类器拦下了 **800 条**人类点过同意的危险命令，而人类只拦下了 **6 条**分类器放行的命令 [15]；
+- **会话长度引发的断崖衰减**：随着会话拉长，人类在会话早期的危险拦截率本就只有 **约 17%**，在经历 **50 次及以上前置弹窗**后更是跌至 **约 5%**，而分类器的拦截率在不同会话长度下保持平稳 [15]。
+
+**架构结论（本书安全红线）**：这组数据把“高频手动弹窗”的神话彻底打破，但也绝不能误读成“有了自动分类器就万事大吉”。89% 相比疲劳状态下 13.6% 的人工点击确实把风险压低了一个量级，**但它依然留有 11% 的漏拦缺口**——这意味着概率式安全分类器是非常高价值的**日常降噪与风险分诊层**，但**绝不能充当不可逆操作与密钥防泄的确定性安全边界**。
+
+正如 OpenAI 在《A Practical Guide to Building Agents》中强调的，人机介入（Human-in-the-Loop）应当只对准**高影响、不可逆或超出风控阈值**的动作，而不是把低风险日常动作都扔给人类[10]。结合可逆性判据（能 `git revert` 挽回的失误可交由沙箱与分类器分诊；丢弃未提交工作、泄露 `.env`、执行 `npm publish` 或合并主干等不可逆动作必须走确定性硬边界 [16]）与 `ToolDefinition.sideEffect` 分类，一套经得起日常高频使用的分级策略如下（工程经验）：
 
 | 工具副作用等级 | 默认策略 | 配套控制措施 | 典型例子 |
 |---|---|---|---|
@@ -191,6 +198,22 @@ function canonicalJsonStringify(value: unknown): string {
 | `irreversible` | `ask_human` | 展示**结构化原始参数**（金额、收款方、受影响行数），拒绝只看模型自然语言总结 | 发起退款、合并主干、删除生产数据、对外发信 |
 
 最后一条细节极容易被忽视：审批卡片上**不要只展示模型自己写的操作理由**（被劫持的模型最擅长写冠冕堂皇的假理由），必须由确定性代码直接把即将执行的 `toolCall.name` 与结构化 `arguments` 渲染给审批人核对，从界面层堵死 ASI09 的社会工程学诱导（工程经验）。
+
+### 文本型 `deny` 规则的绕过与多端策略生效范围漂移
+
+把硬边界写成配置规则后，线上还会撞上两类极隐蔽的策略失效陷阱（以 Anthropic 2026 年 12 月公开总结的 Claude Code 多端运行实测为例 [16]）：
+
+1. **命令字符串匹配的天然绕过**：仅检查命令文本的 `Bash(...)` / `Read(...)` 拒绝规则只是**绊线（tripwire）而非围墙**——例如 `Bash(git checkout -- *)` 能拦住 `git checkout -- .`，却拦不住等价的 `git checkout .` 或 `sh -c 'git checkout -- .'`；`Read(.env)` 不会自动覆盖 `.env.production`；更致命的是，表面无害的 `npm test` 根本不提 `.env`，却可能在运行期由受污染的第三方依赖直接读走密钥并外传 [16]。此外，若从仓库**子目录**启动本地代理，会直接漏读根目录 `.claude/settings.json` 的 `deny` 规则；而克隆的第三方仓库若自带 `.claude/settings.json`，甚至可能放宽或关闭用户本机的沙箱配置 [16]。
+2. **多运行形态下的策略生效范围漂移（Enforcement-Scope Drift）**：同一个仓库里的规则，在不同执行面上的加载行为可能完全不同（下表为 2026 年 12 月 Claude Code 官方实测矩阵 [16]，对所有同时支持本地、云端单任务与多会话协调器的 Agent 平台都具有普遍警示意义）：
+
+| 治理配置 / 门禁 | 本机单会话 | 云端单仓库会话 | 云端多会话协调线程（如 `Projects` Beta） | 工程对策 |
+| :--- | :--- | :--- | :--- | :--- |
+| 仓库根目录 `CLAUDE.md` | 生效 | 生效 | 生效 | 仅作软指引（Guide），绝不充当硬防线 |
+| 仓库 `.claude/settings.json` 中的 `deny` 规则与 Hooks | 生效（须从根目录启动） | 生效（须先推送分支） | **不加载** | 严禁把仓库级 Agent 配置当作跨形态唯一红线 |
+| 托管云端环境凭证与域名白名单 | 不适用 | 按环境生效 | 按项目环境生效 | 仅配置“所有线程都可安全使用”的最小 `Network secrets` 与域名 |
+| **远端 PR CI + `CODEOWNERS` + 分支保护规则** | **生效** | **生效** | **生效** | **最终权威合并门禁**：锁定 `.github/`、`.claude/`、`scripts/check.sh` 与验收测试，并把部署密钥迁入仅限默认分支访问的保护环境 [16] |
+
+这条矩阵引出一条跨平台通用的安全铁律：**Agent 运行时的本地规则与分类器负责降低日常失误半径，真正决定不可逆副作用与主干合入的权威闸门，必须下沉到执行环境（MicroVM + 零凭证出站代理）与远端不可绕过的平台控制面（PR CI + 强制分支保护 + 独立部署环境密钥）。**
 
 > **一线手记（Keith）：把 AI 当下属带——「状态 × 风险」分级授权、公私隔离暗号与信任边界铁律**
 >
@@ -226,7 +249,7 @@ function canonicalJsonStringify(value: unknown): string {
 > **2026 生态版本快照**
 >
 > - **不随模型换代失效的安全红线**：注意力机制缺乏硬件级代码/数据隔离、在架构上斩断“致命三要素”、控制流与数据流分离、Fail-Closed 策略引擎、SHA-256 参数摘要强绑定（跨信任边界时升级为 HMAC/数字签名）的一次性审批、工具契约完整性指纹与最小代理权，是面向自主代理的硬性安全边界。
-> - **2026 年末生态锚点**：本章引用的威胁分类、基准成绩与协议条款锚定于 2026 年末公开版本——包括 OWASP Top 10 for Agentic Applications for 2026（ASI01–ASI10）、OWASP MCP Top 10（2025 版）、MCP `2026-07-28` 可选 OAuth 2.1 授权约束（RFC 9207 `iss` 校验与 RFC 8707 受众绑定）、CaMeL（`arXiv:2503.18813v2`）在 AgentDojo 97 题上的 77% vs 84% 实测，以及 `pingdotgg/t3code@42444929` 的权限边界实践。落地安全合同时请核对最新协议修订，完整一手出处见 [附录 B](../../appendix/appendix-b-references.md)。
+> - **2026 年末生态锚点**：本章引用的威胁分类、基准成绩与协议条款锚定于 2026 年末公开版本——包括 OWASP Top 10 for Agentic Applications for 2026（ASI01–ASI10）、OWASP MCP Top 10（2025 版）、MCP `2026-07-28` 可选 OAuth 2.1 授权约束（RFC 9207 `iss` 校验与 RFC 8707 受众绑定）、CaMeL（`arXiv:2503.18813v2`）在 AgentDojo 97 题上的 77% vs 84% 实测、Anthropic（2026-08-07）1,053 人审批疲劳受控实验（人类 13.6% vs Auto mode 89%，50+ 次弹窗后人类跌至约 5%）[15]、Anthropic（2026-12-16）多运行形态 `deny`/Hook 生效范围漂移矩阵 [16]，以及 `pingdotgg/t3code@42444929` 的权限边界实践。落地安全合同时请核对最新协议修订，完整一手出处见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -267,3 +290,7 @@ function canonicalJsonStringify(value: unknown): string {
 [13] NIST CSRC. *Glossary — Digital Signature*. https://csrc.nist.gov/glossary/term/digital_signature — 明确定义密码学数字签名所需的密钥校验语义，支撑第 9.5 节关于区分“受信控制面内 SHA-256 参数摘要绑定”与“跨信任边界 HMAC / 非对称数字签名”的术语边界。
 
 [14] OpenClaw. *Open-Source Local-First Personal AI Agent Gateway*. https://github.com/openclaw/openclaw — 支撑第 9.2 节关于本地优先常驻多渠道网关在默认配置下极易集齐“致命三要素”的安全风险警示。
+
+[15] Anthropic (2026-08-07). *Auto mode is now the default in Claude Code for Pro, Max, Ultra, and Team plans*. https://claude.com/resources/articles/auto-mode-default-in-claude-code — 披露 97% 手动弹窗批准率基线及 1,053 名付费专业测试者受控实验（人类拦截危险命令 13.6% / 143 人、50+ 弹窗后由约 17% 跌至约 5%，对比自动模式分类器 89% / 937 次，正面交锋 800 vs 6），支撑第 9.5 节审批疲劳量化依据与“分类器是降噪层而非确定性安全边界”的论证。
+
+[16] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 9.5 节关于可逆性判据、命令文本 `deny` 规则的等价语法与子目录/依赖绕过、本机/云端单会话/多会话 `Projects` 线程的策略生效范围漂移矩阵，以及以 `CODEOWNERS` + 分支保护 + 独立部署环境密钥兜底的实践总结。

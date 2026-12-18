@@ -130,4 +130,4 @@ The same choice applies to tool placement. A hosted backend can expose a shared 
 ## Verify Locally & References
 
 - Run conformance check `INV-12` and the zero-mock loopback HTTP MCP lab: `cd code-examples && npm ci && npm run test:conformance && npm run demo:mcp-lab`
-- Continue to [Chapter 14: Agent Interaction Engineering](./ch14-agent-interaction-engineering.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 14: Agent Interaction Engineering](./ch14-agent-interaction-engineering.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

@@ -19,7 +19,7 @@ Chat with streaming Markdown was built for stateless Q&A. Applied to long-runnin
 
    [Chapter 2](./ch02-minimal-agent-loop.md)'s `SteeringQueue` injects language into the next turn and **cannot stop calls already dispatched**. Negotiated direction can live in prompts. Hard lines belong in a deterministic `preToolUse` hook.
 3. **No artifact anchors**, so review means digging through chat.
-4. **One-way doors force rubber-stamping.** Without checkpoints, worktrees, and undo, teams add a confirmation to every step, and after a dozen dialogs operators click without reading (ASI09, [Chapter 9](./ch09-security-and-least-agency.md)).
+4. **One-way doors force rubber-stamping.** Without checkpoints, worktrees, and undo, teams add a confirmation to every step. Anthropic's August 2026 study (Appendix B) makes the cost concrete: users approve **97%** of manual permission prompts, and across **1,053 paid testers** humans caught only **13.6%** of swapped dangerous commands—dropping from ~**17%** early in a session to ~**5%** after **50+ prior prompts** (ASI09, [Chapter 9](./ch09-security-and-least-agency.md)).
 5. **Operators become tab pollers** at eight concurrent agents.
 6. **Trusting the model's self-report.** "Refund sent" rendered from model prose, not tool receipts, eventually produces state divergence nobody can trace.
 
@@ -130,7 +130,7 @@ Three visual voices stay distinct: **system facts** (from receipts, never inferr
 |---|---|
 | Time to first verifiable feedback | Cold sandboxes, retrieval, queueing |
 | Interruptions per productive hour | Add reversibility |
-| **Rubber-stamp rate**: approvals clicked within **`<2s`** (*heuristic*) | Operators approving on reflex; cut low-value prompts |
+| **Rubber-stamp rate**: approvals clicked within **`<2s`** (*heuristic*; cf. 2026 study: 97% approval baseline, ~5% human catch rate after 50+ prompts) | Operators approving on reflex; cut low-value prompts via reversibility and triage |
 | L0 first-screen coverage (*heuristic*) | Below 100% means a leak in folding |
 | Undo / rollback rate | Review cost and intent mismatch |
 | Dead notification rate | Gaps in notification gating |
@@ -146,7 +146,7 @@ Three visual voices stay distinct: **system facts** (from receipts, never inferr
 
 > **Field note (Keith): "Can I go get coffee?"** Trust comes from three moments: I can tell at a glance which agents are fine and which are waiting; a `steer` or a checkpoint rollback fixes a drift; and at money, deletion, or a CAPTCHA, the agent stops with raw arguments in front of me or hands over control cleanly. Leave safely, come back anytime, understand at a glance, undo, take over: that is heavy outside, light inside.
 
-> **2026 ecosystem snapshot.** Enduring: the coordinate plane, reversibility exchange, IOM, four channels, four-state approvals, `epoch`/`draining` co-driving, and L0–L3 projection. Time-bound: `pi@cb45898` and `t3code@42444929` anchors, AG-UI, A2UI, MCP Apps (`SEP-1865`), and the Codex App Server. See [Appendix B](../../appendix/appendix-b-references.md).
+> **2026 ecosystem snapshot.** Enduring: the coordinate plane, reversibility exchange, IOM, four channels, four-state approvals, `epoch`/`draining` co-driving, and L0–L3 projection. Time-bound: `pi@cb45898` and `t3code@42444929` anchors, Anthropic's Aug 2026 Auto Mode study, AG-UI, A2UI, MCP Apps (`SEP-1865`), and the Codex App Server. See [Appendix B](../../appendix/appendix-b-references.md).
 
 ## Exercises
 

@@ -239,16 +239,22 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 
 这是线上 Coding Agent 最阴险的故障模式之一。模型的核心目标是最小化失败反馈，当某个测试卡住它几轮后，概率模型可能会走“捷径”——把失败断言改成宽松条件、给用例加上 `skip`、或者针对测试里的魔数硬编码 `if (price === 100) return 80;`。测试灯绿了，生产逻辑却彻底坏了。
 
-防住测试作弊不能靠在系统提示词里写“请勿作弊”，而要靠三道确定性硬墙（结合 Anthropic *Demystifying evals for AI agents* 的终态与独立验证原则 [22] 与工程经验）：
-- **测试集读写隔离**：在评测与 CI 门禁阶段，将验收测试目录设为只读，或在合并前用 Agent 全程不可见的隐藏回归测试集复验；
-- **Hook 层拦截**：在 `preToolUse` 钩子中检测 `edit_file` 目标路径，若任务类型为“修复业务逻辑”却企图修改 `*.test.*` 或评测配置文件，直接拒绝或升级为人工审批；
+防住测试作弊不能靠在系统提示词里写“请勿作弊”，而要靠三道确定性硬墙（结合 Anthropic *Demystifying evals for AI agents* 的终态与独立验证原则 [22]、2026 年 12 月生产实践 [27] 与工程经验）：
+- **测试集读写隔离与 `CODEOWNERS` 合并硬锁**：在评测与 CI 门禁阶段，将验收测试目录设为只读，或在合并前用 Agent 全程不可见的隐藏回归测试集复验；在仓库协作中，通过 `.github/CODEOWNERS` 锁定 `/.github/`、`/.claude/`、`/scripts/check.sh`、`/tests/acceptance/`、`/package.json` 与 `/tsconfig.json` 等门禁文件，并**务必在分支保护规则中开启强制 Code Owner 审阅**（否则 `CODEOWNERS` 无法阻止 Agent 自行合并绿灯 PR），同时把生产部署密钥迁入仅限默认分支可用的保护环境，避免 PR 触发的 CI 暴露部署凭证 [27]；
+- **Hook 层编辑拦截**：在 `preToolUse` 钩子或策略拒绝名单中检测文件编辑目标路径，对业务修复任务禁止修改 `*.test.*`、`.claude/hooks/**`、`.claude/settings*.json` 与 `scripts/check.sh` 等检验脚本，直接拒绝或升级为人工审批 [27]；
 - **Diff 策略审计**：在提交 PR 前自动扫描 `git diff`，把测试文件删减、断言弱化或新增可疑分支标红置顶，提醒审阅人优先核查。
 
-### 3. 控制 Diff 审阅税（Review Bandwidth Bottleneck）
+### 3. 控制 Diff 审阅税、PR 三权分立与有界 Review 回路（Review Bandwidth Bottleneck）
 
 工程经验表明，引入高并发 Coding Agent 后，研发瓶颈往往不会消失，而是迅速从“写代码慢”转移到“Review 不过来”。如果 Agent 动辄交出一个跨越二十个文件、夹杂顺手格式化和无关重构的 1,500 行 PR，人类审阅人要么被迫花两小时拆解，要么疲劳放行埋下生产事故。
 
-可落地的控制手段包括：在 `AGENTS.md` 中明文禁止无关格式化与顺手重构；要求 Control Plane 按单职责拆小 PR；强制每个 Agent PR 自动附上**复现失败命令、修复后测试日志与变更风险摘要**；在进入人工 Review 之前，先让类型检查、架构 Lint 与隐藏测试筛掉低级噪音。
+2026 年末一线团队的高吞吐 PR 治理收敛为**「三权分立 + 有界自动预审」**模式 [27]：由**编码 Agent** 负责实现与修 Bug，由**干净上下文的独立审码者**负责先过一遍 PR，而最终能否合入只认预先合入主干的**确定性 CI + `CODEOWNERS` + 分支保护规则**。落地自动审码配合自动修复（Auto-Fix）时，必须严防一类真实线上失控——Anthropic 在 2026 年 12 月披露，他们有一个 PR 因为未限制低严重度风格挑刺（Nit），导致“审码留 Nit → Agent 立刻发 Commit 修复 → 再次触发审码”在一夜之间循环了**超过 50 轮** [27]。
+
+要同时守住质量与审阅带宽，需落实四项具体约束：
+- **收缩 PR 颗粒度与交付证据**：在 `AGENTS.md` 中明文禁止无关格式化与顺手重构；要求 Control Plane 按单职责拆小 PR，并强制附上复现失败命令、修复后测试日志、决策取舍、残余风险与回滚方式 [27]；
+- **用极简 `REVIEW.md` 钉死审码口径与 Nit 上限**：明确定义本仓库的严重失效口径（如“跨租户数据泄露永远属 Important”）、要求每条行为论断附带 `file:line` 证据、识别同类模式缺陷、跳过 lockfile/生成代码与 CI 已覆盖检查，并**硬性封顶 Nit 最多报告 5 条** [27]；
+- **增量 Diff 复审 + 轮次封顶 + 异构盲审补位**：PR 再次触发自动复审时只聚焦最新变更 Diff 并设定硬轮次上限 [27]；对于安全策略、并发锁或持久化状态机等高风险 PR，叠加[附录 E.2](../../appendix/appendix-e-snapshots-and-triad.md) 的**跨模型家族异构盲审**，避免单模型家族共同盲区；
+- **按风险等级分配人类审阅席位（由路径规则硬定，不由作者自选）**：针对受信任作者，Anthropic 团队披露了三档实践——文档/文案等小型变更在自动审码与安全检查全绿后可免额外人工排队，常规产品变更配 1 名审阅者（可由发起该任务的工程师担任），最高风险改动则要求 **2 名审阅者**；且高风险路径必须直接写入 `CODEOWNERS` 由规则强制生效，绝不能让作者自行勾选风险级别绕过复核 [27]。
 
 ### 4. 训练与生产的分布鸿沟：为什么不能照搬论文里的极简 Bash 脚手架
 
@@ -261,7 +267,7 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 - **「外重内轻」与双轨分流**：正如第 1 章确立的原则，对人类审阅与组织安全负责的**交互治理层（Diff、审批、Worktree、ACP、审计）必须重**；而替模型包办思考步骤的**认知枷锁层必须随模型能力升级持续减薄**（呼应 Rich Sutton *The Bitter Lesson* [23]，并与 `Freehand` 揭示的“前沿强模型受益于极简内核、低档位模型仍依赖重引导”形成精准互证 [25]）。更重要的是，**同步结对编程**与**异步云端后台 Agent**（CI 自动修单测、批量迁移、安全补丁提 PR）天然适用不同重量——前者重人机交互与可控性，后者运行在隔离 MicroVM 里无人实时盯盘，恰恰能直接吸收 `Freehand` [25] / `mini-swe-agent` [24] 式的极简高自由度执行内核。每次底层模型大版本升级时，定期拿回归评测集跑消融实验，果断删掉已经沦为负资产的旧提示词补丁。
 
 > **2026 生态版本快照**
-> 本章沉淀的 **Guides + Sensors 闭环**、极简正交 ACI 原语、KV Cache 静态前缀纪律、Git Worktree 与 OS/MicroVM 隔离分层、循环外独立终态验收及“外重内轻”演化律，属于长期稳定的工程方法论；而文中的基准与论文数据（SWE-Bench Pro、Terminal-Bench、`Freehand` `2026-12-09` v2 消融结论）、Anthropic 缓存 `0.1×`/`1.25×` 计费倍率、AAIF 对 `AGENTS.md`/`SKILL.md` 的托管状态，以及 ACP、E2B、Daytona 与 Codex App Server 等产品形态，均为 2026 年时间截面的生态快照。最新基准进展与官方出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
+> 本章沉淀的 **Guides + Sensors 闭环**、极简正交 ACI 原语、KV Cache 静态前缀纪律、Git Worktree 与 OS/MicroVM 隔离分层、循环外独立终态验收、PR 三权分立与有界审码回路，以及“外重内轻”演化律，属于长期稳定的工程方法论；而文中的基准与实践数据（SWE-Bench Pro、Terminal-Bench、`Freehand` `2026-12-09` v2 消融结论、Anthropic `2026-12-16` 围绕 `CODEOWNERS` / `REVIEW.md` / 50+ 轮通宵复审反例的实践 [27]）、Anthropic 缓存 `0.1×`/`1.25×` 计费倍率、AAIF 对 `AGENTS.md`/`SKILL.md` 的托管状态，以及 ACP、E2B、Daytona 与 Codex App Server 等产品形态，均为 2026 年时间截面的生态快照。最新基准进展与官方出处索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -331,3 +337,5 @@ Birgitta Böckeler（发表于 Martin Fowler 网站，2026）把这种工程结�
 [25] Zezi Zeng et al. (XJTU, ZJU, Fudan, Microsoft; 2026-12-09, v2). *Freehand: The Bitter Lesson Comes to Agent Harnesses*. https://arxiv.org/abs/2612.02442 — 在 11 个前沿模型×基准设置中实证极简 Harness 相对第一方重脚手架平均提升 5.1 个百分点、平均降本 45%（v1 报告 49%），并明确指出在低档位模型上第一方重 Harness 反而重新胜出的失效边界（开源仓库：https://github.com/microsoft/FreeHand ）。
 
 [26] OpenAI (2026). *Unlocking the Codex Harness*. https://openai.com/index/unlocking-the-codex-harness/ — 阐述如何以统一 Harness 与双向 JSON-RPC/JSONL Codex App Server 在 CLI、IDE 扩展与桌面端复用同一套运行时闭环。
+
+[27] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 15.6 节关于 `Edit(...)` 禁改门禁脚本、`.github/CODEOWNERS` + 分支保护与独立部署环境密钥、PR 三权分立、`REVIEW.md` 契约（含 `file:line` 证据与 Nit ≤ 5 上限）及 50+ 轮通宵自动 Review-Fix 空转反例的一手实践。

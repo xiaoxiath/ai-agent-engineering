@@ -286,6 +286,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
    - **`steering`（插队纠偏）**：在**整批工具调用全部执行完毕并配齐所有 `tool` 结果之后**（`agent-loop.ts` `L735–L744`）立刻注入——注意，与早期传闻不同，`pi@cb45898` 和本书实现都会等**当前工具批次完整闭合**后再注入 `steering`，绝不在批中硬切，也不允许破坏 `assistant(toolCalls) → tool_result` 的 1:1 配对；此外若在助手纯文本回复期间或异步 `onTurnEnd` 等待期间收到 `steering`（`L363–L403`），循环不会自然结束，而是立刻接续下一轮响应纠偏。
    - **`followUp`（排队追问）**：只在助手准备自然收尾、且 `steering` 与 `onTurnEnd` 全部放行且剩余步数预算允许继续推理时（`L429–L434`）才取出续跑，绝不干扰正在推进的当前思路，也不会在最后一步（`step >= maxSteps`）或已取消状态下白白消费并丢弃排队任务。
 2. **Stop Hook 自校验循环（`onTurnEnd` + `stopHookActive`）vs 外层干净上下文循环（Ralph Wiggum Loop）**：借鉴 Claude Code `Stop` Hook 与 `pi` `finishTurn` 决策钩子，当助手试图以无工具调用结束时，控制面可在 `onTurnEnd` 中核验“单测真的跑过了吗？关键文件改全了吗？”，不达标则返回 `{ action: "continue", injectMessage }` 要求续跑一轮自检；内核同时透传并在续跑期间**跨工具调用持续保持**布尔标志 `stopHookActive`（仅在新用户纠偏或 `onTurnEnd` 放行时重置），防止模型每次自检都调工具从而绕过防重入上限陷入死循环。与之形成鲜明工程对照的，是 2026 年在工程社区广泛流传的 **Ralph Wiggum Loop（外层干净上下文循环，Geoffrey Huntley [15]）**：与其在同一个越来越脏的会话里不断压缩续跑，不如在外层用极简循环（如 `while :; do ...`）**每轮重开一个全新空白上下文窗口**，强制 Agent 只从磁盘上的规约文件、Git 历史与失败测试输出接力状态，直到确定性验收全部通过。两者选型界线很清晰：**需要保留微妙推理心智与即时人工插话时，用会话内 Stop Hook + 压缩；需要跑通数十步确定性测试/迁移且已有完备磁盘状态与外部验收门禁时，外层重开干净上下文反而能彻底绕开 Context Rot（第 3 章）**。
+   - **外部命令型 Stop Hook 的三项生产防坑契约**：把 Stop Hook 落成外部 Shell 脚本（例如 Claude Code 2026 年 12 月实践中的 `.claude/hooks/on-stop.sh` [16]）时，有三处极易静默失效的细节必须显式封口：① **退出码语义翻译**：常规测试框架失败默认返回 `exit 1`，但宿主若把 `exit 1`（及除 `0`/`2` 外的其余退出码）判定为「Hook 脚本自身损坏」而非「验收未通过」，就会直接给出报错通知并放任会话结束；脚本必须将测试失败显式转为 **`exit 2`** 并把诊断重定向至 `stderr` 供模型修复，同时在 `stdout` 保留非空提示（如 `echo "Checks failed"`，防止空 `stdout` 叠加 `stderr` 中的 `"no such file"` 被误判为脚本缺失）[16]；② **执行域门控**：由于本地命令 Hook 运行在本地命令沙箱**之外**，直接在本机 Hook 中执行全量测试会重新把宿主机文件和凭证暴露给测试依赖，因此推荐仅在隔离云端会话中开启（如 `[ "$CLAUDE_CODE_REMOTE" = "true" ] || exit 0`）[16]；③ **重试次数与超时双封顶**：为脚本设置最大尝试次数（例如 3 次后放行停机）与超时上限（如 10 分钟），防止不可通过的检查无限空转烧钱；也正因封顶与超时后失败代码仍可能越过 Stop Hook，**合入前的 PR CI 始终是不可替代的终态门禁** [16]。
 3. **从单循环向上延展到多 Provider 控制面与人机交互工程**：本节解决的是**单会话内核层的消息注入时机**（注意：自然语言 `steer` 影响下一轮推理，不等同于立刻禁止新写操作的策略撤权）；当外层控制面同时调度 Codex、Claude Code、Pi 与 OpenCode 等异构运行时，如何区分 `active_steering` 与 `interrupt_restart`、如何在 `/compact` 压缩期间禁插队、如何构建五大交互对象模型与多端并发审批，以及如何在编码工作台落地四轴引导，将在[第 8 章](../part-03-orchestration-runtime/ch08-control-plane-and-durability.md)、[第 14 章](../part-06-protocols-cases/ch14-agent-interaction-engineering.md)与[第 15 章](../part-06-protocols-cases/ch15-case-coding-agent.md)完整展开。
 
 ---
@@ -304,7 +305,7 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 > **2026 生态版本快照**
 >
 > - **跨代不变的内核定律**：显式步数上界与协同取消（`AbortSignal`）、精准区分截断/异常/正常完成的多态 `StopReason`、可恢复语义错喂回 vs 边界/系统错熔断的两层分流、多调用批次 Phase A 预鉴权 + Phase B 实时复检、拒绝优先短路的 Hook 管道，以及只读深拷贝快照的 `EventBus`——这些都是控制循环的底层工程不变量。
-> - **2026 生态工具与接口快照**：2.4 节对比表中的 Claude Agent SDK、OpenAI Agents SDK（含 `Guardrails` 与可序列化 `RunState` 审批恢复）、LangGraph（`Checkpointer` + `interrupt()`）、OpenTelemetry GenAI 语义约定、AG-UI 协议及 Pi 阻塞式 `tool_call` 扩展机制，均反映 2026 年底主流 SDK 的能力版图（完整索引见 [附录 B](../../appendix/appendix-b-references.md)）；各框架 API 演进极快，选型时请重点核对控制权边界而非背诵具体方法名。
+> - **2026 生态工具与接口快照**：2.4 节对比表中的 Claude Agent SDK、OpenAI Agents SDK（含 `Guardrails` 与可序列化 `RunState` 审批恢复）、LangGraph（`Checkpointer` + `interrupt()`）、OpenTelemetry GenAI 语义约定、AG-UI 协议、Pi 阻塞式 `tool_call` 扩展机制，以及 Claude Code 2026 年底 `Stop` Hook 的 `exit 2` / `CLAUDE_CODE_REMOTE` / 3 次上限契约 [16]，均反映 2026 年底主流运行时的能力版图（完整索引见 [附录 B](../../appendix/appendix-b-references.md)）；各框架 API 与钩子协议演进极快，选型时请重点核对控制权边界而非背诵具体方法名。
 
 ---
 
@@ -349,3 +350,5 @@ Anthropic 在 *Building effective AI agents* 中将自主 Agent 的核心架构�
 [14] LangChain. *LangGraph*. https://github.com/langchain-ai/langgraph — 支撑第 2.4 节框架对比中关于显式有向状态图、Checkpointer 与 `interrupt()` 挂起恢复机制的架构特点。
 
 [15] Geoffrey Huntley (2025/2026). *Ralph Wiggum as a "software engineer"*. https://ghuntley.com/ralph/ — 支撑第 2.5 节关于外层干净上下文循环（每次重开空白窗口、靠磁盘规约与测试交接状态）与单会话 Stop Hook 的架构对照。
+
+[16] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 2.5 节关于外部命令型 Stop Hook 退出码语义（`exit 2` + `stderr` 与非空 `stdout`、区别于 `exit 1` 钩子故障）、云端会话门控（`CLAUDE_CODE_REMOTE`）与 3 次重试/超时封顶的一手工程实践。

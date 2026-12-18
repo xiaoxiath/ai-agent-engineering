@@ -140,6 +140,8 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 | **最小契约与上下文卫生**（Guides） | 持续升值，直接决定缓存命中率与推理清晰度 | 稳定前缀排列、高信噪比工具 Schema、可逆截断与按需加载 | **重兵投入**（第 3、4 章） |
 | **确定性安全与审计边界** | 永不过时，概率系统永远不能自己担保安全 | 最小权限策略引擎、污点外泄阻断、不可逆操作审批中断、事件溯源 | **死守底线**（第 8、9、11 章） |
 
+这条演进规律同样适用于仓库指令文件本身——可称之为**提示词衰减（Prompt Decay）**。Anthropic 团队在 2026 年 12 月总结长时自主会话的实践复盘中指出：过去为早期模型写下的全大写 `IMPORTANT` / `MUST` 强调语、手工维护的目录树说明、`"Think hard"` 类催促语、保姆式分步 SOP、针对数月前旧模型失误打的补丁，以及本应交给 Linter 或 Hook 检查的格式规则，换到更强的新一代前沿模型上不仅多余，还会导致模型过度套用启发式规则、偏离主任务 [20]。因此，`AGENTS.md` / `CLAUDE.md` 应只保留**无法直接从代码库读出的不可变事实**（例如外部遗留服务依赖关系、精确测试命令与业务红线），把确定性检查下沉到 Linter、Hook 与 CI，并在每次模型大版本升级时显式审计并删减过期指令（例如 Claude Code 在 2026 年 12 月提供的 `/doctor prompt-audit` 审计命令，仅作当年工具快照）[20]。
+
 这里必须显式划清**薄 Harness 哲学的失效边界**：**「薄」绝不等于「放任不管」，更不等于把安全寄托在更聪明的模型上。**
 
 Simon Willison 提出的「致命三要素（The Lethal Trifecta）」模型指出：当一个 Agent 同时具备**私有数据访问权、不可信外部内容暴露、外部通信出口**这三个条件时，攻击者可以通过间接 Prompt 注入诱导模型静默外泄机密 [17]。2025 年底发布的 *OWASP Top 10 for Agentic Applications for 2026* 同样把目标劫持（ASI01）到失控代理（ASI10）列为系统性风险 [18]。不管下一代模型推理分数涨多高，只要它还在同一段上下文里混读指令与外部数据，权限拦截、数据污点策略和沙箱隔离就必须由确定性的 Harness 代码死死守住，绝不能省略。
@@ -262,7 +264,7 @@ export type StopReason =
 > **2026 生态版本快照**
 >
 > - **跨代不变的架构原则**：Workflow 与 Agent 的控制流分界、Model / Harness / Control Plane 三层契约解耦、Guides + Sensors 控制论模型、「外重内轻」的复杂度拆分、致命三要素的确定性拦截，以及「六级证据阶梯」终态验证——模型再迭代几代，这些工程底座依然成立。
-> - **2026 年底的生态与基准快照**：`Freehand`（2026-12 v2）相对第一方重 Harness 平均 **+5.1 个百分点**的通过率提升与 45% 降本数据、Anthropic Prompt Caching 的 0.1×/1.25×/2× 计费倍率、MIT 开源对照样本 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`，以及 MCP `2026-07-28` / ACP / AG-UI 与 OWASP Agentic Top 10（2026 版）均锚定于 2026 年生态状态；具体版本与一手出处统一维护在 [附录 B](../../appendix/appendix-b-references.md)，落地选型时请按最新官方文档复核费率与协议变更。
+> - **2026 年底的生态与基准快照**：`Freehand`（2026-12 v2）相对第一方重 Harness 平均 **+5.1 个百分点**的通过率提升与 45% 降本数据、Anthropic（2026-12-16）围绕长时自治会话总结的提示词衰减审计实践（如 `/doctor prompt-audit`）[20]、Anthropic Prompt Caching 的 0.1×/1.25×/2× 计费倍率、MIT 开源对照样本 `earendil-works/pi@cb45898` 与 `pingdotgg/t3code@42444929`，以及 MCP `2026-07-28` / ACP / AG-UI 与 OWASP Agentic Top 10（2026 版）均锚定于 2026 年生态状态；具体版本与一手出处统一维护在 [附录 B](../../appendix/appendix-b-references.md)，落地选型时请按最新官方文档复核费率与协议变更。
 
 ---
 
@@ -315,3 +317,5 @@ export type StopReason =
 [18] OWASP GenAI Security Project (2025-12-09). *OWASP Top 10 for Agentic Applications for 2026*. https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/ — 支撑第 1.4 节关于 ASI01–ASI10 自主 Agent 系统性风险与安全边界不可省略的论据（发布于 2025 年 12 月 9 日）。
 
 [19] Anthropic. *Prompt caching — Claude Platform Docs*. https://platform.claude.com/docs/en/build-with-claude/prompt-caching — 支撑第 1.5 节关于 Cache Read 为基准输入价 0.1×（省 90%）、5 分钟 TTL 写入 1.25× 及 1 小时 TTL 写入 2× 的官方计费规则。
+
+[20] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 1.4 节关于长时自主会话中的提示词衰减（Prompt Decay）、精简仓库指令仅留不可推断事实及模型升级审计（`/doctor prompt-audit`）的一手实践总结。

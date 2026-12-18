@@ -16,6 +16,7 @@
 | **持久执行引擎** | Temporal、Restate、DBOS、Cloudflare Workflows | 生产成熟 | 长任务休眠、崩溃重放与幂等副作用统一托管给持久执行引擎，不在教学脚本里手写分布式调度 |
 | **原生透传模型网关** | New API、Bifrost、LiteLLM、Envoy Agent Router（演进中）、Amazon Bedrock Gateway（预览） | 选型分档明确 | 个人直连 → 中小团队单机代理（严守官方 API/团队计划 ToS）→ 对外多租户高可用集群 |
 | **安全与观测标准** | OWASP Top 10 for Agentic Applications (2026)、OpenTelemetry GenAI Semantic Conventions（Development） | 行业通用参考 | Fail-Closed 策略引擎 + 单调污点追踪 + `gen_ai.*` 统一 Span 与成本账本 |
+| **长时自治编码实践快照** | Claude Code（2026-08 Auto mode 实验；2026-12 长时会话最佳实践：`/doctor prompt-audit`、`.claude/hooks/on-stop.sh` `exit 2`、`Network secrets`、`Projects` Beta、`REVIEW.md`） | 2026-12 产品实践坐标（具体命令/Beta 形态易变） | 提炼跨代定律：提示词衰减审计、概率分类器 ≠ 安全边界、跨形态策略漂移靠远端 CI/`CODEOWNERS` 兜底、Review-Fix 回路须硬封顶 |
 
 ---
 

@@ -22,7 +22,7 @@
    第 2 章的 `SteeringQueue` 只负责把自然语言注入下一轮上下文，**无法阻断已经下发的工具调用**。协商方向依赖提示词，即时红线必须落入确定性执行 Hook（`preToolUse`）。
 
 3. **缺少产物锚点，审阅退化为人工翻找。** Plan、代码 Diff 和文档修改如果全摊在聊天记录里，审阅一次改动就像在数百条群聊消息里人工拼接一份合同修订稿。
-4. **单向门架构，迫使审批退化为「橡皮图章」。** 缺少每轮 Checkpoint、Git Worktree 与 Undo 时，团队不敢放权，只能给每个微操作加上弹窗。结果适得其反：**连续弹出十几个确认框后，操作者很快会陷入条件反射式的机械点击，不再逐项核对参数**——弹窗越多，真正的安全防线反而越薄（见第 9 章 ASI09 审批疲劳 [8]）。
+4. **单向门架构，迫使审批退化为「橡皮图章」。** 缺少每轮 Checkpoint、Git Worktree 与 Undo 时，团队不敢放权，只能给每个微操作加上弹窗。结果适得其反：Anthropic 2026 年 8 月公布的实证研究给出了冷峻的量化证据——线上用户平均批准了 **97%** 的手动权限弹窗；在 **1,053 名付费专业测试者**的受控实验里，中途暗中替换成明显危险命令后，人类仅拦下 **13.6%（143/1,053）**，且拦截率随会话变长从早期的 **约 17%** 跌至 **50 次及以上前置弹窗后的约 5%** [12]。**高频低价值弹窗越多，操作者越快退化为条件反射式点击，真正的安全防线反而越薄**（见第 9 章 ASI09 审批疲劳 [8]）。
 5. **并发规模上升后，操作者沦为「标签页轮询员」。** 同时运行 8 个 Agent 时，如果每次都要手动切换窗口翻阅日志才能判断进展和卡点，人的注意力会迅速耗竭。
 6. **轻信模型「自报平安」。** 只要前端敢凭模型口头输出「退款已到账 / 任务已停止」就渲染成功状态，而不以确定性工具回执与状态机事件为依据，线上迟早演变为难以追责的状态分歧。
 
@@ -230,7 +230,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 | :--- | :--- | :--- |
 | **首个可核验反馈延迟（`T4 - T0`）** | 从提交命令到看见**第一个真实有效进展**（非骨架屏占位）的耗时 | 单纯压缩首 Token 效果有限，需排查沙箱冷启动、前置检索或队列拥堵 |
 | **每有效小时打断次数** | 有效工作一小时内要求人类拍板或接管的次数 | 偏高说明工具可逆性不足，按「可逆性兑换律」引入暂存区或 Worktree |
-| **橡皮图章率（Rubber-Stamp Rate）** | 审批卡片出现不足 **2 秒**即点击「批准」的比例（工程启发指标） | 飙升意味着操作者已进入机械批准状态，实质审批防线失效，须削减低价值弹窗 |
+| **橡皮图章率（Rubber-Stamp Rate）** | 审批卡片出现不足 **2 秒**即点击「批准」的比例（工程启发指标；对照 2026 实证中 97% 总体批准率与 50+ 弹窗后仅约 5% 的人工危令拦截率 [12]） | 飙升意味着操作者已进入机械批准状态，实质审批防线失效，须用可逆设施与自动分诊削减低价值弹窗 |
 | **首屏 L0 覆盖率（工程启发指标）** | 任一待处理请求或终局错误出现在首屏无须滚动即可见区域的比例 | 低于 100% 说明时间线瀑布流或折叠逻辑漏掉了 L0 穿透通道 |
 | **Undo / 回滚率** | 产物被人类撤回、丢弃 Diff 或放弃交付的比例 | 比模型自评更客观，直接映射审阅成本与意图偏差 |
 | **无效通知率** | 推送后未打开、瞬时关闭或未产生决策的通知占比 | 通知门控存在漏洞，需补齐首屏历史静音、原地更新与跨端去重 |
@@ -335,7 +335,7 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 > 本章提炼的**在场度×后果坐标系、可逆性兑换自主度、五大交互对象模型（IOM）、四条逻辑通道（含独立秘密旁路）、四态审批生命周期、共驾 `epoch`/`draining` 状态机与四级可见性 UI 信息架构**属于跨代稳定的工程原则；具体源码锚点与协议规范均为 2026 年底生态截面快照：
 > - **`pi@cb45898`** [5]：`ExtensionUIContext`；`OSC 7501` 隐私白名单含会话名（`program-status.ts` / `program-status-reporter.ts:19–20`，`terminal-setup.md` 注明 `tmux`/`screen` 不转发）；工具按类型默认预览与 `Ctrl+O` 全局切换（`renderers/read.ts:122`、`BASH_PREVIEW_LINES=5`、`interactive-mode.ts:4874`、`tool-execution.ts:283–287` `toolErrorBg`）；双层截断剥离（`core/tools/bash.ts:378–399` 与 `renderers/bash.ts:41–89`）；分支切换可选摘要（`interactive-mode.ts:5914–5920`）；状态栏阈值与压缩后未知态 `"?"`（`footer.ts:151–230`）。
 > - **`t3code@42444929`** [6]：`OrchestrationV2RuntimeRequest`（`orchestrationV2.ts:1477–1501`）；`CheckpointDiffQuery.ts:135` 排除 pull/rebase 噪音；`useQueuedRunEdit.ts` 草稿保留边界；`SessionControl.ts` 串行排空与 `epoch`/`generation` 复核；`SecretRequests.ts` 与 `orchestratorMcp.ts:951` 秘密旁路；`provider-pi/src/server/adapter.ts`（请求翻译 `:1885–1962`、响应回传 `:3856–3860`）；`ThreadHandoff.ts` 与 `ThreadImportService.ts:100–112`；披露设置 `settings.ts:371`、`hideAll`（`packages/client-runtime/src/work-log/presentation.ts:409–424`）与 `zen`（`MessagesTimeline.logic.ts:1453, 1467–1468`）；轮次折叠（`deriveTurnFolds` `:1064, 1174–1182, 1260–1300, 1592–1728`）与相邻工具组摘要（`MessagesTimeline.logic.ts:2079–2189`、`packages/client-runtime/src/work-log/presentation.ts:357–359, 742`）；审批主次按钮（`ComposerPendingApprovalActions.tsx:56–61`）与头尾截断（`threadRequests.ts:155–160, 233–275`）；侧边栏后退策略（`Sidebar.logic.ts:947–969`）。
-> - **协议与本书扩展**：AG-UI 1.0 [1]、A2UI `v1.0` [3]、MCP Apps `SEP-1865` [4]、Codex App Server [10][11]；`expiresAt`、`delivery_failed` 四态跟踪、显式立即拒绝的 `phase: "draining"` 屏障、强制整数 `domRefVersion`、不可逆禁选 `Always` 以及 `ui-projection.ts` 中的绑版本交付证据卡（`projectDeliverySummary`）为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
+> - **协议与本书扩展**：AG-UI 1.0 [1]、A2UI `v1.0` [3]、MCP Apps `SEP-1865` [4]、Codex App Server [10][11]、Anthropic Auto Mode 审批疲劳受控实验（2026-08-07）[12]；`expiresAt`、`delivery_failed` 四态跟踪、显式立即拒绝的 `phase: "draining"` 屏障、强制整数 `domRefVersion`、不可逆禁选 `Always` 以及 `ui-projection.ts` 中的绑版本交付证据卡（`projectDeliverySummary`）为本书在参考原型之上补齐的工程扩展。完整链接索引见[附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -370,3 +370,5 @@ Agent 上线后，团队往往把「点停止没反应」「双端重复审批�
 [10] OpenAI (2026). *Unlocking the Codex Harness*. https://openai.com/index/unlocking-the-codex-harness/ — 阐述 Codex App Server 以 `Thread → Turn → Item` 双向 JSON-RPC 原语统一服务多端交互表面的架构模式。
 
 [11] OpenAI. *Codex CLI (`openai/codex`) — `codex-rs/app-server`*. https://github.com/openai/codex — 官方开源实现，支撑本章 14.3 节关于 Submission/Event 双队列与多端解耦原语的行业对照。
+
+[12] Anthropic (2026-08-07). *Auto mode is now the default in Claude Code for Pro, Max, Ultra, and Team plans*. https://claude.com/resources/articles/auto-mode-default-in-claude-code — 提供 97% 手动弹窗批准率、1,053 人受控实验中人类仅拦截 13.6% 危险命令且在 50+ 弹窗后从约 17% 跌至约 5% 的实证数据，支撑本章 14.1 节与 14.7 节关于消除审批疲劳与监控橡皮图章率的论证。

@@ -188,4 +188,4 @@ Maintain two strict boundaries around soft rejections: (a) reserve `isError: fal
 - Run tool, skill, and PTC tests: `cd code-examples && npm ci && npm test`
 - Run the 20-caller concurrency quota regression tests: `npm run build && node --test --test-name-pattern="TaskQuotaGuard" dist/tests/cloud-production-guards.test.js`
 - Run the zero-mock hygiene staging lab: `npm run demo:mcp-lab`
-- Continue to [Chapter 5: Memory, File-First Architecture, and ACL Hybrid Retrieval](./ch05-memory-and-filesystem.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 5: Memory, File-First Architecture, and ACL Hybrid Retrieval](./ch05-memory-and-filesystem.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

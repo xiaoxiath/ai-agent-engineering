@@ -145,4 +145,4 @@ Start every new system at **Tier L1**; promote to **L2** or **L3** only when fai
 - Toggle ACL pre-filter vs post-filter live in your browser (zero backend): [Hybrid Search & Document Permissions Lab (`/en/labs/#acl`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/#acl)
 - Inspect the standalone failure repro: [`code-examples/cases/acl-double-filter/README.md`](../../code-examples/cases/acl-double-filter/README.md)
 - Run conformance check `INV-04`: `cd code-examples && npm ci && npm run test:conformance`
-- Continue to [Chapter 6: Sandbox, Execution-Domain Isolation, and Credential Egress](./ch06-sandbox-and-isolation.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 6: Sandbox, Execution-Domain Isolation, and Credential Egress](./ch06-sandbox-and-isolation.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

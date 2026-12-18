@@ -143,4 +143,4 @@ Canary new sessions at 1%, 10%, then 100%. Pin active sessions. Store `schemaVer
 ## Verify Locally & References
 
 - Run conformance check `INV-11` and gateway/413 tests (`model-gateway.ts`, `bounded-request-body.ts`): `cd code-examples && npm ci && npm run test:conformance && npm test`
-- Continue to [Chapter 13: The Open Protocol Stack — MCP, A2A, ACP, AG-UI, and A2UI](./ch13-open-protocol-stack.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 13: The Open Protocol Stack — MCP, A2A, ACP, AG-UI, and A2UI](./ch13-open-protocol-stack.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

@@ -93,7 +93,9 @@ An orchestrator can dispatch specialists and keep responsibility for the final a
 
 A refund inquiry with a clear owner suits a handoff. A request that spans shipping and invoicing can bounce between specialists. Keep one coordinator with discoverable tools and skills in that case. Inside one application, ordinary calls and typed state transfer suffice. Use [A2A](./ch13-open-protocol-stack.md) when independent systems must advertise capabilities and exchange tasks across a trust boundary.
 
-For a generator-verifier loop, run compilers, tests, schema checks, or query-plan checks first. Give a model reviewer a fresh context, the candidate, and a concrete rubric for the remaining judgment. Return structured reasons for rejection. Cap revision rounds at two or three, impose a cost ceiling, and escalate unresolved disagreements. A vague request to improve the tone supplies no stable stopping rule.
+For a generator-verifier loop, run compilers, tests, schema checks, or query-plan checks first. Give a model reviewer a fresh context, the candidate, and a concrete rubric for the remaining judgment. Return structured reasons for rejection. Cap revision rounds at two or three, impose a cost ceiling, and escalate unresolved disagreements. A vague request to improve the tone supplies no stable stopping rule. Real-world automation confirms the failure mode: Anthropic reported in December 2026 (Appendix B) that one PR with unthrottled style nits looped through **more than 50 rounds of automated review and fixes overnight** (each nit triggered a new commit and another review). Bound automated review-fix loops with incremental diff-only re-review, a strict Nit cap (such as at most five), and a hard round limit.
+
+Watch for **enforcement-scope drift** when one coordinator spawns remote worker threads. In the same December 2026 guidance, Claude Code `Projects` (beta) cloud threads read root `CLAUDE.md` but do **not** load repository `.claude/settings.json` `deny` rules or hooks—even though local and single-repo cloud sessions do. Scope project-level secrets and allowed hosts to what is safe for *every* thread, and rely on uniform remote PR CI, `CODEOWNERS`, and required branch protection as the final merge gate ([Chapters 9](./ch09-security-and-least-agency.md) and [15](./ch15-case-coding-agent.md)).
 
 ## 7.5 Choose the smallest useful runtime
 
@@ -118,4 +120,4 @@ These trade-offs describe the edition's framework snapshot. Choose by the state 
 ## Verify Locally & References
 
 - Exercise read-only subagent concurrency, fault isolation, and real `git worktree` diffs in [`sandbox-multiagent-runtime.test.ts`](../../code-examples/tests/sandbox-multiagent-runtime.test.ts): `cd code-examples && npm ci && npm test`
-- Continue to [Chapter 8: Control Plane, Event Sourcing, and Durable Execution](./ch08-control-plane-and-durability.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 8: Control Plane, Event Sourcing, and Durable Execution](./ch08-control-plane-and-durability.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

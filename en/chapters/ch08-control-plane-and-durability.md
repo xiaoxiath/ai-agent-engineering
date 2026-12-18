@@ -128,4 +128,4 @@ For scheduled jobs, filter idle events before spending tokens, alert on unexpect
 
 - Run conformance check `INV-09` and cloud durability tests (`durable-runner.ts`, `immutable-callback.ts`, `file-lock.ts`): `cd code-examples && npm ci && npm run test:conformance && npm test`
 - Inspect the standalone failure repro: [`code-examples/cases/tainted-checkpoint-replay/README.md`](../../code-examples/cases/tainted-checkpoint-replay/README.md)
-- Continue to [Chapter 9: Agent Security, Threat Models, and Least Agency](./ch09-security-and-least-agency.md) · Canonical sources: [Appendix B (148 Primary References)](../../appendix/appendix-b-references.md)
+- Continue to [Chapter 9: Agent Security, Threat Models, and Least Agency](./ch09-security-and-least-agency.md) · Canonical sources: [Appendix B (150 Primary References)](../../appendix/appendix-b-references.md)

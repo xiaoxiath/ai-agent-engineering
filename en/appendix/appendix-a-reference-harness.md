@@ -59,4 +59,4 @@ OPENAI_API_KEY="sk-..." OPENAI_MODEL="custom-model" \
 
 - Default tests (85), conformance checks (12), offline benchmark (20 tasks), and 5 offline demos use deterministic providers against **real local filesystems, subprocesses, `git worktree`, cross-process file locks, `node:http` gateways, OS process restarts, and loopback `127.0.0.1` HTTP MCP servers**.
 - `LocalRestrictedSandbox` is intended for trusted repositories, **not** multi-tenant untrusted code execution; replace with Firecracker, E2B, or gVisor in multi-tenant production.
-- Full 148 canonical primary-source references live in [Appendix B](../../appendix/appendix-b-references.md); multi-model adversarial review logs and ecosystem snapshots live in [Appendix E](../../appendix/appendix-e-snapshots-and-triad.md).
+- Full 150 canonical primary-source references live in [Appendix B](../../appendix/appendix-b-references.md); multi-model adversarial review logs and ecosystem snapshots live in [Appendix E](../../appendix/appendix-e-snapshots-and-triad.md).

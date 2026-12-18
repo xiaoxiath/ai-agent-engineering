@@ -40,7 +40,7 @@ npm run demo:interaction   # 第 14 章多端并发审批、浏览器接管 epoc
 ### 为什么它不是一篇 AI 拼凑的长文
 
 - **正文里的代码就是仓库里的代码**：30 段源码摘录由 `scripts/verify-book.mjs` 逐字节比对源文件和行号，只改代码不改书 CI 就会失败。
-- **每条事实能追到出处**：各章末引用与[附录 B](appendix/appendix-b-references.md) 的 **148 篇**一手论文、协议规范和开源源码链接一一对应并由脚本校验；434 条相对链接和 71 处行号范围逐条核验。
+- **每条事实能追到出处**：各章末引用与[附录 B](appendix/appendix-b-references.md) 的 **150 篇**一手论文、协议规范和开源源码链接一一对应并由脚本校验；435 条相对链接和 71 处行号范围逐条核验。
 - **每个数字由脚本算出**：章数、字数、SVG 数、TS 行数、测试数由 `computeBookStats()` 从仓库实时计算后写入在线站。
 - **每次提交跑全链路门禁**：CI 依次执行 `typecheck` → 85 项测试 → 12 项合规 → 20 题基准 → 全书校验（含 46 张中文 SVG + 12 张英文 SVG 的严格 XML 合法性与 ≥10px 字号检查，以及中/英文全站与离线 HTML 构建）。
 - **推断与实测分开标注**：凡标明“工程经验”“架构推断”“教学合成场景”的段落均明示非实测内容；生态快照与多模型对抗评审记录公开收录于[附录 E](appendix/appendix-e-snapshots-and-triad.md)。
@@ -77,7 +77,7 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 | **第 4 部分：安全与最小代理权** | [第 9 章](chapters/part-04-security-trust/ch09-security-and-least-agency.md) | 面对 OWASP Agentic Top 10 (2026)、致命三要素与 MCP Tool Poisoning，如何用信息流隔离、单次绑定审批与工具指纹固定守住边界？ |
 | **第 5 部分：评估、观测与生产基础设施平台** | [第 10 章](chapters/part-05-eval-observability/ch10-evals-and-benchmarks.md) – [第 12 章](chapters/part-05-eval-observability/ch12-production-platform.md) | 如何用终态 Grader、`pass@k`/`pass^k` 驯服随机性？如何算清 *Cost per Solved Task* 与四档模型选型？如何落地原生透传网关、413 边界、WarmPool 空闲整理器与 Agent 上云？ |
 | **第 6 部分：开放协议、交互工程与实战案例** | [第 13 章](chapters/part-06-protocols-cases/ch13-open-protocol-stack.md) – [第 16 章](chapters/part-06-protocols-cases/ch16-case-browser-and-enterprise.md) | MCP `2026-07-28` / A2A / ACP / AG-UI / A2UI 如何协同？6 类 Agent 如何做好用户交互、UI 防欺骗投影与并发接管？Coding、Browser 与企业交易型 Agent 如何组装上线？ |
-| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、148 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
+| **附录 A – E** | [附录 A](appendix/appendix-a-reference-harness.md) – [附录 E](appendix/appendix-e-snapshots-and-triad.md) | 章节→源码→测试→命令索引、150 篇一手出处、生产上线检查清单、中英文术语表、生态快照与多模型对抗评审闭环 |
 
 ### 按角色推荐阅读路线
 
@@ -104,7 +104,7 @@ OPENAI_API_KEY="sk-..." npm run demo:live  # 可选：接入真实 OpenAI 兼容
 
 # 在仓库根目录校验全书、构建静态阅读站或导出离线电子书
 cd ..
-node scripts/verify-book.mjs          # 校验 30 段源码摘录、中英文链接、行号、46+12 张 SVG 与 148 篇出处
+node scripts/verify-book.mjs          # 校验 30 段源码摘录、中英文链接、行号、46+12 张 SVG 与 150 篇出处
 node scripts/build-site.mjs           # 导出多页在线阅读站（含 16 章中/英文站、/labs/ 与 /en/labs/）到 site-dist/
 node scripts/build-book.mjs           # 导出中文单文件离线 HTML 与纯矢量 PDF 到 dist/
 node scripts/build-book.mjs --lang en # 导出英文 16 章精编版离线 HTML 与纯矢量 PDF 到 dist/

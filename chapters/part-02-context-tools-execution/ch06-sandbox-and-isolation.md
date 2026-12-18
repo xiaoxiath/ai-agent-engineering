@@ -32,7 +32,7 @@
 
 这是最轻的一层：不启动虚拟化，直接在宿主机进程模型之上叠加约束。需要严格区分两个子层级：仅靠应用层的**受信命令包装器（Trusted-Command Subprocess Wrapper）**——如可执行命令白名单、强制 **`shell: false`** 杜绝 Shell 元字符注入、`fs.realpath` 工作目录校验与环境变量脱敏——本质上仍在宿主机 OS UID 权限下运行，**并不是真正的文件系统监狱**；只有进一步叠加操作系统级强制访问控制（如 Linux 的 **Bubblewrap + Landlock LSM + Seccomp-BPF**，或 macOS 的 **Seatbelt**），才能在内核侧把子进程允许读写的路径、网络和系统调用收紧到最小集合。生产落地中，OpenAI Codex（`openai/codex`）[15] 采用了**「声明式命令策略（`execpolicy`）+ 沙箱优先、受阻再进程内升权（Sandboxed-First → In-Band Escalation）」**模式：命令先过允许/询问/禁止三态规则表，再默认落进断网只读或工作区受限的本地 OS 沙箱静默运行；只有当命令被沙箱挡下且确实需要突破边界（如联网拉依赖）时，才由 Agent 附带上下文理由触发人类审批——在不降低默认拒绝底线的前提下，大幅削减无意义的同步弹窗（呼应第 14 章可逆性兑换律）。
 
-> **失效边界（严守红线）**：即便叠加了本地 OS 沙箱，该层级仍与宿主机共享同一内核；而仅靠应用层命令包装器时，若白名单放行了参数可读取任意路径的工具（如 `cat /etc/hosts`）或自带脚本/配置钩子的工具（如 `git -c`、`npm run`、`python3`），子进程依然具备宿主机当前 UID 的文件读写与网络权限。因此它**只适合开发者本机的受控单人场景**，**不可用于多租户 SaaS 生产环境或执行不可信代码**。
+> **失效边界（严守红线）**：即便叠加了本地 OS 沙箱，该层级仍与宿主机共享同一内核；而仅靠应用层命令包装器时，若白名单放行了参数可读取任意路径的工具（如 `cat /etc/hosts`）或自带脚本/配置钩子的工具（如 `git -c`、`npm run`、`python3`），子进程依然具备宿主机当前 UID 的文件读写与网络权限。2026 年 12 月 Anthropic 针对 Claude Code 本地沙箱的公开实践指南进一步印证了四条具体边界 [16]：① 仅靠命令文本级的 `deny` 规则拦不住 `npm test` 里被投毒的 `node_modules` 依赖在运行期直接读取 `.env` 或 SSH 密钥并外发，因此本地沙箱需配合严格模式（如 `allowUnsandboxedCommands: false`、`failIfUnavailable: true` 并从 `credentials.envVars` 剔除 Shell 导出的令牌）兜底常见失误；② **本地沙箱只能拦错、并非硬安全边界**，且默认只覆盖 Shell 子命令及其派生进程——**Agent 自身的文件工具、MCP Server 与本地 Hooks 均运行在沙箱之外**；③ 克隆下来的陌生仓库自带的 `.claude/settings.json` 可能放宽甚至关闭用户本机的沙箱配置，启动前必须先行审查；④ 会话整体仍运行在存有个人凭证与私密文件的开发机上。因此，本地 OS 沙箱**只适合开发者本机的受控单人场景**，**不可用于多租户 SaaS 生产环境或执行不可信代码**。
 
 ### 层级 2：用户态应用内核（gVisor）
 
@@ -120,6 +120,8 @@ Cloudflare 的 *Code Mode* 实践正是这一思路的典型代表：Agent 把�
 ![图 6-3：零密钥沙箱与 TLS 终结 Egress Proxy 鉴权注入时序](../../assets/diagrams/ch06-credential-egress-proxy.svg)
 
 这样一来，即便沙箱彻底被攻陷，攻击者翻遍内存和磁盘也找不到一把真实密钥；即使他拿着占位令牌去调用授权上游，也被锁死在该任务身份允许的 HTTP 方法、资源/参数作用域、无未校验重定向与限流配额之内。
+
+这一机制已在 2026 年主流托管云端编码会话中落地为标准产品分层：例如 Claude Code 云端环境显式将普通 `Environment variables`（仅放测试值与非敏感配置，Agent 可直接读取）与 **`Network secrets`**（真实 API Key 在 HTTP 请求离开容器之后由外部代理注入，Agent 可以调用上游接口却永远看不到密钥原文）彻底切开 [16]。但企业选型时也必须看清托管云会话的合规边界：同一份 2026 年 12 月官方文档明确注明，其托管云端会话目前**不支持** API Key 计费直连、第三方云厂商渠道、零数据留存（Zero Data Retention, ZDR）或客户托管加密密钥（CMEK），自托管环境尚在演进阶段 [16]。这恰恰解释了为何对数据主权与 ZDR 有硬要求的企业，不能把安全边界全部外包给托管云桌面，而必须掌握本章的**自托管 MicroVM + TLS 终结出站代理**与第 12 章的协议原生网关架构。
 
 **深坑二：放任沙箱自由访问公网与内网。** 生产沙箱的网络默认策略必须是 **Default-Deny（默认全拒绝）**，按任务白名单放行（工程经验）：
 
@@ -225,7 +227,7 @@ export interface LocalSandboxPolicy {
 
 > **2026 生态版本快照**
 >
-> 2026 年生产级 Agent 沙箱已稳定收敛为三条通用隔离主线加一条正交轻量分支：**Firecracker MicroVM**（独立 Guest Linux 内核，代表开源运行时 **E2B** 提供带保留期约束的 Pause/Resume）、**gVisor** 用户态内核（代表平台 **Modal Sandboxes**，对弹性 GPU 与无 KVM 云机友好）、**多层级研发工作空间**（**Daytona** 默认亚 90ms OCI/Linux 容器 + 按需硬件虚拟化 **VM Sandboxes**），以及专攻短生命周期 JS/TS/Wasm 编排的 **V8 Isolates**（Cloudflare Code Mode）。安全基准对齐 **OWASP Top 10 for Agentic Applications for 2026（2025-12-09）** 的 **ASI05（Unexpected Code Execution）**，零密钥沙箱 + TLS 终结 Egress Proxy + Default-Deny 网络成为多租户底线。完整参考与版本索引见 [附录 B](../../appendix/appendix-b-references.md)。
+> 2026 年生产级 Agent 沙箱已稳定收敛为三条通用隔离主线加一条正交轻量分支：**Firecracker MicroVM**（独立 Guest Linux 内核，代表开源运行时 **E2B** 提供带保留期约束的 Pause/Resume）、**gVisor** 用户态内核（代表平台 **Modal Sandboxes**，对弹性 GPU 与无 KVM 云机友好）、**多层级研发工作空间**（**Daytona** 默认亚 90ms OCI/Linux 容器 + 按需硬件虚拟化 **VM Sandboxes**），以及专攻短生命周期 JS/TS/Wasm 编排的 **V8 Isolates**（Cloudflare Code Mode）。在产品落地层，Claude Code 2026 年底实践同时展示了本地 OS 沙箱的覆盖边界（不含宿主文件工具/MCP/Hooks）、云端 `Network secrets` 外部注入，以及托管云会话在 ZDR / CMEK / 第三方云渠道上的企业合规缺口 [16]。安全基准对齐 **OWASP Top 10 for Agentic Applications for 2026（2025-12-09）** 的 **ASI05（Unexpected Code Execution）**，零密钥沙箱 + TLS 终结 Egress Proxy + Default-Deny 网络成为多租户底线。完整参考与版本索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 ---
 
@@ -268,3 +270,5 @@ export interface LocalSandboxPolicy {
 [14] Turso Database. *AgentFS (`tursodatabase/agentfs`) — SQLite-Backed Filesystem for AI Agents*. https://github.com/tursodatabase/agentfs — 将 Agent 文件树、KV 状态与操作审计封装于单 SQLite 文件并支持写时复制（CoW）隔离与快照，支撑本章 6.3 节文件层状态沙箱分析。
 
 [15] OpenAI. *Codex CLI (`openai/codex`) — `codex-rs/execpolicy` & Local OS Sandboxing*. https://github.com/openai/codex — 官方开源编码 Agent 仓库，包含基于 Starlark 规则的声明式命令策略引擎 `execpolicy`、macOS Seatbelt / Linux Bubblewrap+Landlock+Seccomp 沙箱及受阻升权机制，支撑本章 6.2 节本地 OS 沙箱工程实践。
+
+[16] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 6.2 节关于本地 OS 沙箱配置项与覆盖边界（不含文件工具/MCP/Hooks、仓库 `.claude/settings.json` 可覆盖放宽），以及第 6.4 节关于云端 `Network secrets` 出站注入与托管云会话 ZDR/CMEK 企业合规缺口的一手说明。

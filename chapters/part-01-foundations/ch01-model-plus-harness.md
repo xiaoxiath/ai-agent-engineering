@@ -140,7 +140,7 @@ Anthropic [3] 与 OpenAI [8] 的工程指南都划出了同一条清晰分界线
 | **最小契约与上下文卫生**（Guides） | 持续升值，直接决定缓存命中率与推理清晰度 | 稳定前缀排列、高信噪比工具 Schema、可逆截断与按需加载 | **重兵投入**（第 3、4 章） |
 | **确定性安全与审计边界** | 永不过时，概率系统永远不能自己担保安全 | 最小权限策略引擎、污点外泄阻断、不可逆操作审批中断、事件溯源 | **死守底线**（第 8、9、11 章） |
 
-这条演进规律同样适用于仓库指令文件本身——可称之为**提示词衰减（Prompt Decay）**。Anthropic 团队在 2026 年 12 月总结长时自主会话的实践复盘中指出：过去为早期模型写下的全大写 `IMPORTANT` / `MUST` 强调语、手工维护的目录树说明、`"Think hard"` 类催促语、保姆式分步 SOP、针对数月前旧模型失误打的补丁，以及本应交给 Linter 或 Hook 检查的格式规则，换到更强的新一代前沿模型上不仅多余，还会导致模型过度套用启发式规则、偏离主任务 [20]。因此，`AGENTS.md` / `CLAUDE.md` 应只保留**无法直接从代码库读出的不可变事实**（例如外部遗留服务依赖关系、精确测试命令与业务红线），把确定性检查下沉到 Linter、Hook 与 CI，并在每次模型大版本升级时显式审计并删减过期指令（例如 Claude Code 在 2026 年 12 月提供的 `/doctor prompt-audit` 审计命令，仅作当年工具快照）[20]。
+这条演进规律同样适用于仓库指令文件本身——本书将其概括为**提示词衰减（Prompt Decay）**。Anthropic 在 2026 年 12 月面向长时自主会话的实践指南中逐项梳理了升级模型后通常可以删减的旧规则 [20]：手工维护的代码目录树（模型会直接读代码且文档很快过时）、`"Think hard"` 或 `"be thorough"`（已改为通过 effort 档位控制）、全大写 `IMPORTANT` / `MUST` 强调语（会导致模型过度宽泛地套用，保留规则本身即可但改写为普通陈述句）、保姆式分步说明（明确目标后模型可自行选择步骤，真正固定的操作流程如发布更适合放进 Skill）、几个月前针对旧模型失误打的补丁，以及本应交给 Linter 或 Hook 自动检查的格式规则。因此，`AGENTS.md` / `CLAUDE.md` 应只保留**无法直接从代码库读出的不可变事实**（例如外部遗留服务依赖关系与精确测试命令），把确定性检查下沉到 Linter、Hook 与 CI，并在每次模型大版本升级时显式审计并删减过期指令（例如 Claude Code 在 2026 年 12 月提供的 `/doctor prompt-audit` 审计命令，仅作当年工具快照）[20]。
 
 这里必须显式划清**薄 Harness 哲学的失效边界**：**「薄」绝不等于「放任不管」，更不等于把安全寄托在更聪明的模型上。**
 
@@ -318,4 +318,4 @@ export type StopReason =
 
 [19] Anthropic. *Prompt caching — Claude Platform Docs*. https://platform.claude.com/docs/en/build-with-claude/prompt-caching — 支撑第 1.5 节关于 Cache Read 为基准输入价 0.1×（省 90%）、5 分钟 TTL 写入 1.25× 及 1 小时 TTL 写入 2× 的官方计费规则。
 
-[20] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 1.4 节关于长时自主会话中的提示词衰减（Prompt Decay）、精简仓库指令仅留不可推断事实及模型升级审计（`/doctor prompt-audit`）的一手实践总结。
+[20] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 1.4 节关于随模型演进精简过时仓库指令（仅留代码库不可推断事实、将确定性检查移交 Linter/Hook）及使用 `/doctor prompt-audit` 审计的一手实践指南。

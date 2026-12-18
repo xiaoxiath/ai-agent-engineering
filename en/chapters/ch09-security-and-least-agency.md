@@ -99,9 +99,9 @@ export interface ApprovalGrant {
 
 Make everything `ask_human` and within three days people approve without reading. That is ASI09 working as described. Anthropic's August 2026 Auto Mode study (Appendix B) quantified the gap: production users approve **97%** of manual permission prompts in Claude Code. In a controlled experiment with **1,053 paid professional testers** where one prompt mid-session was swapped for a clearly dangerous command, humans blocked only **13.6% (143 of 1,053)** while auto mode's classifier blocked **89% (937 of 1,053)** (head-to-head: auto mode blocked **800** commands humans approved, whereas humans blocked **6** that auto mode allowed). Human detection fell from roughly **17%** early in a session to roughly **5%** after **50 or more prior prompts**, while auto mode stayed flat regardless of session length.
 
-*Architectural red line:* an 89% classifier dramatically outperforms fatigued human clicking, **yet still leaves an 11% gap**. Treat a probabilistic safety classifier as a triage and risk-reduction layer—**never as a deterministic security boundary** for irreversible actions or secret exfiltration.
+*Architectural red line:* on this planted-command test set, humans missed ~**86.4%** (910 of 1,053) while auto mode missed ~**11.0%** (116 of 1,053)—note that both Anthropic articles caution that this controlled test cannot be extrapolated directly to real-world incident rates. Even on that test set, an **11% miss gap** remains. Treat a probabilistic safety classifier as a triage and risk-reduction layer—**never as a deterministic security boundary** for irreversible actions or secret exfiltration.
 
-Aim human review at high-impact, irreversible, or over-threshold actions (heuristic tiering, aligned with the reversibility criterion from Anthropic's Dec 2026 guidance: mistakes you can `git revert` can stay in sandboxed triage, while discarding uncommitted work, exposing `.env`, `npm publish`, or merging PRs need deterministic rules and environment boundaries):
+Aim human review at high-impact, irreversible, or over-threshold actions (heuristic tiering, aligned with the reversibility criterion from Anthropic's Dec 2026 playbook: mistakes you can `git revert` can stay in sandboxed triage, while discarding uncommitted work, exposing `.env`, `npm publish`, or merging PRs need deterministic rules and environment boundaries):
 
 | `sideEffect` | Default | Controls |
 |---|---|---|
@@ -116,13 +116,13 @@ Render `toolCall.name` and the structured `arguments` with deterministic code. A
 
 String-based `deny` rules are tripwires, not walls (Anthropic Dec 2026 practice, Appendix B): `Bash(git checkout -- *)` blocks `git checkout -- .`, but misses `git checkout .` and `sh -c 'git checkout -- .'`; `Read(.env)` does not automatically block `.env.production`; and a benign-looking `npm test` lets a compromised dependency read `.env` at runtime. Starting from a **subdirectory** skips root `.claude/settings.json` rules altogether, while a cloned repository's `.claude/settings.json` can weaken local sandbox settings.
 
-Worse, configuration enforcement drifts across execution surfaces (Dec 2026 Claude Code snapshot):
+Worse, configuration enforcement drifts across execution surfaces (engineering matrix compiled from Anthropic's Dec 2026 Claude Code playbook and extended by this book to include `CODEOWNERS`/branch protection on the final row):
 
 | Control / gate | Local session | Cloud single-repo session | Multi-session orchestrator thread (`Projects` beta) |
 |---|---|---|---|
 | Root `CLAUDE.md` | Loaded | Loaded | Loaded (soft guide only) |
-| Repo `.claude/settings.json` `deny` rules and hooks | Loaded (from repo root) | Loaded (if branch is pushed) | **Not loaded** |
-| **Remote PR CI + `CODEOWNERS` + required branch rules** | **Enforced** | **Enforced** | **Enforced (authoritative merge gate)** |
+| Repo `.claude/settings.json` `deny` rules and hooks | Loaded (from repo root) | Loaded (GitHub clone requires pushed branch; **does not cover built-in GitHub tools**) | **Not loaded** (run the thread locally if repo rules/hooks must apply) |
+| **Remote PR CI** (extended by this book with **`CODEOWNERS` + required branch rules**) | **Enforced** | **Enforced** | **Enforced (authoritative merge gate once branch protection is enabled)** |
 
 Never treat repository-local agent rules as the sole security boundary across execution modes. Push authoritative enforcement down to the execution environment (MicroVM + zero-credential egress proxy) and remote platform controls (PR CI, `CODEOWNERS` backed by required branch rules, and deployment secrets isolated in a default-branch-only environment).
 
@@ -138,7 +138,7 @@ From control-plane practice (the `pingdotgg/t3code@42444929` and Pi integration)
 
 > **Failure boundaries.** (1) Provenance tagging is the adapter's job. The loop defaults to `"tool_output"`, so MCP, web, mail, and browser adapters must set `untrusted_external` explicitly. (2) Session-level taint over-blocks. Delegate browsing to read-only subagents ([Chapter 7](./ch07-multi-agent-and-worktrees.md)), or adopt CaMeL-style field lineage. (3) Free-text subagent summaries can carry second-order injection, so use schema extraction. (4) In production, model exfiltration and irreversibility as orthogonal flags, not one enum.
 
-> **2026 ecosystem snapshot.** Enduring: no code/data boundary in attention, cutting a trifecta leg, control/data separation, fail-closed policy, probabilistic classifier != deterministic security boundary, cross-surface enforcement parity, action-bound single-use approvals (signed across trust boundaries), contract fingerprints, and least agency. Time-bound: OWASP ASI01–ASI10, OWASP MCP Top 10 (2025), MCP `2026-07-28` OAuth constraints, CaMeL's 77% vs. 84%, Anthropic's Aug 2026 Auto Mode study (13.6% vs. 89% across 1,053 testers), and Dec 2026 Claude Code `Projects` enforcement scope. See [Appendix B](../../appendix/appendix-b-references.md).
+> **2026 ecosystem snapshot.** Enduring: no code/data boundary in attention, cutting a trifecta leg, control/data separation, fail-closed policy, probabilistic classifier ≠ deterministic security boundary, cross-surface enforcement parity, action-bound single-use approvals (signed across trust boundaries), contract fingerprints, and least agency. Time-bound: OWASP ASI01–ASI10, OWASP MCP Top 10 (2025), MCP `2026-07-28` OAuth constraints, CaMeL's 77% vs. 84%, Anthropic's Aug 2026 Auto Mode study (13.6% vs. 89% across 1,053 testers), and Dec 2026 Claude Code `Projects` enforcement scope. See [Appendix B](../../appendix/appendix-b-references.md).
 
 ## Exercises
 

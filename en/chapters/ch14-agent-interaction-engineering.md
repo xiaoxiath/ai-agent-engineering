@@ -19,7 +19,7 @@ Chat with streaming Markdown was built for stateless Q&A. Applied to long-runnin
 
    [Chapter 2](./ch02-minimal-agent-loop.md)'s `SteeringQueue` injects language into the next turn and **cannot stop calls already dispatched**. Negotiated direction can live in prompts. Hard lines belong in a deterministic `preToolUse` hook.
 3. **No artifact anchors**, so review means digging through chat.
-4. **One-way doors force rubber-stamping.** Without checkpoints, worktrees, and undo, teams add a confirmation to every step. Anthropic's August 2026 study (Appendix B) makes the cost concrete: users approve **97%** of manual permission prompts, and across **1,053 paid testers** humans caught only **13.6%** of swapped dangerous commands—dropping from ~**17%** early in a session to ~**5%** after **50+ prior prompts** (ASI09, [Chapter 9](./ch09-security-and-least-agency.md)).
+4. **One-way doors force rubber-stamping.** Without checkpoints, worktrees, and undo, teams add a confirmation to every step, and operators quickly fall into reflexive clicking without reading arguments. Anthropic's August 2026 study (Appendix B) makes the cost concrete: users approve **97%** of manual permission prompts, and across **1,053 paid testers** humans caught only **13.6%** of swapped dangerous commands—dropping from ~**17%** early in a session to ~**5%** after **50+ prior prompts** (ASI09, [Chapter 9](./ch09-security-and-least-agency.md)).
 5. **Operators become tab pollers** at eight concurrent agents.
 6. **Trusting the model's self-report.** "Refund sent" rendered from model prose, not tool receipts, eventually produces state divergence nobody can trace.
 

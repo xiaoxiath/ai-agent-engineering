@@ -198,8 +198,8 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
    如果 Agent 需要翻查 20 个源码文件或遍历十几页接口文档才能定位一个配置项，把这些原始探索过程全留在主上下文里，哪怕后面做了压缩，也已经平白付出了多轮巨额输入费和缓存重算税。面对高噪音、低信息密度的只读调研，更优解是采用 Anthropic 提倡的**子 Agent 上下文隔离** [3]：把脏活交给独立上下文的只读子 Agent，主线程只接收那几百字的最终结论。
 4. **反模式四：混淆“单会话工作上下文”与“跨会话长期记忆”**
    上下文压缩只负责管好一次运行里的“工作内存”。如果你的系统试图把用户过去三个月的所有历史对话全部拼接到前缀里充当“记忆”，既会让缓存失效频繁，又会因为新旧事实冲突引发严重 Context Rot。跨会话的事实演进、时效淘汰与按需检索，应当交由独立的持久化记忆与混合检索层处理（详见第 5 章）。
-5. **反模式五：让过时的模型补丁与代码目录树在静态前缀里只增不减（Prompt Decay）**
-   守住静态前缀稳定，并不意味着把 `AGENTS.md` / `CLAUDE.md` 当成永不清理的垃圾桶。Anthropic 2026 年 12 月的实践总结明确提醒 [10]：手工描述目录结构（代码本身即可读取且文档很快过时）、全大写 `IMPORTANT` / `MUST` 强调词、`"Think hard"` 类冗余提示、固定分步指令、针对几个月前旧模型失误留下的补丁以及可交给 Linter 检查的格式规则，都会在每一轮固定侵蚀注意力预算并诱导前沿模型过度触发。应当只在静态前缀中保留代码库里看不出来的硬约束与运行命令，把确定性规范移交工具与 CI，并在每次升级底层模型时定期审计裁剪过期指令（如 Claude Code 的 `/doctor prompt-audit`）[10]。
+5. **反模式五：让过时的模型补丁与代码目录树在静态前缀里只增不减（本书称作 Prompt Decay）**
+   守住静态前缀稳定，并不意味着把 `AGENTS.md` / `CLAUDE.md` 当成永不清理的垃圾桶。Anthropic 在 2026 年 12 月的实践指南中逐项给出了常见可删减清单的理由 [10]：手工描述目录结构会很快过时（模型可直接读代码）、`"Think hard"` 等表述已交由 effort 档位控制、全大写 `IMPORTANT` / `MUST` 容易被模型过度宽泛套用、过细的分步说明与几个月前旧模型的排错补丁在新模型上往往不再需要，而格式类规范本就应交给 Linter 或 Hook。从本章上下文预算视角看（工程推断），把这些过期指令长期堆在静态前缀里，每一轮都在固定占用有限的注意力预算。应当只在静态前缀中保留代码库里看不出来的硬约束与精确运行命令，把确定性规范移交工具与 CI，并在每次升级底层模型时定期审计裁剪过期指令（如 Claude Code 的 `/doctor prompt-audit`）[10]。
 
 上下文管住了“放进窗口的东西越少越精、前缀越稳越省”，但还有一个巨大的上下文消耗大户尚未拆解：**工具本身**。当一个企业 Agent 要对接上百个内部接口与领域规范时，如果直接把全部工具 Schema 和操作手册塞进静态前缀，前缀再稳定也会先一步把窗口压垮。下一章，我们将直面工具系统的设计与规模化难题——从 ACI 设计哲学，一直走到 2026 年的延迟工具发现、Code Mode 与 `SKILL.md` 渐进披露。
 
@@ -240,4 +240,4 @@ function alignSplitIndex(messages: readonly Message[], desiredSplit: number): nu
 
 [9] Michael Bolin / OpenAI (2026-01-23). *Unrolling the Codex agent loop*. https://openai.com/index/unrolling-the-codex-agent-loop/ — 剖析 Codex 循环前缀稳定性与 `/responses/compact` 服务端不透明压缩载荷（`encrypted_content`）机制，支撑本章 3.3 节客户端结构化压缩与模型原生压缩的权衡分析。
 
-[10] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 3.4 节反模式五关于静态前缀提示词衰减（Prompt Decay）、剔除目录树描述与全大写强调语，以及随模型升级审计指令（`/doctor prompt-audit`）的一手实践。
+[10] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 3.4 节反模式五关于清理过时目录树描述、全大写强调语与旧模型补丁，以及随模型升级使用 `/doctor prompt-audit` 审计仓库指令的一手实践指南。

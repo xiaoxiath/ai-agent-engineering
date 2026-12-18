@@ -1,6 +1,6 @@
 # 《AI Agent 工程（第 2 版 / 2026）：从 Model + Harness 到生产级控制面》
 
-> **AI Agent Engineering (v2.3.0, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
+> **AI Agent Engineering (v2.3.0+, 2026): From Model + Harness to Production Control Planes** · **中文** | [English](./README.en.md)
 
 [![CI](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml)
 [![Online Book](https://img.shields.io/badge/Read_Online-GitHub_Pages-2563eb.svg)](https://xiaoxiath.github.io/ai-agent-engineering/)
@@ -47,7 +47,7 @@ npm run demo:interaction   # 第 14 章多端并发审批、浏览器接管 epoc
 
 | 在线阅读 | 浏览器互动实验（中 / 英） | 离线与国际入口 |
 |---|---|---|
-| **[在线阅读站（推荐）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>16 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 46 张 SVG | **[中文实验室 (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>**[English Labs (`/en/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)** | **[免费下载 v2.3.0 中 / 英文纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)**<br>**[English Concise Edition (`/en/`, 16 Ch)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
+| **[在线阅读站（推荐，同步 `main` 150 篇出处）](https://xiaoxiath.github.io/ai-agent-engineering/)**<br>16 章 + 5 篇附录 · `⌘K` 中英同义词全文检索 · 点击放大 46 张 SVG | **[中文实验室 (`/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/labs/)**<br>**[English Labs (`/en/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)** | **[免费下载 v2.3.0 中 / 英文纯矢量 PDF](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)**（148 篇出处快照）<br>**[English Concise Edition (`/en/`, 16 Ch)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** |
 
 ---
 

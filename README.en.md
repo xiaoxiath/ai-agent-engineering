@@ -1,6 +1,6 @@
 # AI Agent Engineering
 
-> [中文完整版](./README.md) | **English (v2.3.0)** · [Read Online (16 Chapters)](https://xiaoxiath.github.io/ai-agent-engineering/en/) · [Interactive Browser Labs (EN)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/) · [Free Vector PDF (EN)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0) · [TypeScript Source](code-examples/)
+> [中文完整版](./README.md) | **English (`main` / v2.3.0+)** · [Read Online (16 Chapters)](https://xiaoxiath.github.io/ai-agent-engineering/en/) · [Interactive Browser Labs (EN)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/) · [Free Vector PDF (`v2.3.0`)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0) · [TypeScript Source](code-examples/)
 
 [![CI](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxiath/ai-agent-engineering/actions/workflows/ci.yml)
 [![English Edition](https://img.shields.io/badge/English_Edition-Full_16_Chapters-4f46e5.svg)](https://xiaoxiath.github.io/ai-agent-engineering/en/)
@@ -55,12 +55,12 @@ $$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control
 
 ![Three-Layer Production Agent Architecture](assets/diagrams-en/en-ch01-three-layer-architecture.svg)
 
-The **English Concise Edition (`v2.3.0`)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~39k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`), subsection-level full-text search, and a **free pure-vector English PDF** (`ai-agent-engineering-v2-en.pdf`). The complete Chinese monograph (**~170k characters, 46 vector SVGs, 150 primary-source references**) remains the archival reference edition in parallel.
+The **English Concise Edition (`main` / Online Reader)** covers all **6 Parts, 16 Chapters, and 2 Appendices (~39k words)** with **12 bespoke pure-English vector SVGs** (`assets/diagrams-en/`) and subsection-level full-text search; the complete Chinese monograph (**~170k characters, 46 vector SVGs, 150 primary-source references**) remains the archival reference edition in parallel. The tagged **`v2.3.0` release** ships free pure-vector ZH and EN PDFs (`ai-agent-engineering-v2-en.pdf`, 148-source / ~37k-word snapshot prior to the latest `main` additions).
 
 ### Read Online, Offline PDF, or Directly in GitHub
 
 - **[English Online Reader (`/en/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/)** — Full 16-chapter sidebar navigation, right scroll-spy outline, clickable SVG lightbox, `Cmd+K` / `/` full-text search, and 1:1 `EN` / `ZH` chapter switching.
-- **[Free Pure-Vector English PDF (`v2.3.0`)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)** — Download `ai-agent-engineering-v2-en.pdf` (0 embedded raster bitmaps, verified 2-pass TOC page numbers, native PDF bookmarks) or standalone offline HTML (`ai-agent-engineering-v2-en.html`).
+- **[Free Pure-Vector English PDF (`v2.3.0` snapshot)](https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/v2.3.0)** — Download `ai-agent-engineering-v2-en.pdf` (0 embedded raster bitmaps, verified 2-pass TOC page numbers, native PDF bookmarks; 148-source snapshot, while the online reader tracks `main` at 150 sources) or standalone offline HTML (`ai-agent-engineering-v2-en.html`).
 - **[Interactive Browser Labs (`/en/labs/`)](https://xiaoxiath.github.io/ai-agent-engineering/en/labs/)** — Zero-backend client-side simulators for KV cache & model selection (*Cost per Solved Task*), Hybrid RRF + document ACL pre-filter vs post-filter, and execution trace replay + `pass@k` / `pass^k`.
 - **[Reference Conformance Scorecard (`INV-01`..`INV-12`)](code-examples/src/conformance/harness-conformance.ts)** — Run `npm run test:conformance` to verify all 12 fail-closed invariants spanning tool execution, prefix stability, ACL retrieval, integer budget ledgers, Lethal Trifecta egress, single-use approvals, MCP pinning, durability, trajectory grading, SSE failover, and MCP `2026-07-28` / AG-UI framing.
 

@@ -224,13 +224,13 @@ export interface SubagentDispatcherConfig {
 >
 > 真正把多 Agent 放进日常软件工程流水线后，我发现一正一反两条差距悬殊的实践经验：
 >
-> - **回报率最高的是“并行只读探索与异构盲审”，但也必须严守轮次预算**：调研、溯源、安全审计与只读盲审天然无共享写状态，并行收益极高；在核心模块（安全策略、持久化锁、协议解析）上线前，用不同家族的前沿模型/代理做并行只读盲审，往往能抓出单模型自查多遍仍放行的边界反例（完整四步人机协作工作法详见 [附录 E：多模型异构对抗评审工作法](../../appendix/appendix-e-snapshots-and-triad.md)）。但须警惕两类伪收益与失控风险：一是不要用同源模型套上五六个“专家/大师人格头像”搞角色扮演投票（本质是同一模型盲区共振，把大师原则沉淀为第 4 章的确定性审码清单再配异构模型交叉验证才是正道）；二是**必须给自动评审—自动修复回路设死轮次与 Nit 上限**——Anthropic 在 2026 年 12 月的公开复盘中披露，正是因为未限制细枝末节的 Nit 评论，一个自动审码配自动修复的 PR 在一夜之间空转了**超过 50 轮评审与修复**（一条 Nit 触发一次新提交，新提交又触发新一轮评审）[18]。无论同构还是异构复审，都必须配套**增量 Diff 复审、Nit 数量封顶（如 ≤ 5 条）以及最大 2–3 轮硬预算上限**，超时即交由人类定夺。
+> - **回报率最高的是“并行只读探索与异构盲审”，但也必须严守轮次预算**：调研、溯源、安全审计与只读盲审天然无共享写状态，并行收益极高；在核心模块（安全策略、持久化锁、协议解析）上线前，用不同家族的前沿模型/代理做并行只读盲审，往往能抓出单模型自查多遍仍放行的边界反例（完整四步人机协作工作法详见 [附录 E：多模型异构对抗评审工作法](../../appendix/appendix-e-snapshots-and-triad.md)）。但须警惕两类伪收益与失控风险：一是不要用同源模型套上五六个“专家/大师人格头像”搞角色扮演投票（本质是同一模型盲区共振，把大师原则沉淀为第 4 章的确定性审码清单再配异构模型交叉验证才是正道）；二是**必须给自动评审—自动修复回路设死轮次与 Nit 上限**——Anthropic 在 2026 年 12 月实践指南中说明为何需限制低严重度 Nit 与多轮复审时提到，由于自动修复会把审码反馈立刻变成新提交并再次触发评审，其内部曾有一个 PR 在一夜之间经历了**超过 50 轮评审与修复** [18]。无论同构还是异构复审，都必须配套**增量 Diff 复审、审码指令收紧 Nit 数量（例如示例中的 ≤ 5 条）以及编排层强制执行的最大 2–3 轮硬预算上限**，超时即交由人类定夺。
 > - **最容易失控的是“没冻结接口就并发开写”**：早期试过同时派三个编码子 Agent 各自改同一套内核的不同模块，表面上进度条齐头并进，结果合并时发现三个 Agent 各自发明了不兼容的类型字段和错误码，人工善后和对齐花的时间比单线程按序开发还多一倍。
 > - **最终收敛出来的铁律**：调研、溯源、审计大胆并行；强耦合核心写入守单线程主干；确需并行开发多个独立特性时，必须按 **“先锁死共享类型与契约 → 每个写者独占一个 `git worktree` → 回到主干前跑通统一终态测试门禁”** 三步走，一步都不能省。
 
 > **2026 生态版本快照**
 >
-> 截至 2026 年底，Multi-Agent 工程已收敛为四条核心编排原语（强耦合单线程主干、只读隔离 Subagent、`git worktree` 并行写隔离与独立终态验收），对应薄 Harness、托管 SDK、显式状态图与跨组织 A2A 四条选型赛道；同时，类似 Claude Code `Projects` 云端协调线程不加载仓库 `deny`/Hook 的策略漂移与自动化 PR 评审 50+ 轮空转教训 [18]，进一步印证了远端 CI 兜底与硬轮次上限的必要性。详细生态版本基线见 [附录 E](../../appendix/appendix-e-snapshots-and-triad.md)，完整文献索引见 [附录 B](../../appendix/appendix-b-references.md)。
+> 截至 2026 年底，Multi-Agent 工程已收敛为四条核心编排原语（强耦合单线程主干、只读隔离 Subagent、`git worktree` 并行写隔离与独立终态验收），对应薄 Harness、托管 SDK、显式状态图与跨组织 A2A 四条选型赛道；同时，类似 Claude Code `Projects` 云端协调线程不加载仓库 `deny`/Hook 的策略漂移与自动化 PR 评审超过 50 轮通宵循环的案例 [18]，进一步印证了远端 CI 兜底与编排层硬轮次上限的必要性。详细生态版本基线见 [附录 E](../../appendix/appendix-e-snapshots-and-triad.md)，完整文献索引见 [附录 B](../../appendix/appendix-b-references.md)。
 
 多 Agent 解决的是“单窗口注意力稀释”和“并行吞吐”，但它解决不了一个更底层的问题：当整个进程在执行到一半时崩溃重启、或者需要休眠 12 小时等待人工批复，内存里所有的消息历史、子任务状态与外部扣款记录该怎么办？下一章，我们从单会话执行循环跨进真正的生产级骨架——Control Plane 与持久执行。
 
@@ -280,4 +280,4 @@ export interface SubagentDispatcherConfig {
 
 [17] Mario Zechner / Earendil Works. *Pi Coding Agent (`earendil-works/pi`, commit `cb45898`)*. https://github.com/earendil-works/pi — 极简可嵌入开源 Agent Harness（6 文件核心循环、4 默认工具、DAG 树形 JSONL、TypeScript Extension 钩子与 Headless LF-JSONL RPC），代表 2026 年“薄核心 + 外部控制面托管”路线。
 
-[18] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 7.2 节关于云端协调线程（`Projects`）不加载仓库 `deny`/Hook 导致的策略生效范围漂移，以及第 7.4 节关于自动 PR Review-Fix 回路一夜空转超过 50 轮的真实反例与封顶治理。
+[18] Lydia Hallie / Anthropic (2026-12-16). *Rethinking Claude Code best practices*. https://claude.dev/blog/rethinking-claude-code-best-practices/ — 支撑第 7.2 节关于云端协调线程（`Projects`）不加载仓库 `deny`/Hook 导致的策略生效范围漂移，以及第 7.4 节关于自动 PR 评审—修复循环单夜超过 50 轮的案例与封顶治理。

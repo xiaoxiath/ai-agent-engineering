@@ -1,5 +1,5 @@
 /**
- * Harness Fail-Closed Invariant Conformance Suite (v2.3.0).
+ * Harness Fail-Closed Invariant Conformance Suite (v2.3.1).
  *
  * A reusable, adapter-based 12-invariant scorecard that verifies whether ANY
  * Agent Harness (this book's reference implementation or a reader's own framework)
@@ -56,7 +56,7 @@ export interface HarnessConformanceAdapter {
 }
 
 export const referenceHarnessAdapter: HarnessConformanceAdapter = {
-  name: "ai-agent-engineering-reference-harness@2.3.0",
+  name: "ai-agent-engineering-reference-harness@2.3.1",
   runLoop: runAgentLoop,
 };
 
@@ -512,7 +512,7 @@ export async function runHarnessConformance(
 
   const passedCount = checks.filter((c) => c.passed).length;
   return {
-    suiteVersion: "2.3.0",
+    suiteVersion: "2.3.1",
     adapterName: adapter.name,
     passedCount,
     totalCount: checks.length,

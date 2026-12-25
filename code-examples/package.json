@@ -1,6 +1,6 @@
 {
   "name": "ai-agent-engineering-harness",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "type": "module",
   "description": "Progressive, zero-dependency TypeScript reference Agent Harness accompanying AI Agent Engineering (v2.3).",

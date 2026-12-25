@@ -33,7 +33,7 @@ import {
 } from "./book-core.mjs";
 import { renderInteractiveLabsBody } from "./site-labs.mjs";
 
-const BOOK_VERSION = "v2.3.0";
+const BOOK_VERSION = "v2.3.1";
 const SITE_ORIGIN = "https://xiaoxiath.github.io/ai-agent-engineering";
 const REPO_URL = "https://github.com/xiaoxiath/ai-agent-engineering";
 const RELEASE_URL = `https://github.com/xiaoxiath/ai-agent-engineering/releases/tag/${BOOK_VERSION}`;
@@ -1680,7 +1680,7 @@ ${renderSearchModal(true)}
       }
       group.items.push(sec);
     }
-    const enHomeDesc = `Open-source AI Agent production engineering monograph (${BOOK_VERSION}, English Concise Edition). Verify locally in 30 seconds: npm run eval:offline reproduces NaiveLoop 20% vs GuardedHarness 100%, npm test runs ${stats.testCount} tests, test:conformance runs 12 Fail-Closed invariants. ${enStats.enChapterCount} chapters, ${enTotalSvgs} English vector SVGs, ${stats.tsLinesLabel} zero-dependency TypeScript lines, and free pure-vector PDF.`;
+    const enHomeDesc = `Open-source AI Agent production engineering monograph (${BOOK_VERSION}, English Concise Edition): ${enStats.enChapterCount} chapters, ${enTotalSvgs} English vector SVGs, ${stats.tsLinesLabel} zero-dependency TypeScript lines, ${stats.testCount} tests, 12 Fail-Closed conformance invariants, interactive browser labs, and free pure-vector PDF.`;
     const enHomeAlternates = [
       { hreflang: "zh-CN", href: `${SITE_ORIGIN}/` },
       { hreflang: "en", href: `${SITE_ORIGIN}/en/` },
@@ -1703,45 +1703,20 @@ ${renderTopbar("../", false, { lang: "en", switchHref: "../" })}
     <div>
       <div class="hero-kicker">SECOND EDITION · ${BOOK_VERSION} (2026) · ENGLISH EDITION · BY KEITH</div>
       <h1>AI Agent Engineering</h1>
-      <p class="hero-sub">An open-source production systems monograph for engineers and architects. Do not take ${escapeHtml(enStats.enWordsLabel)} on faith — verify 3 engineering invariants locally in 30 seconds first.</p>
+      <p class="hero-sub">An open-source production systems monograph for engineers and architects — decomposing agent prototypes into three verifiable, observable, and crash-recoverable engineering boundaries.</p>
       <div class="hero-formula">
         Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
       </div>
       <div class="hero-ctas">
-        <a class="cta-primary" href="#verify">Verify 3 Things First ↓</a>
-        <a class="cta-secondary" href="./preface/">Start Reading (Preface)</a>
-        <a class="cta-secondary" href="./labs/">Zero-Backend Labs</a>
-        <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">Free Vector PDF (EN)</a>
+        <a class="cta-primary" href="./preface/">Start Reading →</a>
+        <a class="cta-secondary" href="./labs/">Interactive Labs</a>
+        <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">Free Vector PDF (${BOOK_VERSION})</a>
+        <a class="cta-secondary" href="#verify">Run Reference Harness</a>
         <a class="cta-secondary" href="../" data-lang-switch="1">中文完整版</a>
         <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub</a>
       </div>
     </div>
     <div>${renderEnHomeEmblemSvg()}</div>
-  </section>
-
-  <section id="verify" aria-label="30-Second Local Verification" style="margin:0 0 30px 0;">
-    <h2 style="margin:0 0 6px 0;font-size:22px;">Verify 3 Things First, Then Decide Whether to Read</h2>
-    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Requires Node.js &ge; 22, zero third-party runtime dependencies, and no API key.</p>
-    <div class="home-feature-grid" style="margin-bottom:14px;">
-      <div class="home-feature-card">
-        <strong>① 20-Task Offline Suite: Naive vs Guarded</strong>
-        <span><code>npm run eval:offline</code> → NaiveLoop <b>20.0%</b> vs GuardedHarness <b>100.0%</b> (<code>pass^5</code>, 20 tasks × 5 trials). Deterministic author-constructed fixtures testing harness boundaries rather than model intelligence.</span>
-      </div>
-      <div class="home-feature-card">
-        <strong>② Every Guardrail Backed by Code &amp; Tests</strong>
-        <span><code>npm test</code> → ${stats.testCount} passing tests (including 14 cloud production guard tests and 26 interaction invariants <code>H01</code>–<code>H26</code> across 13 tests); <code>npm run test:conformance</code> → 12/12 PASS (<code>INV-01</code>..<code>INV-12</code>).</span>
-      </div>
-      <a class="home-feature-card" href="./labs/">
-        <strong>③ Try Directly in Your Browser (/en/labs/) →</strong>
-        <span>Zero-backend interactive simulations: tune KV cache and model tiers (<code>Cost per Solved Task</code>), compare ACL pre-filter vs post-filter, and replay traces with <code>pass@k</code> vs <code>pass^k</code>.</span>
-      </a>
-    </div>
-    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
-cd ai-agent-engineering/code-examples &amp;&amp; npm ci
-npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
-    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
-      <strong>End-to-end verifiability contract:</strong> 30 verbatim code excerpts, relative links, and line anchors are verified in CI against <code>code-examples/</code>; all ${stats.refCount} primary sources are matched 1:1 with <a href="../appendix-b/">Appendix B</a>; headline metrics on this page are computed live from the repository at build time; and illustrative scenarios or heuristic thresholds are explicitly labeled as non-measured.
-    </p>
   </section>
 
   <section class="metrics-grid" aria-label="English Edition Metrics">
@@ -1751,7 +1726,7 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.testCount}<span>Tests</span></div>
-      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} zero-dep TS · 12 conformance · 100% vs 20% offline eval</div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} zero-dep TS · 12 conformance · 4 failure repros</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${enTotalSvgs}<span>SVGs</span></div>
@@ -1794,6 +1769,17 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
         .join("\n")}
     </div>
   </section>
+
+  <section id="verify" aria-label="Reference Harness Local Verification" style="margin:30px 0 0 0;">
+    <h2 style="margin:0 0 6px 0;font-size:22px;">Reference Harness &amp; Local Verification</h2>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Requires Node.js &ge; 22, zero third-party runtime dependencies, and no API key.</p>
+    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
+cd ai-agent-engineering/code-examples &amp;&amp; npm ci
+npm test &amp;&amp; npm run test:conformance &amp;&amp; npm run eval:offline</code></pre>
+    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
+      <strong>Continuous verification in CI:</strong> 30 code excerpts, relative links, and line anchors are verified against <code>code-examples/</code>; all ${stats.refCount} primary sources match 1:1 with <a href="../appendix-b/">Appendix B</a>; headline metrics are computed live from the repository; and illustrative scenarios or heuristic thresholds are explicitly labeled.
+    </p>
+  </section>
 </main>
 ${renderSearchModal(true)}
 <script src="../assets/app.js"></script>
@@ -1813,7 +1799,7 @@ ${renderSearchModal(true)}
       group.items.push(sec);
     }
 
-    const homeDesc = `开源中文 AI Agent 生产工程书（${BOOK_VERSION}）。不必先信正文：clone 后运行 npm run eval:offline 可复现离线回归对照 NaiveLoop 20% vs GuardedHarness 100%，npm test 运行 ${stats.testCount} 项测试，test:conformance 运行 12 项 Fail-Closed 合规套件；/labs/ 与 /en/labs/ 可在浏览器零后端试验。共 ${stats.chapterCount} 章、${totalSvgs} 张原生 SVG、${stats.tsLinesLabel} 行零依赖 TypeScript、${stats.refCount} 篇一手出处。`;
+    const homeDesc = `开源中文 AI Agent 生产工程书（${BOOK_VERSION}）：共 ${stats.chapterCount} 章与 ${stats.appendixCount} 篇附录、${totalSvgs} 张原生矢量 SVG、${stats.tsLinesLabel} 行零依赖 TypeScript 参考工程、${stats.testCount} 项测试、12 项 Fail-Closed 合规套件、${stats.refCount} 篇一手出处，配套中/英浏览器互动实验室与免费纯矢量 PDF。`;
     const homeAlternates = [
       { hreflang: "zh-CN", href: `${SITE_ORIGIN}/` },
       { hreflang: "en", href: `${SITE_ORIGIN}/en/` },
@@ -1836,45 +1822,20 @@ ${renderTopbar("./", false)}
     <div>
       <div class="hero-kicker">SECOND EDITION · ${BOOK_VERSION} (2026) · KEITH 著</div>
       <h1>AI Agent 工程</h1>
-      <p class="hero-sub">写给一线软件工程师与架构师的生产工程开源书。全书约 17 万字不必先信，先花几分钟验 3 件事。</p>
+      <p class="hero-sub">写给一线软件工程师与架构师的生产工程开源书，将原型脚本拆解为可验证、可观测、可恢复的三层工程边界。</p>
       <div class="hero-formula">
         Production Agent System <span class="op">=</span> Model <span class="op">+</span> Harness <span class="op">+</span> Control Plane
       </div>
       <div class="hero-ctas">
-        <a class="cta-primary" href="#verify">先验 3 件事 ↓</a>
-        <a class="cta-secondary" href="./labs/">打开零后端实验室</a>
-        <a class="cta-secondary" href="./preface/">开始阅读（序言）</a>
+        <a class="cta-primary" href="./preface/">开始阅读 →</a>
+        <a class="cta-secondary" href="./labs/">打开互动实验室</a>
         <a class="cta-secondary" href="./en/">English Edition (16 Ch)</a>
-        <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">免费下载矢量 PDF</a>
+        <a class="cta-secondary" href="${RELEASE_URL}" target="_blank" rel="noopener noreferrer">免费下载矢量 PDF (${BOOK_VERSION})</a>
+        <a class="cta-secondary" href="#verify">运行参考工程</a>
         <a class="cta-secondary" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">★ GitHub</a>
       </div>
     </div>
     <div>${renderHomeEmblemSvg()}</div>
-  </section>
-
-  <section id="verify" aria-label="30 秒本地验证" style="margin:0 0 30px 0;">
-    <h2 style="margin:0 0 6px 0;font-size:22px;">先验 3 件事，再决定读不读</h2>
-    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">Node.js &ge; 22，零第三方运行时依赖，无需 API Key。</p>
-    <div class="home-feature-grid" style="margin-bottom:14px;">
-      <div class="home-feature-card">
-        <strong>① 20 题离线对照：裸循环 vs Harness</strong>
-        <span><code>npm run eval:offline</code> → NaiveLoop <b>20.0%</b> vs GuardedHarness <b>100.0%</b>（<code>pass^5</code>，20 题 × 5 次）。题目为作者构造的确定性回归夹具，测的是 Harness 边界防线而非模型智力。</span>
-      </div>
-      <div class="home-feature-card">
-        <strong>② 每条防线都有代码与测试兜底</strong>
-        <span><code>npm test</code> → ${stats.testCount} 项通过（含 14 项云端生产守卫测试与 13 项交互测试，覆盖 <code>H01</code>–<code>H26</code> 共 26 项不变量）；<code>npm run test:conformance</code> → 12/12 PASS（<code>INV-01</code>..<code>INV-12</code>）。</span>
-      </div>
-      <a class="home-feature-card" href="./labs/">
-        <strong>③ 浏览器直接试 (/labs/) →</strong>
-        <span>零后端纯前端（支持中/英双语）：拖动轮次看缓存成本曲线、切换 ACL 前置 / 后置过滤、对比 <code>pass@k</code> 与 <code>pass^k</code> 并回放轨迹。</span>
-      </a>
-    </div>
-    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
-cd ai-agent-engineering/code-examples &amp;&amp; npm ci
-npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</code></pre>
-    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
-      <strong>全链路可验证承诺：</strong>正文 30 段代码摘录由 CI 逐字节比对源码与行号；${stats.refCount} 篇一手出处与章末引用逐条校验；本页核心指标由脚本从仓库实时计算；凡标注“工程经验 / 架构推断 / 教学合成场景”的段落均明示非实测内容。
-    </p>
   </section>
 
   <section class="metrics-grid" aria-label="本书核心指标">
@@ -1884,7 +1845,7 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
     </div>
     <div class="metric-box">
       <div class="metric-num">${stats.testCount}<span>测试</span></div>
-      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS · 12 项合规 · 离线对照 100% vs 20%</div>
+      <div class="metric-desc">${escapeHtml(stats.tsLinesLabel)} 行零依赖 TS · 12 项合规 · 4 个故障复现</div>
     </div>
     <div class="metric-box">
       <div class="metric-num">${totalSvgs}<span>矢量图</span></div>
@@ -1907,7 +1868,7 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
     </a>
     <a class="home-feature-card" href="./appendix-a/">
       <strong>配套参考工程与合规套件 (/appendix-a/) →</strong>
-      <span>${escapeHtml(stats.tsLinesLabel)} 行零第三方依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 20 题离线回归对照，全部可直接运行。</span>
+      <span>${escapeHtml(stats.tsLinesLabel)} 行零第三方依赖 TypeScript 参考工程、${stats.testCount} 项自动化测试、12 项 Fail-Closed 合规套件与 5 套离线端到端实战。</span>
     </a>
   </section>
 
@@ -1926,6 +1887,17 @@ npm run eval:offline &amp;&amp; npm test &amp;&amp; npm run test:conformance</co
         )
         .join("\n")}
     </div>
+  </section>
+
+  <section id="verify" aria-label="配套参考工程本地运行" style="margin:30px 0 0 0;">
+    <h2 style="margin:0 0 6px 0;font-size:22px;">配套参考工程与本地运行</h2>
+    <p style="margin:0 0 14px 0;color:var(--text-muted);font-size:14.5px;">需 Node.js &ge; 22，零第三方运行时依赖，无需 API Key 即可完整运行。</p>
+    <pre class="code-block" style="margin:0;"><code>git clone ${REPO_URL}.git
+cd ai-agent-engineering/code-examples &amp;&amp; npm ci
+npm test &amp;&amp; npm run test:conformance &amp;&amp; npm run eval:offline</code></pre>
+    <p style="margin:12px 0 0 0;font-size:13.8px;color:var(--text-muted);line-height:1.65;">
+      <strong>CI 持续同步校验：</strong>正文 30 段源码摘录逐字节比对源文件与行号；${stats.refCount} 篇一手出处与章末引用 1:1 校验；本页指标由脚本实时计算；实测数据、工程经验与架构推断分层标注。
+    </p>
   </section>
 </main>
 ${renderSearchModal()}

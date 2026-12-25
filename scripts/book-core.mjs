@@ -92,7 +92,8 @@ function readBalancedBraces(src, startIdx) {
 export function renderMath(tex) {
   let s = tex.trim();
   s = s.replaceAll("{,}", ",");
-  s = s.replaceAll("\\bigl(", "(").replaceAll("\\bigr)", ")");
+  s = s.replace(/\\(?:left|right)\./g, "");
+  s = s.replace(/\\(?:left|right|Bigl|Bigr|bigl|bigr|Big|big)(?=[^A-Za-z])/g, "");
   s = s.replaceAll("\\{", "{").replaceAll("\\}", "}");
   s = s.replaceAll("\\%", "%");
 
@@ -118,7 +119,7 @@ export function renderMath(tex) {
           continue;
         }
       }
-      if (expr.startsWith("\\text", i)) {
+      if (expr.startsWith("\\text", i) && !/[A-Za-z]/.test(expr[i + 5] ?? "")) {
         const arg = readBalancedBraces(expr, i + 5);
         if (arg) {
           out += `<span class="m-text">${escapeHtml(arg.content)}</span>`;
@@ -126,7 +127,15 @@ export function renderMath(tex) {
           continue;
         }
       }
-      if (expr.startsWith("\\mathbf", i)) {
+      if (expr.startsWith("\\operatorname", i) && !/[A-Za-z]/.test(expr[i + 13] ?? "")) {
+        const arg = readBalancedBraces(expr, i + 13);
+        if (arg) {
+          out += `<span class="m-text">${escapeHtml(arg.content)}</span>`;
+          i = arg.endIdx;
+          continue;
+        }
+      }
+      if (expr.startsWith("\\mathbf", i) && !/[A-Za-z]/.test(expr[i + 7] ?? "")) {
         const arg = readBalancedBraces(expr, i + 7);
         if (arg) {
           out += `<strong class="m-bf">${convertExpr(arg.content)}</strong>`;
@@ -162,14 +171,58 @@ export function renderMath(tex) {
         continue;
       }
 
+      const spaceCmdMap = [
+        ["\\;", "&#8201;"],
+        ["\\,", "&#8201;"],
+        ["\\:", "&#8201;"],
+        ["\\!", ""],
+      ];
+      let matchedSpace = false;
+      for (const [cmd, rep] of spaceCmdMap) {
+        if (expr.startsWith(cmd, i)) {
+          out += rep;
+          i += cmd.length;
+          matchedSpace = true;
+          break;
+        }
+      }
+      if (matchedSpace) continue;
+
       const cmdMap = [
-        ["\\times", " × "],
+        ["\\leftrightarrow", " ↔ "],
+        ["\\rightarrow", " → "],
+        ["\\leftarrow", " ← "],
+        ["\\qquad", "&emsp;&emsp;"],
+        ["\\quad", "&emsp;"],
         ["\\approx", " ≈ "],
+        ["\\times", " × "],
+        ["\\lceil", "⌈"],
+        ["\\rceil", "⌉"],
+        ["\\lfloor", "⌊"],
+        ["\\rfloor", "⌋"],
+        ["\\ldots", "…"],
+        ["\\cdots", "⋯"],
+        ["\\infty", "∞"],
+        ["\\Delta", "Δ"],
+        ["\\cdot", " · "],
+        ["\\dots", "…"],
+        ["\\leq", " ≤ "],
+        ["\\geq", " ≥ "],
+        ["\\neq", " ≠ "],
+        ["\\max", '<span class="m-text">max</span>'],
+        ["\\min", '<span class="m-text">min</span>'],
+        ["\\log", '<span class="m-text">log</span>'],
+        ["\\exp", '<span class="m-text">exp</span>'],
+        ["\\arg", '<span class="m-text">arg</span>'],
+        ["\\lim", '<span class="m-text">lim</span>'],
+        ["\\sup", '<span class="m-text">sup</span>'],
+        ["\\inf", '<span class="m-text">inf</span>'],
+        ["\\ln", '<span class="m-text">ln</span>'],
         ["\\le", " ≤ "],
         ["\\ge", " ≥ "],
-        ["\\cdot", " · "],
-        ["\\Delta", "Δ"],
-        ["\\dots", "…"],
+        ["\\ne", " ≠ "],
+        ["\\to", " → "],
+        ["\\pm", " ± "],
         ["\\in", " ∈ "],
       ];
       let matchedCmd = false;
@@ -677,7 +730,8 @@ export function renderMarkdown(mdText, mdAbsPath, ctx) {
         const plainText = rawTitle
           .replace(/`([^`]+)`/g, "$1")
           .replace(/\*\*([^*]+)\*\*/g, "$1")
-          .replace(/\*([^*]+)\*/g, "$1");
+          .replace(/\*([^*]+)\*/g, "$1")
+          .replace(/\$([^$]+)\$/g, (_, m) => m.replace(/\^2\b/g, "²").replace(/\^k\b/g, "ᵏ"));
         ctx.headings.push({ level, id: hid, text: plainText });
       }
       out.push(`<h${level} id="${hid}">${content}</h${level}>`);

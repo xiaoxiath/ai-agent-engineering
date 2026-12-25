@@ -284,6 +284,16 @@ for (const sec of sections) {
   if (proseOnly.includes("**")) {
     errors.push(`[RENDER] Stray raw '**' emphasis artifact found in rendered ${sec.file}`);
   }
+  const prosePlain = proseOnly.replace(/<[^>]+>/g, " ");
+  const rawLatexHits = prosePlain.match(/\\(?:[A-Za-z]+|[,;!:])/g);
+  if (rawLatexHits) {
+    errors.push(
+      `[RENDER] Unrendered LaTeX command(s) ${[...new Set(rawLatexHits)].join(", ")} in rendered ${sec.file}`
+    );
+  }
+  if (prosePlain.includes("$$")) {
+    errors.push(`[RENDER] Stray raw '$$' math delimiter found in rendered ${sec.file}`);
+  }
   const secChunks = extractSectionSearchChunks(sec);
   for (const ch of secChunks) {
     if (ch.hash && !rendered.includes(`id="${ch.hash.slice(1)}"`)) {
@@ -398,6 +408,16 @@ for (const sec of enSections) {
     .replace(/<svg\b[\s\S]*?<\/svg>/g, "");
   if (proseOnly.includes("**")) {
     errors.push(`[EN-RENDER] Stray raw '**' emphasis artifact found in rendered ${sec.file}`);
+  }
+  const enProsePlain = proseOnly.replace(/<[^>]+>/g, " ");
+  const enLatexHits = enProsePlain.match(/\\(?:[A-Za-z]+|[,;!:])/g);
+  if (enLatexHits) {
+    errors.push(
+      `[EN-RENDER] Unrendered LaTeX command(s) ${[...new Set(enLatexHits)].join(", ")} in rendered ${sec.file}`
+    );
+  }
+  if (enProsePlain.includes("$$")) {
+    errors.push(`[EN-RENDER] Stray raw '$$' math delimiter found in rendered ${sec.file}`);
   }
   const secChunks = extractSectionSearchChunks(sec);
   for (const ch of secChunks) {

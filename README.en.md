@@ -11,7 +11,7 @@
 
 An open-source production systems monograph and zero-dependency TypeScript reference harness for software engineers and architects. It decomposes agent prototypes into three verifiable, observable, and crash-recoverable engineering boundaries:
 
-$$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control Plane}$$
+> **`Production Agent System = Model + Harness + Control Plane`**
 
 | Read Online | Interactive Browser Labs | Offline PDF & Complete Chinese Edition |
 |---|---|---|

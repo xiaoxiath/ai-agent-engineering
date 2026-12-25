@@ -12,7 +12,7 @@
 
 一本写给一线软件工程师与架构师的 **AI Agent 生产工程开源书**（第 1 版归档于 tag `v1-2026-03`）。全书把原型脚本拆解为可验证、可观测、可恢复的三层工程边界：
 
-$$\text{Production Agent System} = \text{Model} + \text{Harness} + \text{Control Plane}$$
+> **`Production Agent System = Model + Harness + Control Plane`**
 
 | 在线阅读 | 浏览器互动实验室（中 / 英） | 离线 PDF 与英文全本 |
 |---|---|---|
